@@ -2212,8 +2212,7 @@
 				hasTrack={!!audio.trackFile}
 				onDetectBpm={runBpmDetection}
 				{onConfigChange}
-				trackCurrentTime={audio.trackCurrentTime}
-				trackDuration={audio.trackDuration}
+				trackCurrentTime={textTime}
 			/>
 		{/snippet}
 		{#snippet effectsPanel()}

@@ -81,3 +81,21 @@ test("a cut past the slideshow's length survives reopening with its song", async
 	await page.reload();
 	await expect(cuts).toHaveCount(2);
 });
+
+test("the beat division select sets the beat lane without a song", async ({
+	page,
+}) => {
+	await page.goto("/");
+	await selectMode(page, "Slideshow");
+	await page
+		.locator('input[type="file"][accept*="image/png"]')
+		.setInputFiles([imageFile("red.png", RED), imageFile("blue.png", BLUE)]);
+	await expect(page.locator(PREVIEW_CANVAS)).toBeAttached({ timeout: 30_000 });
+
+	const lane = page.locator(".seg-lbl");
+	await expect(lane).toHaveText("1");
+	await page.getByRole("tab", { name: "Settings" }).click();
+	await page.locator("#ss-subdiv").selectOption("4");
+	await expect(lane).toHaveText("4");
+	await expect(page.locator("#ss-subdiv")).toHaveValue("4");
+});

@@ -13,7 +13,6 @@
 		onConfigChange: (config: SlideshowConfig) => void;
 		/** Playhead time in seconds; beat division row shows the segment at this time. */
 		trackCurrentTime?: number;
-		trackDuration?: number;
 	}
 
 	let {
@@ -23,22 +22,15 @@
 		onDetectBpm,
 		onConfigChange,
 		trackCurrentTime = 0,
-		trackDuration = 0,
 	}: Props = $props();
 
-	// Segment that contains the playhead (so sidebar shows that segment's beat division)
+	// The segment under the playhead: the last one starting at or before it.
 	let currentSegment = $derived.by(() => {
-		const t = trackCurrentTime;
-		if (config.segments.length === 0) return null;
 		const sorted = [...config.segments].sort(
 			(a, b) => a.startTime - b.startTime,
 		);
-		for (let i = 0; i < sorted.length; i++) {
-			const nextStart =
-				i < sorted.length - 1 ? sorted[i + 1].startTime : trackDuration;
-			if (t >= sorted[i].startTime && t < nextStart) return sorted[i];
-		}
-		return null;
+		const started = sorted.filter((s) => s.startTime <= trackCurrentTime);
+		return started.at(-1) ?? sorted[0] ?? null;
 	});
 
 	function set<K extends keyof SlideshowConfig>(
