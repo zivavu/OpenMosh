@@ -19,8 +19,8 @@ function session(start: EffectInstance[]) {
 		get effects() {
 			return effects;
 		},
-		edit(i: number) {
-			effects = effects.map((e, j) => (j === i ? { ...e, enabled: true } : e));
+		edit(i: number, change: Partial<EffectInstance> = { enabled: true }) {
+			effects = effects.map((e, j) => (j === i ? { ...e, ...change } : e));
 			s.pushEdit(effects);
 		},
 	};
@@ -65,5 +65,28 @@ describe("createMoshSession", () => {
 		t.s.back();
 		expect(t.s.touched).toBe(false);
 		expect(t.s.worked).toBe(true);
+	});
+
+	it("keeps an effect locked after the lock while the arrows walk older moshes", () => {
+		const t = session(loadInitialEffects());
+		t.s.roll();
+		t.s.roll();
+		t.s.back();
+		t.edit(4, { enabled: true, locked: true });
+		t.s.forward();
+		expect(enabled(t.effects)).toEqual([4]);
+		t.s.back();
+		t.s.back();
+		expect(enabled(t.effects)).toEqual([4]);
+		expect(t.effects[4].locked).toBe(true);
+	});
+
+	it("doesn't bring a lock back once it's been taken off", () => {
+		const t = session(loadInitialEffects());
+		t.edit(4, { locked: true });
+		t.s.roll();
+		t.edit(4, { locked: false });
+		t.s.back();
+		expect(t.effects[4].locked).toBe(false);
 	});
 });

@@ -1,5 +1,6 @@
 import { withoutHiddenEffects } from "../effects";
 import { MoshHistory, type MoshSnapshot } from "./mosh-history";
+import { withLocksFrom } from "./sequence";
 
 interface ClipMoshesOptions<Clip extends { id: string }> {
 	/** The live clips with these ids. */
@@ -42,33 +43,39 @@ export class ClipMoshes<Clip extends { id: string }> {
 	};
 
 	/** Hand edits made on a mosh belong to it, so walking away and back keeps them. */
-	#keepTweaks(clipId: string) {
+	#keepTweaks(clipId: string): MoshSnapshot | null {
 		const [clip] = this.#opts.clips(new Set([clipId]));
-		if (clip) this.#history.replace(clipId, this.#snapshot(clip));
+		if (!clip) return null;
+		const now = this.#snapshot(clip);
+		this.#history.replace(clipId, now);
+		return now;
 	}
 
-	/** An effect hidden since the mosh was taken stays hidden. */
-	#restore(clipId: string, snap: MoshSnapshot) {
+	/** An effect hidden since the mosh was taken stays hidden, and one locked since stays as it is. */
+	#restore(clipId: string, snap: MoshSnapshot, now: MoshSnapshot | null) {
 		this.#opts.beforeChange?.();
+		const effects = now
+			? withLocksFrom(snap.effects, now.effects)
+			: snap.effects;
 		this.#opts.restore(clipId, {
 			...snap,
-			effects: withoutHiddenEffects(snap.effects),
+			effects: withoutHiddenEffects(effects),
 		});
 	}
 
 	/** → : the next mosh in the clip's history, or a new roll at its top. */
 	forward(clipId: string) {
-		this.#keepTweaks(clipId);
+		const now = this.#keepTweaks(clipId);
 		const snap = this.#history.redo(clipId);
 		if (!snap) return this.roll([clipId]);
-		this.#restore(clipId, snap);
+		this.#restore(clipId, snap, now);
 	}
 
 	back(clipId: string) {
-		this.#keepTweaks(clipId);
+		const now = this.#keepTweaks(clipId);
 		const snap = this.#history.undo(clipId);
 		if (!snap) return;
-		this.#restore(clipId, snap);
+		this.#restore(clipId, snap, now);
 	}
 
 	/** Splits, deletes and undo retire clip ids; drop their stacks. */

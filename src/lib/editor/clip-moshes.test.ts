@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { loadInitialEffects, type EffectInstance } from "../effects";
 import { ClipMoshes } from "./clip-moshes.svelte";
 
 describe("ClipMoshes", () => {
@@ -52,5 +53,25 @@ describe("ClipMoshes", () => {
 		moshes.roll(["c"]);
 		moshes.back("c");
 		expect(state).toEqual({ seed: 1, tweak: "mine" });
+	});
+
+	it("keeps an effect locked since a mosh as it is when the arrows return to it", () => {
+		let effects: EffectInstance[] = loadInitialEffects();
+		const moshes = new ClipMoshes({
+			clips: () => [{ id: "c" }],
+			snapshot: () => ({ effects, label: "mosh" }),
+			roll: () => (effects = effects.map((e) => ({ ...e, enabled: false }))),
+			restore: (_, snap) => (effects = snap.effects),
+		});
+		moshes.roll(["c"]);
+		moshes.roll(["c"]);
+		moshes.back("c");
+		effects = effects.map((e, i) =>
+			i === 2 ? { ...e, enabled: true, locked: true } : e,
+		);
+		moshes.forward("c");
+		moshes.back("c");
+		moshes.back("c");
+		expect(effects[2]).toMatchObject({ enabled: true, locked: true });
 	});
 });
