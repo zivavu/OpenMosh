@@ -115,6 +115,25 @@ export function keepLocked(
 	return [...out, ...byDef.values()];
 }
 
+/** A mosh from the history under the locks set now: what's locked stays as it is,
+ * where it sits, and nothing else comes back locked. */
+export function withLocksFrom(
+	stored: EffectInstance[],
+	current: EffectInstance[],
+): EffectInstance[] {
+	if (!current.some(isLocked) && !stored.some(isLocked)) return stored;
+	const lockedIds = new Set(current.filter(isLocked).map((e) => e.instanceId));
+	const out = stored
+		.filter((e) => !lockedIds.has(e.instanceId))
+		.map((e) => (e.locked ? { ...e, locked: false } : e));
+	current.forEach((e, i) => {
+		if (!e.locked) return;
+		const kept = { ...cloneEffectInstance(e), instanceId: e.instanceId };
+		out.splice(Math.min(i, out.length), 0, kept);
+	});
+	return out;
+}
+
 /** A preset's chain, in its own order, with `from`'s held effects back where they sat. */
 export function keepLockedInPreset(
 	fresh: EffectInstance[],

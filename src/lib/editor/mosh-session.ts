@@ -1,6 +1,7 @@
 import type { EffectInstance } from "../effects";
 import { createEffectHistory } from "./history.svelte";
 import { generateMosh, type MoshOptions } from "./mosh";
+import { withLocksFrom } from "./sequence";
 
 export interface MoshSessionOptions {
 	getEffects: () => EffectInstance[];
@@ -46,8 +47,9 @@ export function createMoshSession(opts: MoshSessionOptions) {
 			return;
 		}
 		cancelBurst();
+		const current = getEffects();
 		keepTweaks();
-		const next = moshHistory.redo()!;
+		const next = withLocksFrom(moshHistory.redo()!, current);
 		setEffects(next);
 		history.reset(next);
 	}
@@ -56,8 +58,9 @@ export function createMoshSession(opts: MoshSessionOptions) {
 	function back() {
 		if (!moshHistory.canUndo) return;
 		cancelBurst();
+		const current = getEffects();
 		keepTweaks();
-		const prev = moshHistory.undo()!;
+		const prev = withLocksFrom(moshHistory.undo()!, current);
 		setEffects(prev);
 		history.reset(prev);
 	}
