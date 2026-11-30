@@ -31,8 +31,25 @@ export function setFakeFonts(
 
 /** The module shape both mocks hand back. */
 export function fakeFontModule() {
+	const addCustomFontData = async (
+		name: string,
+		sourceUrl: string,
+		data: ArrayBuffer,
+	) => {
+		const font: FakeFont = {
+			id: `font-${fonts.length}`,
+			name,
+			family: `'${name.replace(/'/g, "")}'`,
+			sourceUrl,
+			addedAt: Date.now(),
+			data,
+		};
+		fonts = [...fonts, font];
+		return font;
+	};
 	return {
 		customFonts: () => fonts.map(({ data: _data, ...rest }) => rest),
+		loadCustomFonts: async () => {},
 		getCustomFontSizes: async () => new Map(sizes),
 		getCustomFontData: async (id: string) =>
 			fonts.find((f) => f.id === id)?.data ?? null,
@@ -48,22 +65,9 @@ export function fakeFontModule() {
 			fonts = [...fonts, font];
 			return font;
 		},
-		addCustomFontData: async (
-			name: string,
-			sourceUrl: string,
-			data: ArrayBuffer,
-		) => {
-			const font: FakeFont = {
-				id: `font-${fonts.length}`,
-				name,
-				family: `'${name.replace(/'/g, "")}'`,
-				sourceUrl,
-				addedAt: Date.now(),
-				data,
-			};
-			fonts = [...fonts, font];
-			return font;
-		},
+		addCustomFontData,
+		addCustomFontFile: async (file: File) =>
+			addCustomFontData(file.name, file.name, await file.arrayBuffer()),
 		removeCustomFont: async (id: string) => {
 			fonts = fonts.filter((f) => f.id !== id);
 			sizes.delete(id);
