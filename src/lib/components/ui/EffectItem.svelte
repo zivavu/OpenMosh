@@ -42,7 +42,7 @@
 	import RangeSlider from "./RangeSlider.svelte";
 	import KeyDiamond from "./KeyDiamond.svelte";
 	import { keyState } from "../../key-state";
-	import type { FieldDisplay } from "../../value-field";
+	import { formatStepped, type FieldDisplay } from "../../value-field";
 	import SpectrumDisplay from "./SpectrumDisplay.svelte";
 	import {
 		DEFAULT_AUDIO_RESPONSE,
@@ -665,7 +665,7 @@
 											onParamChange(param.key, param.defaultValue)}
 									/>
 									<span class="param-value"
-										>{parseFloat(shown.toString()).toFixed(2)}</span
+										>{formatStepped(+shown, param.step)}</span
 									>
 									<button
 										class="param-reset"
@@ -729,8 +729,7 @@
 															onGroupRange(param.key, { min: v })}
 														onChangeHigh={(v) =>
 															onGroupRange(param.key, { max: v })}
-														formatValue={(v) =>
-															parseFloat(v.toString()).toFixed(2)}
+														formatValue={(v) => formatStepped(v, param.step)}
 													/>
 												</div>
 												<button
@@ -782,8 +781,7 @@
 																...link,
 																max: v,
 															})}
-														formatValue={(v) =>
-															parseFloat(v.toString()).toFixed(2)}
+														formatValue={(v) => formatStepped(v, param.step)}
 													/>
 												</div>
 												<button

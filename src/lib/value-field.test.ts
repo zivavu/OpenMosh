@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	formatField,
+	formatStepped,
 	hundredths,
 	parseField,
 	percent,
@@ -96,5 +97,16 @@ describe("scrubField", () => {
 	test("stops at the ends", () => {
 		expect(scrubField(0.9, 500, unit)).toBe(1);
 		expect(scrubField(0.1, -500, unit)).toBe(0);
+	});
+});
+
+describe("formatStepped", () => {
+	test("reads at the step's precision", () => {
+		expect(formatStepped(4, 1)).toBe("4");
+		expect(formatStepped(3.6, 1)).toBe("4");
+		expect(formatStepped(0.25, 0.01)).toBe("0.25");
+		expect(formatStepped(0.3, 0.05)).toBe("0.30");
+		expect(formatStepped(0.5, 0.1)).toBe("0.5");
+		expect(formatStepped(0.0125, 0.001)).toBe("0.013");
 	});
 });
