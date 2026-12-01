@@ -22,6 +22,7 @@ import {
 	type ClipDrag,
 } from "./clip-drag";
 import { asOneEdit } from "../editor/edit-clock";
+import { clipDragReadout } from "./drag-readout";
 import { CLICK_PX, FinePointer } from "../fine-drag";
 import { sourceEndOwner, type SnapPoint } from "./snap";
 import {
@@ -919,6 +920,14 @@ export class ClipLaneController<
 		if (step.lanes !== lanes) this.host.setLanes(step.lanes);
 		this.stack.confirmSnap(step.edges);
 		if (mode !== "boundary") this.#reach(group);
+		const clip = this.laneOf(drag.laneId)?.clips.find((c) => c.id === clipId);
+		this.stack.dragReadout = clip
+			? {
+					x: e.clientX,
+					y: e.clientY,
+					text: clipDragReadout(mode, clip, this.stack.bpm),
+				}
+			: null;
 	}
 
 	/** The drag's undo entry, under a stamp the front's growth can join later. */
@@ -984,6 +993,7 @@ export class ClipLaneController<
 		this.scrubbing = false;
 		if (!this.drag) return;
 		this.drag = null;
+		this.stack.dragReadout = null;
 		this.stack.endDrag();
 		this.stack.endSnap();
 		(e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
