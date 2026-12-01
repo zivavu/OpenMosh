@@ -47,6 +47,7 @@
 	import { downloadBlob } from "../../recorder";
 	import { ownProjectName } from "../../editor/project-names";
 	import { COMPARE_KEY, compareView } from "../../compare-view.svelte";
+	import { shortcutsModal } from "../ui/shortcuts-modal.svelte";
 	import type {
 		SlideshowConfig,
 		SlideshowMoshMode,
@@ -1868,7 +1869,10 @@
 		// Bare keys belong to whichever control has focus, if any.
 		if (isInteractiveTarget(e.target)) return;
 
-		if (e.code === "Escape" && previewPlaying) {
+		if (e.key === "?") {
+			e.preventDefault();
+			shortcutsModal.open = true;
+		} else if (e.code === "Escape" && previewPlaying) {
 			e.preventDefault();
 			stopPreview();
 		} else if (e.key === "ArrowRight") {
@@ -1907,6 +1911,18 @@
 		} else if (e.key === "\\") {
 			e.preventDefault();
 			timelineAxis?.frameSelection();
+		} else if (
+			(e.key === "ArrowUp" || e.key === "ArrowDown") &&
+			!e.altKey &&
+			!e.shiftKey
+		) {
+			e.preventDefault();
+			timelineAxis?.jumpEdit(e.key === "ArrowUp" ? -1 : 1);
+		} else if (e.key === "Home" || e.key === "End") {
+			e.preventDefault();
+			timelineAxis?.seekStatic(
+				e.key === "Home" ? 0 : timelineAxis.trackDuration,
+			);
 		}
 	}
 </script>

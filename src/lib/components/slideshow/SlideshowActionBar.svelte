@@ -14,6 +14,7 @@
 	import { slideshowShortcutGroups } from "../../editor/shortcut-groups";
 	import type { SourceFit } from "../../gl/renderer";
 	import { lazy } from "../../lazy";
+	import { shortcutsModal } from "../ui/shortcuts-modal.svelte";
 
 	// An overlay behind a key; its chunk waits until someone asks for help.
 	const loadShortcutsModal = lazy(() => import("../ui/ShortcutsModal.svelte"));
@@ -63,7 +64,6 @@
 	const fullscreenSupported = document.fullscreenEnabled;
 	let showOptionsPanel = $state(false);
 	let showRecordSettings = $state(false);
-	let showShortcuts = $state(false);
 
 	const shortcutGroups = $derived(
 		slideshowShortcutGroups({ text: textEnabled }),
@@ -96,7 +96,7 @@
 			{#if hasKeyboard}
 				<button
 					class="bar-icon"
-					onclick={() => (showShortcuts = true)}
+					onclick={() => (shortcutsModal.open = true)}
 					title="Keyboard shortcuts"
 					aria-label="Keyboard shortcuts"
 				>
@@ -217,14 +217,14 @@
 	</RecordGroup>
 </div>
 
-{#if showShortcuts}
+{#if shortcutsModal.open}
 	{#await loadShortcutsModal() then ShortcutsModal}
 		<ShortcutsModal
 			groups={shortcutGroups}
-			onClose={() => (showShortcuts = false)}
+			onClose={() => (shortcutsModal.open = false)}
 		/>
 	{:catch}
-		<LoadFailed onclose={() => (showShortcuts = false)} />
+		<LoadFailed onclose={() => (shortcutsModal.open = false)} />
 	{/await}
 {/if}
 
