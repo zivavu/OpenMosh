@@ -41,6 +41,12 @@
 	}: Props = $props();
 
 	const NUDGE_SEC = 0.01;
+	const FINE_NUDGE_SEC = 0.001;
+
+	let offsetMs = $derived(Math.round(beatOffset * 1000));
+	let maxOffsetMs = $derived(
+		bpm > 0 ? Math.max(0, Math.round((60 / bpm) * 1000) - 1) : 0,
+	);
 
 	let detectHint = $derived(
 		bpmDetecting
@@ -146,31 +152,36 @@
 	</button>
 </div>
 {#if bpm > 0 && onBeatOffsetChange}
-	<div class="config-row">
-		<span class="row-label">Beat offset</span>
-		<span class="beat-nudge">
-			<button
-				type="button"
-				class="pill"
-				title="Move the beat 10 ms earlier"
-				aria-label="Move the beat earlier"
-				onclick={() =>
-					onBeatOffsetChange(nudgedBeatOffset(beatOffset, -NUDGE_SEC, bpm))}
-				>−</button
-			>
-			<span class="beat-offset" title="Where the first beat falls in the song"
-				>{Math.round(beatOffset * 1000)} ms</span
-			>
-			<button
-				type="button"
-				class="pill"
-				title="Move the beat 10 ms later"
-				aria-label="Move the beat later"
-				onclick={() =>
-					onBeatOffsetChange(nudgedBeatOffset(beatOffset, NUDGE_SEC, bpm))}
-				>+</button
-			>
-		</span>
+	<div class="config-row offset-row">
+		<label
+			class="offset-label"
+			for="{id}-offset"
+			title="Where the first beat falls in the song">Beat offset</label
+		>
+		<div class="offset-field" title="Where the first beat falls in the song">
+			<NumberField
+				id="{id}-offset"
+				value={offsetMs}
+				min={0}
+				max={maxOffsetMs}
+				step={10}
+				fineStep={1}
+				allowEmpty={false}
+				unit="beat offset"
+				upTitle="Move the beat 10 ms later (shift for 1 ms)"
+				downTitle="Move the beat 10 ms earlier (shift for 1 ms)"
+				onChange={(ms) => onBeatOffsetChange(Math.max(0, ms) / 1000)}
+				onStep={(dir, fine) =>
+					onBeatOffsetChange(
+						nudgedBeatOffset(
+							beatOffset,
+							dir * (fine ? FINE_NUDGE_SEC : NUDGE_SEC),
+							bpm,
+						),
+					)}
+			/>
+			<span class="unit">ms</span>
+		</div>
 	</div>
 {/if}
 
@@ -184,12 +195,32 @@
 
 	/* Reads as the host panel's own row labels, at its own width: the field and both
 	   buttons need the rest of a sidebar's row. */
-	.config-row label,
-	.row-label {
+	.config-row label {
 		flex-shrink: 0;
 		font-size: 0.76rem;
 		color: var(--text-2);
 		user-select: none;
+	}
+
+	.offset-row {
+		gap: 0.5rem;
+	}
+
+	/* Matches the host panel's label column so the field lines up with rows below it. */
+	.offset-label {
+		min-width: 80px;
+	}
+
+	.offset-field {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+	}
+
+	.unit {
+		font-family: var(--font-mono);
+		font-size: 0.66rem;
+		color: var(--text-3);
 	}
 
 	.bpm-cluster {
@@ -239,22 +270,6 @@
 	.scale-btn:disabled {
 		opacity: 0.35;
 		cursor: default;
-	}
-
-	.beat-nudge {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.3rem;
-		margin-left: auto;
-	}
-
-	.beat-offset {
-		min-width: 4.5ch;
-		text-align: right;
-		color: var(--text-2);
-		font-family: var(--font-mono);
-		font-size: 0.7rem;
-		font-variant-numeric: tabular-nums;
 	}
 
 	.detect-wrap {

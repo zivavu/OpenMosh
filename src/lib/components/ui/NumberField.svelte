@@ -3,7 +3,7 @@
 
 	interface Props {
 		id?: string;
-		/** The current number. Anything <= 0 reads as empty and shows the placeholder. */
+		/** The current number. When `allowEmpty` is true, <= 0 reads as empty. */
 		value: number;
 		min: number;
 		max: number;
@@ -22,6 +22,8 @@
 		 * half-typed number would do damage on its way. */
 		commitOnBlur?: boolean;
 		onChange: (value: number) => void;
+		/** Overrides the steppers and arrow keys, e.g. for a value that wraps around. */
+		onStep?: (direction: 1 | -1, fine: boolean) => void;
 	}
 
 	let {
@@ -39,9 +41,11 @@
 		downTitle,
 		commitOnBlur = false,
 		onChange,
+		onStep,
 	}: Props = $props();
 
 	let inputEl: HTMLInputElement | null = $state(null);
+	let empty = $derived(allowEmpty && value <= 0);
 
 	/** Snaps to the finest grid the field allows, so a click can't leave a number
 	    the field itself would reject. */
@@ -52,7 +56,11 @@
 	}
 
 	function nudge(direction: 1 | -1, fine: boolean) {
-		if (value <= 0) {
+		if (onStep) {
+			onStep(direction, fine);
+			return;
+		}
+		if (empty) {
 			onChange(emptyValue ?? min);
 			return;
 		}
@@ -70,40 +78,57 @@
 		{min}
 		{max}
 		step={fineStep ?? step}
-		value={value > 0 ? value : ""}
+		value={empty ? "" : value}
 		oninput={(e) => {
 			if (commitOnBlur) return;
 			const raw = (e.currentTarget as HTMLInputElement).value;
-			// Only the ceiling is enforced while typing: clamping up to `min` would
-			// fight the first digit of a bigger number.
-			onChange(raw === "" ? 0 : Math.min(max, +raw));
+			if (raw === "") {
+				if (allowEmpty) onChange(0);
+				return;
+			}
+			const parsed = +raw;
+			if (!Number.isFinite(parsed)) return;
+			// Only the ceiling is enforced while typing: clamping up to a positive `min`
+			// would fight the first digit of a bigger number.
+			const floor = min <= 0 ? min : -Infinity;
+			onChange(Math.min(max, Math.max(floor, parsed)));
 		}}
 		onkeydown={(e) => {
+			if (onStep && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+				e.preventDefault();
+				onStep(e.key === "ArrowUp" ? 1 : -1, e.shiftKey);
+				return;
+			}
 			if (commitOnBlur && e.key === "Enter") inputEl?.blur();
 		}}
 		onblur={() => {
+			const raw = inputEl?.value ?? "";
 			if (commitOnBlur) {
-				const raw = inputEl?.value ?? "";
 				const typed = raw === "" ? NaN : +raw;
 				const next = Number.isFinite(typed)
 					? Math.min(max, Math.max(min, typed))
 					: value;
 				if (next !== value) onChange(next);
-				if (inputEl) inputEl.value = next > 0 ? String(next) : "";
+				if (inputEl)
+					inputEl.value = allowEmpty && next <= 0 ? "" : String(next);
 				return;
 			}
 			// Whatever half-typed text is in the field, leaving it shows the number
 			// the rest of the app is actually using.
-			const next = value > 0 ? Math.max(min, value) : allowEmpty ? 0 : min;
+			const next = allowEmpty
+				? value > 0
+					? Math.max(min, value)
+					: 0
+				: Math.min(max, Math.max(min, value));
 			if (next !== value) onChange(next);
-			if (inputEl) inputEl.value = next > 0 ? String(next) : "";
+			if (inputEl) inputEl.value = allowEmpty && next <= 0 ? "" : String(next);
 		}}
 	/>
 	<div class="stepper">
 		<button
 			class="step-btn"
 			type="button"
-			disabled={value >= max}
+			disabled={!onStep && value >= max}
 			onclick={(e) => nudge(1, e.shiftKey)}
 			title={upTitle}
 			aria-label="Increase {unit}"
@@ -113,7 +138,7 @@
 		<button
 			class="step-btn"
 			type="button"
-			disabled={value > 0 && value <= min}
+			disabled={!onStep && !empty && value <= min}
 			onclick={(e) => nudge(-1, e.shiftKey)}
 			title={downTitle}
 			aria-label="Decrease {unit}"
