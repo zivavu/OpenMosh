@@ -23,10 +23,18 @@ beforeAll(() => {
 		observe() {}
 		disconnect() {}
 	};
+	// Drags ease the view; frames never come, which is all these tests need.
+	global.requestAnimationFrame = () => 0;
+	global.cancelAnimationFrame = () => {};
+	// Where a drag listens for its release.
+	global.window = { addEventListener() {}, removeEventListener() {} };
 });
 afterAll(() => {
 	removeFakeDom();
 	delete global.ResizeObserver;
+	delete global.requestAnimationFrame;
+	delete global.cancelAnimationFrame;
+	delete global.window;
 });
 
 /** Two text lanes over a 10 s project: A holds 0–2 and 4–6, B holds 1–5. */
@@ -272,5 +280,47 @@ describe("ClipLaneController keyboard", () => {
 			release();
 		}
 		expect(spans(s, s.ids.a)).toHaveLength(2);
+	});
+});
+
+describe("ClipLaneController Esc mid-drag", () => {
+	const pointer = (x: number, buttons = 1) =>
+		({
+			button: 0,
+			buttons,
+			clientX: x,
+			clientY: 0,
+			pointerId: 1,
+			ctrlKey: false,
+			metaKey: false,
+			shiftKey: false,
+			altKey: false,
+			currentTarget: { setPointerCapture() {}, releasePointerCapture() {} },
+			stopPropagation() {},
+			preventDefault() {},
+		}) as unknown as PointerEvent;
+
+	function dragWithUndo() {
+		const s = setup();
+		let undos = 0;
+		s.lanes.stack.undoLatest = () => undos++;
+		s.lanes.onClipPointerDown(pointer(10), s.ids.a, s.ids.a1, "move");
+		return { s, undos: () => undos };
+	}
+
+	test("takes a moved drag back through undo", () => {
+		const { s, undos } = dragWithUndo();
+		s.lanes.onPointerMove(pointer(40));
+		expect(key(s, "Escape")).toBe(true);
+		expect(s.lanes.drag).toBeNull();
+		expect(undos()).toBe(1);
+		expect(s.lanes.stack.dragReadout).toBeNull();
+	});
+
+	test("a press that hasn't moved just lets go, with nothing to undo", () => {
+		const { s, undos } = dragWithUndo();
+		key(s, "Escape");
+		expect(s.lanes.drag).toBeNull();
+		expect(undos()).toBe(0);
 	});
 });

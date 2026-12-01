@@ -3506,6 +3506,7 @@
 				></span>
 			</div>
 			<TimelineStack
+				onUndo={undo}
 				height={timelineSplit.height}
 				bind:axis={timelineAxis}
 				wheelScrollsLanes={isSequenceMode}
