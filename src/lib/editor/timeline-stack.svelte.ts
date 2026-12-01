@@ -82,6 +82,8 @@ export class TimelineStackState {
 
 	/** The target the current drag is snapped to, for the guide line. */
 	snapGuide = $state<number | null>(null);
+	/** What a clip drag reads by the pointer. */
+	dragReadout = $state<{ x: number; y: number; text: string } | null>(null);
 
 	readonly #snapSources = new Map<string, () => SnapPoint[]>();
 

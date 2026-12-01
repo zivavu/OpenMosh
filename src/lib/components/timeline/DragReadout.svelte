@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { toBody } from "../../actions/to-body";
 
-	/** What a dragged key is at, by the pointer, for as long as the drag lasts. */
+	/** What a dragged key or clip is at, by the pointer, for as long as the drag lasts. */
 	interface Props {
 		x: number;
 		y: number;

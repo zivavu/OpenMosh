@@ -9,6 +9,7 @@
 		X,
 	} from "lucide-svelte";
 	import { untrack, type Snippet } from "svelte";
+	import DragReadout from "../timeline/DragReadout.svelte";
 	import { formatTime, formatTimeMs } from "../../audio/audio-utils";
 	import {
 		setTimelineStack,
@@ -472,6 +473,9 @@
 			</div>
 		{/if}
 
+		{#if stack.dragReadout}
+			<DragReadout {...stack.dragReadout} />
+		{/if}
 		{#if stack.snapGuide !== null}
 			<!-- What the drag is snapped to, across every lane. -->
 			{@const pct = vp.toPct(stack.snapGuide)}
