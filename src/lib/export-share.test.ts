@@ -4,7 +4,11 @@ import {
 	getToasts,
 	runToastAction,
 } from "./components/ui/toast.svelte";
-import { buildExportActions, notifyExportSaved } from "./export-share";
+import {
+	buildExportActions,
+	MAX_SHARE_BYTES,
+	notifyExportSaved,
+} from "./export-share";
 
 function clearToasts() {
 	for (const t of [...getToasts()]) dismissToast(t.id);
@@ -26,8 +30,21 @@ describe("buildExportActions", () => {
 		actions[0].run();
 		await Promise.resolve();
 		expect(shared).toHaveLength(1);
+		expect(shared[0].title).toBeUndefined();
 		expect(shared[0].files?.[0].name).toBe("clip.mp4");
 		expect(shared[0].files?.[0].type).toBe("video/mp4");
+	});
+
+	it("omits Share for files larger than Chromium's 50 MiB limit", () => {
+		const oversized = {
+			size: MAX_SHARE_BYTES + 1,
+			type: "video/mp4",
+		} as Blob;
+		const actions = buildExportActions(oversized, "huge.mp4", "mp4", {
+			canShare: () => true,
+			share: async () => {},
+		});
+		expect(actions).toEqual([]);
 	});
 
 	it("stays quiet when the user cancels the OS share sheet", async () => {
@@ -66,12 +83,12 @@ describe("buildExportActions", () => {
 
 describe("notifyExportSaved", () => {
 	it("shows a saved toast with action buttons and fires the picked action", async () => {
-		let sharedTitle: string | undefined;
+		let sharedFile: string | undefined;
 		const blob = new Blob([new Uint8Array([1])], { type: "video/mp4" });
 		notifyExportSaved(blob, "night-2026-12-01.mp4", "mp4", {
 			canShare: () => true,
 			share: async (d) => {
-				sharedTitle = d.title;
+				sharedFile = d.files?.[0]?.name;
 			},
 		});
 		const toast = getToasts().at(-1);
@@ -81,6 +98,6 @@ describe("notifyExportSaved", () => {
 
 		runToastAction(toast!.id, 0);
 		await Promise.resolve();
-		expect(sharedTitle).toBe("night-2026-12-01.mp4");
+		expect(sharedFile).toBe("night-2026-12-01.mp4");
 	});
 });
