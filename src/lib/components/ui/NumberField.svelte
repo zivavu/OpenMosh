@@ -133,8 +133,8 @@
 	/* Reads as an instrument display: a number you check at a glance, so it sits
 	   in a sunken well in tabular mono. */
 	.number-field input[type="number"] {
-		width: 62px;
-		padding: 0.25rem 0.45rem;
+		width: var(--number-field-w, 62px);
+		padding: 0.25rem var(--number-field-px, 0.45rem);
 		border: 1px solid var(--line-strong);
 		border-radius: var(--r-2);
 		background: var(--sunken);
