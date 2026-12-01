@@ -54,6 +54,7 @@
 	} from "../../media";
 	import type { VideoPreviewPlayer } from "../../video-preview/preview-player.svelte";
 	import { maskPaint, tintedMask } from "../../effects/mask-paint.svelte";
+	import { compareView } from "../../compare-view.svelte";
 	import { uiPrefs } from "../../ui-prefs.svelte";
 	import MaskPaintLayer from "./MaskPaintLayer.svelte";
 	import MaskKeyLayer from "./MaskKeyLayer.svelte";
@@ -1024,6 +1025,29 @@
 	/** The time the last frame drew at, to draw it again for a held-back trace. */
 	let lastDrawAt = 0;
 
+	const bareText = (l: ResolvedTextLayer) => ({ ...l, effects: [] });
+	const bareMedia = (l: ResolvedMediaLayer): ResolvedMediaLayer => ({
+		...l,
+		effects: [],
+		...(l.transition?.from && {
+			transition: {
+				...l.transition,
+				from: { ...l.transition.from, effects: [] },
+			},
+		}),
+	});
+
+	// Holding the compare key shows it at once, playing or not.
+	let comparing = false;
+	$effect(() => {
+		if (compareView.on === comparing) return;
+		comparing = compareView.on;
+		untrack(() => {
+			if (renderer && !needsAnimation && !suspended && !externallyDriven)
+				drawFrame(lastDrawAt);
+		});
+	});
+
 	function drawFrame(now: number) {
 		lastDrawAt = now;
 		// Before anything renders: the bars have to see this frame's audio.
@@ -1062,12 +1086,13 @@
 			stacked > 0 ? effects.slice(0, effects.length - stacked) : effects;
 		requestHighlight();
 		// Solo drops the image chain and the fx lanes along with the source.
+		const bare = compareView.on && !suspended;
 		renderer!.render(
-			solo ? [] : base,
+			solo || bare ? [] : base,
 			now,
-			layers,
-			solo ? [] : postLayers,
-			shown,
+			bare ? layers.map(bareText) : layers,
+			solo || bare ? [] : postLayers,
+			bare ? shown.map(bareMedia) : shown,
 		);
 		// Every draw path ends here, so the outline follows any change.
 		updateOutline();

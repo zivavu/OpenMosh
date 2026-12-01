@@ -36,6 +36,11 @@ const FULLSCREEN: ShortcutRow = {
 	description: "Fullscreen preview; Esc leaves it",
 };
 
+const COMPARE: ShortcutRow = {
+	keys: ["B"],
+	description: "Hold to see the picture without effects",
+};
+
 const SLOW_SLIDER: ShortcutRow = {
 	keys: ["Ctrl/Cmd+Drag a slider"],
 	description: "Move it slowly, for small changes",
@@ -273,6 +278,7 @@ export function editorShortcutGroups(opts: {
 					description: "Play or pause, from the start marker",
 				},
 				FULLSCREEN,
+				COMPARE,
 				...(sequence
 					? []
 					: [
@@ -308,6 +314,7 @@ export function slideshowShortcutGroups(opts: {
 				{ keys: ["Space"], description: "Play or pause the preview" },
 				{ keys: ["Esc"], description: "Stop the preview" },
 				FULLSCREEN,
+				COMPARE,
 				MOSH,
 				SLOW_SLIDER,
 				...UNDO,
