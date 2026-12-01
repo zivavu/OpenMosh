@@ -41,6 +41,7 @@
 	} from "../../timeline/layer-order";
 	import type { GlRenderer, SourceFit } from "../../gl/renderer";
 	import { fitPreviewSize, measureDisplaySize } from "../../gl/preview-size";
+	import { computePeaks } from "../../mix/source-audio.svelte";
 	import { detectBpm } from "../../slideshow/bpm-detector";
 	import {
 		SlideshowFrameDriver,
@@ -1130,6 +1131,22 @@
 	let audioEl = $state<HTMLAudioElement | undefined>(undefined);
 	$effect(() => {
 		audio.setAudioEl(audioEl);
+	});
+
+	let trackPeaks = $state<Float32Array | null>(null);
+	$effect(() => {
+		const file = audio.trackFile;
+		trackPeaks = null;
+		if (!file) return;
+		let cancelled = false;
+		void getDecodedAudioBuffer(file)
+			.then((buf) => {
+				if (!cancelled) trackPeaks = computePeaks(buf);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	// Audio links and Audio Bars read each moment against the whole song.
@@ -2321,6 +2338,7 @@
 				<AudioTimeline
 					layout="lane"
 					label="AUD"
+					waveformPeaks={trackPeaks}
 					trackDuration={audio.trackDuration}
 					trackCurrentTime={audio.trackCurrentTime}
 					spanStart={audio.spanStart}

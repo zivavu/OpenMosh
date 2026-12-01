@@ -9,6 +9,8 @@
 	} from "lucide-svelte";
 	import { formatTime } from "../../audio/audio-utils";
 	import { tryGetTimelineStack } from "../../editor/timeline-stack.svelte";
+	import type { MixSegment } from "../../mix/plan";
+	import LaneWaveform from "../timeline/LaneWaveform.svelte";
 	import SpeedControl from "./SpeedControl.svelte";
 	import VolumeSlider from "./VolumeSlider.svelte";
 
@@ -37,6 +39,8 @@
 		/** `lane` puts the track on the enclosing TimelineStack's shared axis: it zooms
 		 * with every lane, and the stack draws the playhead and owns the transport. */
 		layout?: "bar" | "lane";
+		/** Optional peak envelope for lane layout; passing `null` holds the lane height while decoding. */
+		waveformPeaks?: Float32Array | null;
 	}
 
 	let {
@@ -60,6 +64,7 @@
 		onToggleLoop,
 		ariaLabel = "Timeline",
 		layout = "bar",
+		waveformPeaks = undefined,
 	}: Props = $props();
 
 	// Present whenever this is mounted inside a stack; used only in lane layout, so
@@ -98,6 +103,32 @@
 
 	let spanL = $derived(clampPct(spanStart));
 	let spanR = $derived(clampPct(spanEnd));
+
+	let waveGen = 0;
+	let waveformVersion = $state(0);
+	$effect(() => {
+		waveformPeaks;
+		waveformVersion = ++waveGen;
+	});
+	const waveformSegments = $derived<MixSegment[]>(
+		waveformPeaks && trackDuration > 0
+			? [
+					{
+						laneId: "track",
+						clipId: "track",
+						sourceId: "track",
+						drives: true,
+						start: 0,
+						end: trackDuration,
+						offset: 0,
+						rate: 1,
+						reversed: false,
+						gain: 1,
+						fade: { start: 0, end: trackDuration, fadeIn: 0, fadeOut: 0 },
+					},
+				]
+			: [],
+	);
 
 	function timeFromClientX(clientX: number): number {
 		if (stack) return stack.timeAt(clientX);
@@ -296,11 +327,21 @@
 		onpointerleave={() => (hoverHandle = null)}
 		ondblclick={onTimelineDblClick}
 	>
-		<div class="timeline-track">
+		<div
+			class="timeline-track"
+			class:has-wave={!!stack && waveformPeaks !== undefined}
+		>
 			<div
 				class="timeline-span"
 				style="left: {spanL}%; width: {Math.max(0, spanR - spanL)}%"
 			></div>
+			{#if stack && waveformPeaks}
+				<LaneWaveform
+					segments={waveformSegments}
+					peaksOf={() => waveformPeaks ?? null}
+					version={waveformVersion}
+				/>
+			{/if}
 			{#if onScreen(spanStart)}
 				<div
 					class="timeline-handle timeline-handle-start"
@@ -490,6 +531,11 @@
 		user-select: none;
 	}
 
+	.timeline-track.has-wave {
+		height: 30px;
+		--clip-fg: var(--live);
+	}
+
 	.timeline-span {
 		position: absolute;
 		top: 0;
@@ -523,6 +569,7 @@
 		bottom: 0;
 		width: 9px;
 		background: #4a4a56;
+		z-index: 2;
 		pointer-events: none;
 		transition:
 			background var(--t-fast),
