@@ -21,15 +21,29 @@
 		disabled?: boolean;
 		label?: string;
 		onCommit: (value: number) => void;
+		/** Double-click, unless the field is being typed in. */
+		onReset?: () => void;
 	}
 
-	let { id, value, min, max, step, display, disabled, label, onCommit }: Props =
-		$props();
+	let {
+		id,
+		value,
+		min,
+		max,
+		step,
+		display,
+		disabled,
+		label,
+		onCommit,
+		onReset,
+	}: Props = $props();
 
 	const range = $derived({ min, max, step, display });
 	let draft = $state<string | null>(null);
 	let scrubbing = $state(false);
 	let pressed = false;
+	/** Opened by the click just made, nothing typed yet: a second click resets. */
+	let justOpened = false;
 
 	function commit() {
 		if (draft === null) return;
@@ -68,6 +82,7 @@
 			if (!moved && ev.type === "pointerup") {
 				input.focus();
 				input.select();
+				justOpened = true;
 			}
 		};
 		input.addEventListener("pointermove", move);
@@ -75,7 +90,20 @@
 		input.addEventListener("pointercancel", up);
 	}
 
+	function ondblclick(e: MouseEvent & { currentTarget: HTMLInputElement }) {
+		if (!justOpened) {
+			// Selecting a word while typing; a row's reset mustn't fire.
+			e.stopPropagation();
+			return;
+		}
+		justOpened = false;
+		draft = null;
+		onReset?.();
+		e.currentTarget.blur();
+	}
+
 	function onkeydown(e: KeyboardEvent & { currentTarget: HTMLInputElement }) {
+		justOpened = false;
 		if (e.key === "Enter") {
 			commit();
 			e.currentTarget.blur();
@@ -102,8 +130,14 @@
 		{disabled}
 		aria-label={label}
 		value={draft ?? formatField(value, display)}
-		oninput={(e) => (draft = e.currentTarget.value)}
-		onblur={commit}
+		oninput={(e) => {
+			justOpened = false;
+			draft = e.currentTarget.value;
+		}}
+		onblur={() => {
+			justOpened = false;
+			commit();
+		}}
 		{onpointerdown}
 		onmousedown={(e) => {
 			// Focus waits for the release, so a drag scrubs instead of selecting text.
@@ -114,7 +148,7 @@
 			if (pressed) e.preventDefault();
 		}}
 		{onkeydown}
-		ondblclick={(e) => e.stopPropagation()}
+		{ondblclick}
 	/>
 	{#if display?.unit}<span class="unit">{display.unit}</span>{/if}
 </span>
