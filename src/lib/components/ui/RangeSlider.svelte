@@ -65,6 +65,7 @@
 		{step}
 		{display}
 		{disabled}
+		onReset={ondblclick}
 		onCommit={(v) => {
 			value = v;
 			oninput?.(v);
