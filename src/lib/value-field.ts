@@ -84,3 +84,13 @@ export function scrubField(
 	const snapped = min + Math.round((raw - min) / step) * step;
 	return clean(clamp(snapped, range));
 }
+
+/** A slider's read-out at its step's precision: `4` on a whole-number slider, `0.25`
+ * on one that steps in hundredths. */
+export function formatStepped(value: number, step: number): string {
+	const decimals =
+		step >= 1
+			? 0
+			: Math.min(3, Math.max(1, Math.ceil(-Math.log10(step) - 1e-9)));
+	return (+value).toFixed(decimals);
+}
