@@ -33,7 +33,7 @@ async function decodeSourceAudio(file: File): Promise<AudioBuffer | null> {
 	return (await viaMediabunny().catch(orNull)) ?? (await viaBrowser());
 }
 
-function computePeaks(buffer: AudioBuffer): Float32Array {
+export function computePeaks(buffer: AudioBuffer): Float32Array {
 	const step = Math.max(1, Math.round(buffer.sampleRate / PEAKS_PER_SEC));
 	const peaks = new Float32Array(Math.ceil(buffer.length / step));
 	for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
