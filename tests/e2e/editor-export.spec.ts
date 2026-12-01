@@ -75,7 +75,7 @@ test("records a cut, moshed timeline to a playable WebM as long as the song", as
 	await clipMoshButton(page).click();
 
 	const file = await exportAt(page);
-	expect(file.suggestedFilename()).toMatch(/^openmosh-\d+\.webm$/);
+	expect(file.suggestedFilename()).toMatch(/-\d{4}-\d{2}-\d{2}-\d{4}\.webm$/);
 
 	const path = (await file.path())!;
 	const bytes = readFileSync(path);

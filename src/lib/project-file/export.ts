@@ -3,10 +3,7 @@
 import { readNormalizedTracks } from "../audio/normalized-tracks";
 import { getTrack } from "../audio/track-library";
 import { APP_VERSION } from "../build-info";
-import {
-	projectKeyForSession,
-	readProjectNames,
-} from "../editor/project-names";
+import { ownProjectName } from "../editor/project-names";
 import {
 	loadRenderSettings,
 	type RenderSettings,
@@ -39,7 +36,7 @@ import {
 	type ProjectSongEntry,
 } from "./manifest";
 import { showToast, updateToast } from "../components/ui/toast.svelte";
-import { downloadFile } from "../utils";
+import { downloadFile, fileSafe } from "../utils";
 import { writeZip, type ZipEntryInput } from "./zip";
 
 export interface ProjectFileResult {
@@ -68,11 +65,7 @@ export function projectFileName(
 	name: string,
 	mode: ProjectFileMode = "sequence",
 ): string {
-	const base = name
-		.trim()
-		.replace(/[^\p{L}\p{M}\p{N}\-_. ]+/gu, "")
-		.replace(/\s+/g, "-")
-		.replace(/^-+|-+$/g, "");
+	const base = fileSafe(name);
 	return `${base || "openmosh-project"}${PROJECT_EXTENSIONS[mode]}`;
 }
 
@@ -203,10 +196,7 @@ async function projectName(
 	key: string,
 	content: ProjectContent,
 ): Promise<string> {
-	const own =
-		readProjectNames()[
-			content.mode === "sequence" ? key : projectKeyForSession(key)
-		];
+	const own = ownProjectName(key, content.mode);
 	if (own) return own;
 	const songId = content.trackId ?? content.entry?.song;
 	const track = songId ? await getTrack(songId).catch(() => null) : null;

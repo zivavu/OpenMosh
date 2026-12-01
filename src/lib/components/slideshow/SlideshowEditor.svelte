@@ -45,6 +45,7 @@
 	import { SlideshowFrameDriver } from "../../slideshow/frame-driver";
 	import { executeSlideshowRecording } from "../../slideshow/slideshow-recorder";
 	import { downloadBlob } from "../../recorder";
+	import { ownProjectName } from "../../editor/project-names";
 	import type {
 		SlideshowConfig,
 		SlideshowMoshMode,
@@ -1685,6 +1686,10 @@
 	}
 	const recordingState = createRecordingState();
 
+	function exportTitle(): string | undefined {
+		return ownProjectName(ownSessionKey, "slideshow") ?? audio.trackFile?.name;
+	}
+
 	async function startRecording() {
 		if (
 			!canvasEl ||
@@ -1703,6 +1708,7 @@
 		await recordingState.run(
 			(signal) =>
 				executeSlideshowRecording({
+					title: exportTitle(),
 					fps: recordFps,
 					slides: [...slides],
 					config,
@@ -1795,7 +1801,7 @@
 				r.resize(prevW, prevH);
 				draw();
 			}
-			if (blob) downloadBlob(blob, "png");
+			if (blob) downloadBlob(blob, "png", exportTitle());
 		}, "image/png");
 	}
 

@@ -70,6 +70,7 @@
 	import { plainCopy } from "../../plain-copy.svelte";
 	import { clearEffects as clearEffectsFn } from "../../editor/mosh";
 	import { executeRecording } from "../../editor/recording";
+	import { ownProjectName } from "../../editor/project-names";
 	import { createRecordingState } from "../../editor/recording-state.svelte";
 	import { createMoshSession } from "../../editor/mosh-session";
 	import { PanelBurstController } from "../../editor/panel-burst";
@@ -2161,7 +2162,7 @@
 			canvasEl!.toBlob(
 				(blob) => {
 					done();
-					if (blob) downloadBlob(blob, ext);
+					if (blob) downloadBlob(blob, ext, exportTitle());
 				},
 				mimeType,
 				format === "jpg" ? 0.92 : undefined,
@@ -2802,6 +2803,14 @@
 	let effectiveDuration = $derived(clock.exportDuration);
 	const recordingState = createRecordingState();
 
+	function exportTitle(): string | undefined {
+		return (
+			ownProjectName(keys.ownKey, keys.mode) ??
+			audio.trackFile?.name ??
+			file?.name
+		);
+	}
+
 	async function startRecording() {
 		if (!canvasEl || !glRenderer || recordingState.recording) return;
 		if (noSequenceMedia) {
@@ -2846,6 +2855,7 @@
 		await recordingState.run(
 			async (signal) =>
 				executeRecording({
+					title: exportTitle(),
 					fps: recordFps,
 					recordDuration,
 					canvas: canvasEl!,
