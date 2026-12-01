@@ -6,6 +6,9 @@ import {
 	UNDO_TOAST_MS,
 } from "./components/ui/toast.svelte";
 
+/** Chromium rejects Web Share files above 50 MiB even though canShare() returns true. */
+export const MAX_SHARE_BYTES = 50 * 1024 * 1024;
+
 export interface ExportShareEnv {
 	share?: (data: ShareData) => Promise<void>;
 	canShare?: (data: ShareData) => boolean;
@@ -64,6 +67,7 @@ async function blobToPng(blob: Blob): Promise<Blob> {
 
 function canShareFile(file: File, env: ExportShareEnv): boolean {
 	if (!env.share || !env.canShare) return false;
+	if (file.size > MAX_SHARE_BYTES) return false;
 	try {
 		return env.canShare({ files: [file] });
 	} catch {
@@ -102,20 +106,22 @@ export function buildExportActions(
 		});
 	}
 
-	const file = new File([blob], name, {
-		type: blob.type || mimeForExt(ext),
-	});
-	if (canShareFile(file, env)) {
-		actions.push({
-			label: "Share",
-			run: () => {
-				void env.share!({ files: [file], title: name }).catch((err) => {
-					if ((err as { name?: string })?.name !== "AbortError") {
-						showToast("Couldn't share that file", "error");
-					}
-				});
-			},
+	if (blob.size <= MAX_SHARE_BYTES) {
+		const file = new File([blob], name, {
+			type: blob.type || mimeForExt(ext),
 		});
+		if (canShareFile(file, env)) {
+			actions.push({
+				label: "Share",
+				run: () => {
+					void env.share!({ files: [file] }).catch((err) => {
+						if ((err as { name?: string })?.name !== "AbortError") {
+							showToast("Couldn't share that file", "error");
+						}
+					});
+				},
+			});
+		}
 	}
 
 	return actions;
