@@ -74,7 +74,11 @@
 	} from "../../project-file/manifest";
 	import { readProjectNames, setProjectName } from "../../editor/project-names";
 	import RenameInput from "./RenameInput.svelte";
-	import { deleteRecentEdit } from "../../editor/storage-inventory";
+	import {
+		flushPendingDeletes,
+		isPendingDelete,
+		queueRecentDelete,
+	} from "../../editor/pending-delete.svelte";
 	import {
 		DEFAULT_SETTINGS,
 		demoBackgroundEnabled,
@@ -198,58 +202,41 @@
 		download: () => void;
 	}
 	let recentRows = $derived<RecentRow[]>(
-		saved[selectedMode].map((edit) => {
-			const name = recentEditName(edit, projectNames);
-			return {
-				...edit,
-				name,
-				title:
-					edit.mode === "sequence"
-						? `Reopen "${name}" with its ${edit.sourceCount} source${edit.sourceCount === 1 ? "" : "s"}`
-						: `Reopen "${name}" with the work already done on it`,
-				open: () => {
-					// Reopening a song is entering the editor too; the stored value stays "sequence".
-					updateSettings({ lastMode: edit.mode });
-					if (edit.mode === "sequence") onSequenceFromSong(edit.key);
-					else onSessionOpen(edit.mode, edit.key);
-				},
-				download: () => downloadProject(edit.key, edit.mode),
-			};
-		}),
+		saved[selectedMode]
+			.filter((edit) => !isPendingDelete(edit.mode, edit.key))
+			.map((edit) => {
+				const name = recentEditName(edit, projectNames);
+				return {
+					...edit,
+					name,
+					title:
+						edit.mode === "sequence"
+							? `Reopen "${name}" with its ${edit.sourceCount} source${edit.sourceCount === 1 ? "" : "s"}`
+							: `Reopen "${name}" with the work already done on it`,
+					open: () => {
+						// Reopening a song is entering the editor too; the stored value stays "sequence".
+						updateSettings({ lastMode: edit.mode });
+						if (edit.mode === "sequence") onSequenceFromSong(edit.key);
+						else onSessionOpen(edit.mode, edit.key);
+					},
+					download: () => downloadProject(edit.key, edit.mode),
+				};
+			}),
 	);
 
-	// Deleting from here is the storage manager's deletion, reached without opening it.
-	const loadConfirmDialog = lazy(() => import("./ConfirmDialog.svelte"));
-	interface PendingDelete {
-		title: string;
-		message: string;
-		run: () => Promise<void>;
-	}
-	let pendingDelete = $state<PendingDelete | null>(null);
-	let deleting = $state(false);
-
-	function askDeleteRow(row: RecentRow) {
-		pendingDelete = {
-			title: "Delete project",
-			message: `Removes the saved work on "${row.name}" and any media only it uses. Your songs and other projects stay. This can't be undone.`,
-			run: () => deleteRecentEdit(row.mode, row.key),
-		};
+	// Deleting from here hides the row right away and finishes in storage once Undo passes.
+	function deleteRow(row: RecentRow) {
+		queueRecentDelete(row.mode, row.key, row.name, {
+			onCommitted: () => {
+				saved[row.mode] = saved[row.mode].filter((e) => e.key !== row.key);
+				refreshSaved();
+			},
+		});
 	}
 
-	async function runPendingDelete() {
-		const action = pendingDelete;
-		if (!action || deleting) return;
-		pendingDelete = null;
-		deleting = true;
-		try {
-			await action.run();
-		} catch (e) {
-			console.error(e);
-			showToast("Couldn't delete that — storage refused the write", "error");
-		} finally {
-			deleting = false;
-			refreshSaved();
-		}
+	async function openStorage() {
+		await flushPendingDeletes();
+		storageOpen = true;
 	}
 
 	/** The row whose name is a field right now. Blank clears the custom name. */
@@ -978,8 +965,7 @@
 								class="saved-action danger"
 								title="Delete"
 								aria-label={`Delete ${row.name}`}
-								disabled={deleting}
-								onclick={() => askDeleteRow(row)}
+								onclick={() => deleteRow(row)}
 							>
 								<Trash2 size={12} />
 							</button>
@@ -1011,7 +997,7 @@
 		<div class="corner-version"><VersionTag /></div>
 		<div class="corner-links">
 			<RoundButton
-				onclick={() => (storageOpen = true)}
+				onclick={openStorage}
 				title="Manage stored projects and media"
 				label="Manage storage"
 			>
@@ -1026,21 +1012,6 @@
 			<FeedbackButton />
 		</div>
 	</footer>
-
-	{#if pendingDelete}
-		{#await loadConfirmDialog() then ConfirmDialog}
-			<ConfirmDialog
-				title={pendingDelete.title}
-				message={pendingDelete.message}
-				confirmLabel="Delete"
-				danger
-				onConfirm={runPendingDelete}
-				onCancel={() => (pendingDelete = null)}
-			/>
-		{:catch}
-			<LoadFailed onclose={() => (pendingDelete = null)} />
-		{/await}
-	{/if}
 
 	{#if storageOpen}
 		{#await loadStorageModal() then StorageModal}

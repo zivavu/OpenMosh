@@ -27,6 +27,8 @@ const deadlines = new Map<number, number>();
 /** Toasts under the pointer or holding focus: how many holds, and the time left
  * (null for one that stays until dismissed). */
 const holds = new Map<number, { count: number; left: number | null }>();
+/** Callbacks that run when a toast expires or is closed without its action firing. */
+const onDismissCallbacks = new Map<number, () => void>();
 /** A toast let go with almost no time left still stays long enough to read again. */
 const MIN_AFTER_HOLD_MS = 1500;
 
@@ -85,9 +87,11 @@ export function showToast(
 	type: ToastType = "info",
 	duration = 4000,
 	action?: ToastAction,
+	onDismiss?: () => void,
 ) {
 	const id = nextId++;
 	toasts = [...toasts, { id, message, type, duration, action }];
+	if (onDismiss) onDismissCallbacks.set(id, onDismiss);
 	dismissAfter(id, duration);
 	return id;
 }
@@ -102,6 +106,7 @@ export function updateToast(
 ) {
 	if (!toasts.some((t) => t.id === id))
 		return showToast(message, type, duration);
+	onDismissCallbacks.delete(id);
 	toasts = toasts.map((t) =>
 		t.id === id ? { ...t, message, type, duration, action: undefined } : t,
 	);
@@ -109,18 +114,26 @@ export function updateToast(
 	return id;
 }
 
-/** Run a toast's action and dismiss it. */
-export function runToastAction(id: number) {
-	const toast = toasts.find((t) => t.id === id);
-	if (!toast?.action) return;
-	dismissToast(id);
-	toast.action.run();
-}
-
-export function dismissToast(id: number) {
+function removeToast(id: number) {
 	clearTimeout(timers.get(id));
 	timers.delete(id);
 	deadlines.delete(id);
 	holds.delete(id);
 	toasts = toasts.filter((t) => t.id !== id);
+}
+
+/** Run a toast's action and dismiss it without triggering onDismiss. */
+export function runToastAction(id: number) {
+	const toast = toasts.find((t) => t.id === id);
+	if (!toast?.action) return;
+	onDismissCallbacks.delete(id);
+	removeToast(id);
+	toast.action.run();
+}
+
+export function dismissToast(id: number) {
+	const onDismiss = onDismissCallbacks.get(id);
+	onDismissCallbacks.delete(id);
+	removeToast(id);
+	onDismiss?.();
 }

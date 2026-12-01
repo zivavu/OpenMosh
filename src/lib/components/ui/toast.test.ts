@@ -4,6 +4,7 @@ import {
 	getToasts,
 	holdToast,
 	releaseToast,
+	runToastAction,
 	showToast,
 	updateToast,
 } from "./toast.svelte";
@@ -39,6 +40,42 @@ describe("updateToast", () => {
 		await new Promise((r) => setTimeout(r, 40));
 		expect(getToasts().map((t) => t.message)).toEqual(["Saved"]);
 		dismissToast(id);
+	});
+});
+
+describe("onDismiss", () => {
+	it("fires once when a toast expires", async () => {
+		let calls = 0;
+		showToast("Deleted", "info", 20, { label: "Undo", run: () => {} }, () => {
+			calls++;
+		});
+		await wait(40);
+		expect(calls).toBe(1);
+	});
+
+	it("fires once when dismissed manually, not twice", () => {
+		let calls = 0;
+		const id = showToast("Deleted", "info", 0, undefined, () => {
+			calls++;
+		});
+		dismissToast(id);
+		dismissToast(id);
+		expect(calls).toBe(1);
+	});
+
+	it("skips onDismiss when the toast's action runs", () => {
+		let dismissed = 0;
+		let undone = 0;
+		const id = showToast(
+			"Deleted",
+			"info",
+			0,
+			{ label: "Undo", run: () => undone++ },
+			() => dismissed++,
+		);
+		runToastAction(id);
+		expect(undone).toBe(1);
+		expect(dismissed).toBe(0);
 	});
 });
 
