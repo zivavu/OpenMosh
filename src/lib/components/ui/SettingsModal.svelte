@@ -13,7 +13,9 @@
 		/>
 		<span class="text">
 			<span class="name">Number inputs</span>
-			<span class="hint">Type exact values instead of dragging sliders.</span>
+			<span class="hint"
+				>Type exact values, or drag a field sideways to change it.</span
+			>
 		</span>
 	</label>
 	<label class="setting">

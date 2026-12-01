@@ -5,6 +5,7 @@ import {
 	parseField,
 	percent,
 	percentOf,
+	scrubField,
 	speedFactor,
 	stepField,
 } from "./value-field";
@@ -72,5 +73,28 @@ describe("stepField", () => {
 	test("stops at the ends", () => {
 		expect(stepField(1, 1, false, unit)).toBe(1);
 		expect(stepField(0, -1, true, unit)).toBe(0);
+	});
+});
+
+describe("scrubField", () => {
+	test("sweeps the whole range in 200px", () => {
+		expect(scrubField(0, 100, unit)).toBe(0.5);
+		expect(scrubField(0.5, -50, unit)).toBe(0.25);
+	});
+
+	test("lands on the step grid", () => {
+		expect(scrubField(0.123, 1, unit)).toBe(0.13);
+		expect(scrubField(1, 3, { min: 1, max: 20, step: 1 })).toBe(1);
+	});
+
+	test("gives a short range room for each step", () => {
+		const short = { min: 1, max: 4, step: 1 };
+		expect(scrubField(1, 8, short)).toBe(2);
+		expect(scrubField(1, 16, short)).toBe(3);
+	});
+
+	test("stops at the ends", () => {
+		expect(scrubField(0.9, 500, unit)).toBe(1);
+		expect(scrubField(0.1, -500, unit)).toBe(0);
 	});
 });
