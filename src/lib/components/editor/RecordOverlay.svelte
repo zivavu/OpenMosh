@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { modalDialog } from "../../actions/modal-dialog";
+	import { ExportClock, formatClock } from "../../export-eta";
 
 	interface Props {
 		recording: boolean;
@@ -10,6 +11,54 @@
 
 	let { recording, recordProgress, recordFinalizing, onCancel }: Props =
 		$props();
+
+	let elapsed = $state(0);
+	let remaining = $state<number | null>(null);
+	const pct = $derived(Math.round(recordProgress * 100));
+
+	$effect(() => {
+		if (!recording) return;
+		const clock = new ExportClock(performance.now());
+		elapsed = 0;
+		remaining = null;
+		const tick = setInterval(() => {
+			const now = performance.now();
+			elapsed = clock.elapsed(now);
+			remaining = recordFinalizing
+				? null
+				: clock.remaining(recordProgress, now);
+		}, 500);
+		return () => clearInterval(tick);
+	});
+
+	// The tab says how far along it is, so a long export can be watched from another tab.
+	let pageTitle = "";
+	$effect(() => {
+		if (!recording) return;
+		pageTitle = document.title;
+		return () => {
+			const finished = recordProgress >= 1;
+			document.title = pageTitle;
+			if (finished && document.hidden) markDoneUntilSeen(pageTitle);
+		};
+	});
+
+	$effect(() => {
+		if (!recording) return;
+		document.title = recordFinalizing
+			? `Writing file · ${pageTitle}`
+			: `${pct}% · ${pageTitle}`;
+	});
+
+	function markDoneUntilSeen(title: string) {
+		document.title = `Export done · ${title}`;
+		const seen = () => {
+			if (document.hidden) return;
+			document.title = title;
+			document.removeEventListener("visibilitychange", seen);
+		};
+		document.addEventListener("visibilitychange", seen);
+	}
 </script>
 
 {#if recording}
@@ -35,7 +84,13 @@
 				></div>
 			</div>
 			{#if !recordFinalizing}
-				<p class="record-pct">{Math.round(recordProgress * 100)}%</p>
+				<p class="record-pct">
+					{pct}%
+					<span class="record-time">
+						{formatClock(elapsed)}{#if remaining !== null}
+							· about {formatClock(remaining)} left{/if}
+					</span>
+				</p>
 			{/if}
 			<button class="rec-cancel-btn" onclick={onCancel}>Cancel</button>
 		</div>
@@ -132,10 +187,19 @@
 	}
 
 	.record-pct {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.2rem;
 		font-family: var(--font-mono);
 		font-size: 0.72rem;
 		color: var(--text-2);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.record-time {
+		color: var(--text-3);
+		font-size: 0.66rem;
 	}
 
 	.rec-cancel-btn {
