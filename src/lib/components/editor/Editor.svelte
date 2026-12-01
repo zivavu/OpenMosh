@@ -71,6 +71,7 @@
 	import { clearEffects as clearEffectsFn } from "../../editor/mosh";
 	import { executeRecording } from "../../editor/recording";
 	import { ownProjectName } from "../../editor/project-names";
+	import { projectFileModeOf } from "../../project-file/manifest";
 	import { compareView } from "../../compare-view.svelte";
 	import { shortcutsModal } from "../ui/shortcuts-modal.svelte";
 	import { createRecordingState } from "../../editor/recording-state.svelte";
@@ -298,6 +299,8 @@
 		onExit?: () => void;
 		/** Open another saved project of this mode in place of this one. */
 		onOpenProject?: (key: string) => void;
+		/** A dropped or pasted project file, opened in place of this edit. */
+		onProjectFile?: (file: File) => void;
 		/** The edit now saves under this key. */
 		onProjectReady?: (key: string) => void;
 	}
@@ -316,6 +319,7 @@
 		warmRenderer = null,
 		onExit,
 		onOpenProject,
+		onProjectFile,
 		onProjectReady,
 	}: Props = $props();
 
@@ -2956,6 +2960,8 @@
 
 	function handleDroppedFiles(files: FileList | File[]) {
 		const all = Array.from(files, withMediaType);
+		const project = all.find((f) => projectFileModeOf(f.name) !== null);
+		if (project && onProjectFile) return onProjectFile(project);
 		const audioFiles = all.filter((f) => f.type.startsWith("audio/"));
 		if (audioFiles.length > 0) songs.addFiles(audioFiles);
 		if (!isSequenceMode && all.some(isMeshFile)) {
