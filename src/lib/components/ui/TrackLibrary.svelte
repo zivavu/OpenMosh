@@ -48,11 +48,13 @@
 		TRACK_DND_TYPE,
 	} from "../../editor/source-drag.svelte";
 	import {
+		isPendingDelete,
+		queueRecentDelete,
+	} from "../../editor/pending-delete.svelte";
+	import {
 		countTrackUsers,
-		deleteRecentEdit,
 		type ProjectMode,
 	} from "../../editor/storage-inventory";
-	import { showToast } from "./toast.svelte";
 	import { fmtAgo } from "../../utils";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
 	import RenameInput from "./RenameInput.svelte";
@@ -146,26 +148,13 @@
 		projectNames = readProjectNames();
 	}
 
-	interface ProjectDelete {
-		key: string;
-		name: string;
-	}
-	let pendingProjectDelete = $state<ProjectDelete | null>(null);
-
-	async function deleteProject({ key }: ProjectDelete) {
-		pendingProjectDelete = null;
-		projects = projects.filter((p) => p.key !== key);
-		try {
-			await deleteRecentEdit(projectMode, key);
-		} catch (e) {
-			console.error("Failed to delete project:", e);
-			showToast(
-				"Couldn't delete that project. Storage refused the write.",
-				"error",
-			);
-		} finally {
-			refreshProjects();
-		}
+	function deleteProject(key: string, name: string) {
+		queueRecentDelete(projectMode, key, name, {
+			onCommitted: () => {
+				projects = projects.filter((p) => p.key !== key);
+				refreshProjects();
+			},
+		});
 	}
 
 	const OPEN_KEY = "openmosh-library-open";
@@ -203,14 +192,19 @@
 		return !q || names.some((name) => name.toLowerCase().includes(q));
 	}
 
+	const visibleProjects = $derived(
+		projects.filter((p) => !isPendingDelete(projectMode, p.key)),
+	);
 	const shownProjects = $derived(
-		projects.filter((p) => matchesQuery(recentEditName(p, projectNames))),
+		visibleProjects.filter((p) =>
+			matchesQuery(recentEditName(p, projectNames)),
+		),
 	);
 	const shownTracks = $derived(
 		tracks.filter((t) => matchesQuery(t.name, trackFileName(t))),
 	);
 	const listEmpty = $derived(
-		showing === "projects" ? projects.length === 0 : tracks.length === 0,
+		showing === "projects" ? visibleProjects.length === 0 : tracks.length === 0,
 	);
 
 	let normalizedIds = $state<Set<string>>(readNormalizedTracks());
@@ -278,7 +272,7 @@
 	onMount(() => {
 		// The confirm dialog sits outside the panel; clicks in it aren't "away".
 		function onPointerDown(e: PointerEvent) {
-			if (pendingDelete || pendingProjectDelete) return;
+			if (pendingDelete) return;
 			if (open && libraryEl && !libraryEl.contains(e.target as Node)) {
 				open = false;
 			}
@@ -600,7 +594,7 @@
 		{/if}
 
 		{#if showing === "projects"}
-			{#if projects.length === 0}
+			{#if visibleProjects.length === 0}
 				<div class="empty">
 					No saved projects yet.<br />This one saves as you work.
 				</div>
@@ -653,8 +647,7 @@
 									{#if !isOpen}
 										<button
 											class="project-action danger"
-											onclick={() =>
-												(pendingProjectDelete = { key: project.key, name })}
+											onclick={() => deleteProject(project.key, name)}
 											title="Delete"
 											aria-label="Delete {name}"
 										>
@@ -744,18 +737,6 @@
 		{/if}
 	</div>
 </div>
-
-{#if pendingProjectDelete}
-	<ConfirmDialog
-		title="Delete “{pendingProjectDelete.name}”?"
-		message="Removes this project's timeline and any media only it uses. Your songs and other projects stay. This can't be undone."
-		confirmLabel="Delete project"
-		cancelLabel="Cancel"
-		danger
-		onConfirm={() => deleteProject(pendingProjectDelete!)}
-		onCancel={() => (pendingProjectDelete = null)}
-	/>
-{/if}
 
 {#if pendingDelete}
 	<ConfirmDialog
