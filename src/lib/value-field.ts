@@ -66,3 +66,21 @@ export function stepField(
 	const by = range.step * (coarse ? 10 : 1);
 	return clean(clamp(value + direction * by, range));
 }
+
+/** A drag across a field sweeps its whole range in this many pixels... */
+const SCRUB_SPAN_PX = 200;
+/** ...but never takes more than this many for one step. */
+const SCRUB_STEP_PX = 8;
+
+/** The value after dragging a field `dx` pixels sideways, on the slider's step grid. */
+export function scrubField(
+	start: number,
+	dx: number,
+	range: FieldRange,
+): number {
+	const { min, max, step } = range;
+	const perPx = Math.max((max - min) / SCRUB_SPAN_PX, step / SCRUB_STEP_PX);
+	const raw = start + dx * perPx;
+	const snapped = min + Math.round((raw - min) / step) * step;
+	return clean(clamp(snapped, range));
+}
