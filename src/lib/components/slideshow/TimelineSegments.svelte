@@ -74,6 +74,8 @@
 
 	// One axis for the whole stack: zoom, pan and the playhead live there.
 	const stack = getTimelineStack();
+	/** Segment edges aren't snap targets, so nothing needs leaving out. */
+	const NONE: ReadonlySet<string> = new Set();
 	const vp = stack.vp;
 	const laneTrack = stack.lane;
 	let trackDuration = $derived(stack.trackDuration);
@@ -587,7 +589,7 @@
 				boundaries.snapshotForDrag();
 			}
 			dragMoved = true;
-			const time = vp.clientXToTime(e.clientX);
+			const time = stack.snapTime(vp.clientXToTime(e.clientX), NONE, e.altKey);
 			const { leftSegId, rightSegId } = dragging;
 			const updates: Record<string, Partial<TimelineSegment>> = {};
 
@@ -625,13 +627,20 @@
 				boundaries.snapshotForDrag();
 			}
 			dragMoved = true;
+			const raw = vp.clientXToTime(e.clientX) - dragging.anchorTime;
+			const shift = stack.snapShift(
+				dragging.boundaries.map((b) => b.time + raw),
+				NONE,
+				e.altKey,
+			);
 			const delta = clampGroupDelta(
-				vp.clientXToTime(e.clientX) - dragging.anchorTime,
+				raw + shift,
 				dragging.boundaries,
 				dragging.nonSelectedBoundaries,
 				trackDuration,
 				MIN_SEGMENT_DURATION,
 			);
+			stack.confirmSnap(dragging.boundaries.map((b) => b.time + delta));
 			const updates = groupDeltaUpdates(dragging.boundaries, delta);
 
 			emitLive({
@@ -692,6 +701,7 @@
 				});
 			}
 		}
+		stack.endSnap();
 		dragging = null;
 		dragMoved = false;
 	}
