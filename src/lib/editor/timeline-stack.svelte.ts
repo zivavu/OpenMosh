@@ -2,6 +2,7 @@
 
 import { getContext, setContext, untrack, type Snippet } from "svelte";
 import { findSnap, landedAt, type SnapPoint } from "../timeline/snap";
+import { nextEditPoint } from "../timeline/edit-points";
 import { edgeOvershoot, edgeScrollSpeed } from "../timeline/edge-scroll";
 import { framedView, TimelineViewport } from "./timeline-viewport.svelte";
 import { joinEdit, sharedEditSeq } from "./edit-clock";
@@ -582,6 +583,15 @@ export class TimelineStackState {
 		this.staticTime = clamped;
 		this.followPlayhead = false;
 		this.#seek(clamped);
+	}
+
+	/** The start marker to the next clip edge, project end or start either side. */
+	jumpEdit(direction: -1 | 1): void {
+		const points = [0, this.#getDuration()];
+		for (const source of this.#snapSources.values())
+			for (const p of source()) points.push(p.time);
+		const to = nextEditPoint(points, this.staticTime, direction);
+		if (to !== null) this.seekStatic(to);
 	}
 
 	/** The static playhead to where the clock is, leaving playback running. */

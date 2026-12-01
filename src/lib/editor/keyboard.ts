@@ -26,6 +26,12 @@ export interface KeyboardActions {
 	zoomTimeline: (inward: boolean) => void;
 	/** \ : frame the selected clips, or the whole project. */
 	frameTimeline?: () => void;
+	/** ↑/↓: the start marker to the previous or next edit point. */
+	jumpEdit?: (direction: -1 | 1) => void;
+	/** Home/End: the start marker to the project's start or end. */
+	jumpToEnd?: (end: "start" | "end") => void;
+	/** ?: the shortcuts sheet. */
+	showShortcuts?: () => void;
 	/** J/K: the playhead to the previous or next key. */
 	stepKey?: (direction: -1 | 1) => void;
 	/** B, held: the preview without effects. */
@@ -75,6 +81,12 @@ export function createKeyboardHandler(
 
 		// Bare keys belong to whichever control has focus, if any.
 		if (isInteractiveTarget(e.target)) return;
+
+		if (e.key === "?" && actions.showShortcuts) {
+			e.preventDefault();
+			actions.showShortcuts();
+			return;
+		}
 
 		if (e.key === "ArrowRight") {
 			e.preventDefault();
@@ -129,6 +141,18 @@ export function createKeyboardHandler(
 		} else if (!mod && e.key === "\\" && actions.frameTimeline) {
 			e.preventDefault();
 			actions.frameTimeline();
+		} else if (
+			(e.key === "ArrowUp" || e.key === "ArrowDown") &&
+			actions.jumpEdit &&
+			!mod &&
+			!e.altKey &&
+			!e.shiftKey
+		) {
+			e.preventDefault();
+			actions.jumpEdit(e.key === "ArrowUp" ? -1 : 1);
+		} else if ((e.key === "Home" || e.key === "End") && actions.jumpToEnd) {
+			e.preventDefault();
+			actions.jumpToEnd(e.key === "Home" ? "start" : "end");
 		}
 	};
 }

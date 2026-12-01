@@ -41,6 +41,8 @@ const COMPARE: ShortcutRow = {
 	description: "Hold to see the picture without effects",
 };
 
+const SHORTCUTS: ShortcutRow = { keys: ["?"], description: "This list" };
+
 const SLOW_SLIDER: ShortcutRow = {
 	keys: ["Ctrl/Cmd+Drag a slider"],
 	description: "Move it slowly, for small changes",
@@ -87,6 +89,14 @@ const timelineGroup = (wheelScrollsLanes: boolean): ShortcutGroup => ({
 		{
 			keys: ["D"],
 			description: "Put the start marker where playback is, and keep playing",
+		},
+		{
+			keys: ["↑", "↓"],
+			description: "Move the start marker to the previous or next clip edge",
+		},
+		{
+			keys: ["Home", "End"],
+			description: "Move the start marker to the start or end",
 		},
 	],
 });
@@ -297,6 +307,7 @@ export function editorShortcutGroups(opts: {
 				...UNDO,
 				SAVE_FRAME,
 				SAVE_PROJECT,
+				SHORTCUTS,
 			],
 		},
 		timelineGroup(sequence),
@@ -325,6 +336,7 @@ export function slideshowShortcutGroups(opts: {
 				...UNDO,
 				SAVE_FRAME,
 				SAVE_PROJECT,
+				SHORTCUTS,
 			],
 		},
 		timelineGroup(false),

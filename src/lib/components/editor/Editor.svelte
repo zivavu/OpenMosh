@@ -72,6 +72,7 @@
 	import { executeRecording } from "../../editor/recording";
 	import { ownProjectName } from "../../editor/project-names";
 	import { compareView } from "../../compare-view.svelte";
+	import { shortcutsModal } from "../ui/shortcuts-modal.svelte";
 	import { createRecordingState } from "../../editor/recording-state.svelte";
 	import { createMoshSession } from "../../editor/mosh-session";
 	import { PanelBurstController } from "../../editor/panel-burst";
@@ -591,7 +592,6 @@
 	let sourceFit = $state<SourceFit>(
 		saved.sourceFit ?? DEFAULT_SETTINGS.sourceFit,
 	);
-	let showShortcuts = $state(false);
 	let previewFullscreen = $state(false);
 	const fullscreenSupported =
 		typeof document !== "undefined" && document.fullscreenEnabled;
@@ -2111,6 +2111,12 @@
 			timelineAxis?.activeLaneSplitAt?.(timelineAxis.currentTime),
 		zoomTimeline: (inward) => timelineAxis?.vp.zoomStep(inward),
 		frameTimeline: () => timelineAxis?.frameSelection(),
+		jumpEdit: (direction) => timelineAxis?.jumpEdit(direction),
+		jumpToEnd: (end) =>
+			timelineAxis?.seekStatic(
+				end === "start" ? 0 : timelineAxis.trackDuration,
+			),
+		showShortcuts: () => (shortcutsModal.open = true),
 		stepKey: (direction) => {
 			if (isSequenceMode) stepKey(direction);
 		},
@@ -3320,7 +3326,7 @@
 					{#if hasKeyboard}
 						<button
 							class="bar-icon"
-							onclick={() => (showShortcuts = true)}
+							onclick={() => (shortcutsModal.open = true)}
 							title="Keyboard shortcuts"
 							aria-label="Keyboard shortcuts"
 						>
@@ -4060,14 +4066,14 @@
 		{/await}
 	{/if}
 
-	{#if showShortcuts}
+	{#if shortcutsModal.open}
 		{#await loadShortcutsModal() then ShortcutsModal}
 			<ShortcutsModal
 				groups={shortcutGroups}
-				onClose={() => (showShortcuts = false)}
+				onClose={() => (shortcutsModal.open = false)}
 			/>
 		{:catch}
-			<LoadFailed onclose={() => (showShortcuts = false)} />
+			<LoadFailed onclose={() => (shortcutsModal.open = false)} />
 		{/await}
 	{/if}
 
