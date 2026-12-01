@@ -24,6 +24,8 @@ export interface KeyboardActions {
 	/** S: cut the clip under the playhead on the lane last touched. */
 	splitAtPlayhead: () => void;
 	zoomTimeline: (inward: boolean) => void;
+	/** \ : frame the selected clips, or the whole project. */
+	frameTimeline?: () => void;
 	/** J/K: the playhead to the previous or next key. */
 	stepKey?: (direction: -1 | 1) => void;
 	/** B, held: the preview without effects. */
@@ -124,6 +126,9 @@ export function createKeyboardHandler(
 		} else if (!mod && (e.key === "-" || e.key === "_")) {
 			e.preventDefault();
 			actions.zoomTimeline(false);
+		} else if (!mod && e.key === "\\" && actions.frameTimeline) {
+			e.preventDefault();
+			actions.frameTimeline();
 		}
 	};
 }

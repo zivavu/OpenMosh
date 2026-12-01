@@ -2110,6 +2110,7 @@
 		splitAtPlayhead: () =>
 			timelineAxis?.activeLaneSplitAt?.(timelineAxis.currentTime),
 		zoomTimeline: (inward) => timelineAxis?.vp.zoomStep(inward),
+		frameTimeline: () => timelineAxis?.frameSelection(),
 		stepKey: (direction) => {
 			if (isSequenceMode) stepKey(direction);
 		},

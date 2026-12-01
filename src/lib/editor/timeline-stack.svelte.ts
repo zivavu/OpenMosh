@@ -3,7 +3,7 @@
 import { getContext, setContext, untrack, type Snippet } from "svelte";
 import { findSnap, landedAt, type SnapPoint } from "../timeline/snap";
 import { edgeOvershoot, edgeScrollSpeed } from "../timeline/edge-scroll";
-import { TimelineViewport } from "./timeline-viewport.svelte";
+import { framedView, TimelineViewport } from "./timeline-viewport.svelte";
 import { joinEdit, sharedEditSeq } from "./edit-clock";
 
 /** How long the view takes to settle on the whole project after a drag. */
@@ -86,6 +86,41 @@ export class TimelineStackState {
 	dragReadout = $state<{ x: number; y: number; text: string } | null>(null);
 
 	readonly #snapSources = new Map<string, () => SnapPoint[]>();
+
+	readonly #selectionSources = new Map<
+		string,
+		() => readonly { start: number; end: number }[]
+	>();
+
+	/** Register a lane's selected clips, for framing. Returns unregister. */
+	registerSelectionSource(
+		laneId: string,
+		selected: () => readonly { start: number; end: number }[],
+	): () => void {
+		this.#selectionSources.set(laneId, selected);
+		return () => this.#selectionSources.delete(laneId);
+	}
+
+	/** Frame the selected clips; with none, or with them framed already, the whole project. */
+	frameSelection(): void {
+		const duration = this.#getDuration();
+		if (duration <= 0) return;
+		let from = Infinity;
+		let to = -Infinity;
+		for (const source of this.#selectionSources.values()) {
+			for (const c of source()) {
+				from = Math.min(from, c.start);
+				to = Math.max(to, c.end);
+			}
+		}
+		const whole = { start: 0, end: duration };
+		const target = to > from ? framedView(from, to, duration) : whole;
+		const there =
+			Math.abs(this.vp.viewStart - target.start) < 1e-3 &&
+			Math.abs(this.vp.viewEnd - target.end) < 1e-3;
+		this.followPlayhead = false;
+		this.#easeView(() => (there ? whole : target));
+	}
 
 	/** Register a lane's edges as snap targets. Returns unregister. */
 	registerSnapSource(laneId: string, edges: () => SnapPoint[]): () => void {
@@ -276,14 +311,20 @@ export class TimelineStackState {
 
 	/** Zoom from the view a drag left to the whole project, briefly, not in one jump. */
 	#easeToWhole(): void {
-		const from = this.vp.viewEnd;
+		this.#easeView(() => ({ start: 0, end: this.#getDuration() }));
+	}
+
+	/** Ease the view onto `target`, read each frame so a growing project is followed. */
+	#easeView(target: () => { start: number; end: number }): void {
+		const fromStart = this.vp.viewStart;
+		const fromEnd = this.vp.viewEnd;
 		const began = performance.now();
 		const step = (now: number) => {
-			const to = this.#getDuration();
+			const to = target();
 			const t = Math.min(1, (now - began) / FIT_EASE_MS);
 			const eased = 1 - (1 - t) ** 3;
-			this.vp.viewStart = 0;
-			this.vp.viewEnd = from + (to - from) * eased;
+			this.vp.viewStart = fromStart + (to.start - fromStart) * eased;
+			this.vp.viewEnd = fromEnd + (to.end - fromEnd) * eased;
 			if (t < 1) this.#fitFrame = requestAnimationFrame(step);
 		};
 		cancelAnimationFrame(this.#fitFrame);
