@@ -2087,6 +2087,8 @@
 			isPlaying={previewPlaying}
 			onTogglePlay={() => (previewPlaying ? stopPreview() : startPreview())}
 			onSeek={seekMaster}
+			bpm={config.bpm}
+			beatOffset={config.beatOffset}
 			spanStart={audio.spanStart}
 			loopEnabled={audio.loopAudio}
 			onToggleLoop={audio.trackFile ? toggleLoop : null}
