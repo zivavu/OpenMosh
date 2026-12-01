@@ -5,9 +5,10 @@ import {
 	poolCount,
 	PREVIEW_CANVAS,
 	railThumbs,
+	selectMode,
 	waitForRender,
 } from "./app";
-import { BLUE, GREEN, pngBytes, RED, type Rgb } from "./fixtures";
+import { BLUE, GREEN, imageFile, pngBytes, RED, type Rgb } from "./fixtures";
 
 /** Paste a screenshot onto the page, named as browsers name every pasted image. */
 async function pasteImage(page: Page, color: Rgb) {
@@ -43,4 +44,15 @@ test("a pasted image joins the editor's pool, picked out in the rail", async ({
 	await expect(pasted).toHaveAttribute("title", /pasted-\d+\.png/);
 	await expect(pasted).toHaveClass(/playing/);
 	await expect(railThumbs(page).nth(0)).not.toHaveClass(/playing/);
+});
+
+test("a pasted image joins the slideshow's slides", async ({ page }) => {
+	await page.goto("/");
+	await selectMode(page, "Slideshow");
+	await page
+		.locator('input[type="file"][accept*="image/png"]')
+		.setInputFiles([imageFile("red.png", RED), imageFile("blue.png", BLUE)]);
+	await expect(page.locator(".slide-card")).toHaveCount(2, { timeout: 30_000 });
+	await pasteImage(page, GREEN);
+	await expect(page.locator(".slide-card")).toHaveCount(3);
 });
