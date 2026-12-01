@@ -13,6 +13,8 @@
 		onConfigChange: (config: SlideshowConfig) => void;
 		/** Playhead time in seconds; beat division row shows the segment at this time. */
 		trackCurrentTime?: number;
+		/** Where the playing song is, or null while it's stopped. */
+		songTime?: () => number | null;
 	}
 
 	let {
@@ -22,6 +24,7 @@
 		onDetectBpm,
 		onConfigChange,
 		trackCurrentTime = 0,
+		songTime,
 	}: Props = $props();
 
 	// The segment under the playhead: the last one starting at or before it.
@@ -48,6 +51,9 @@
 		id="ss-bpm"
 		bpm={config.bpm}
 		onBpmChange={(v) => set("bpm", v)}
+		beatOffset={config.beatOffset}
+		onBeatOffsetChange={(v) => set("beatOffset", v)}
+		songTime={hasTrack ? songTime : undefined}
 		{bpmDetecting}
 		{hasTrack}
 		{onDetectBpm}

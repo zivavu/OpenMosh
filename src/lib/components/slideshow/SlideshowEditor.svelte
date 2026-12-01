@@ -2225,6 +2225,7 @@
 				onDetectBpm={runBpmDetection}
 				{onConfigChange}
 				trackCurrentTime={textTime}
+				songTime={() => (previewPlaying ? textTime : null)}
 			/>
 		{/snippet}
 		{#snippet effectsPanel()}

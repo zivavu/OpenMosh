@@ -1,6 +1,15 @@
 <script lang="ts">
 	import { onDestroy } from "svelte";
 	import NumberField from "./NumberField.svelte";
+	import {
+		MAX_BPM,
+		MIN_BPM,
+		TAPS_KEPT,
+		nudgedBeatOffset,
+		scaledBpm,
+		tappedBeatOffset,
+		tappedBpm,
+	} from "../../audio/tap-tempo";
 
 	interface Props {
 		bpm: number;
@@ -11,6 +20,12 @@
 		onDetectBpm?: () => void;
 		/** Field id, so each host can keep its label association unique. */
 		id?: string;
+		/** Seconds into the song of its first beat. With it, the beat can be nudged, and
+		 * tapping while the song plays sets it too. */
+		beatOffset?: number;
+		onBeatOffsetChange?: (offset: number) => void;
+		/** Where the playing song is, or null while it's stopped. */
+		songTime?: () => number | null;
 	}
 
 	let {
@@ -20,7 +35,12 @@
 		hasTrack = false,
 		onDetectBpm,
 		id = "bpm",
+		beatOffset = 0,
+		onBeatOffsetChange,
+		songTime,
 	}: Props = $props();
+
+	const NUDGE_SEC = 0.01;
 
 	let detectHint = $derived(
 		bpmDetecting
@@ -30,12 +50,12 @@
 				: "Add music to detect its BPM. You can type the BPM or tap it in instead.",
 	);
 
-	const MIN_BPM = 20;
-	const MAX_BPM = 300;
 	/** Where the steppers start from when no tempo has been set yet. */
 	const DEFAULT_BPM = 120;
 
 	let tapTimes: number[] = $state([]);
+	/** The song's time at each tap, while it plays; empty when it doesn't. */
+	let tapSongTimes: number[] = [];
 	let tapResetTimer: ReturnType<typeof setTimeout> | null = null;
 	const TAP_RESET_MS = 2000;
 
@@ -48,21 +68,19 @@
 		if (tapResetTimer) clearTimeout(tapResetTimer);
 		tapResetTimer = setTimeout(() => {
 			tapTimes = [];
+			tapSongTimes = [];
 		}, TAP_RESET_MS);
 
-		tapTimes = [...tapTimes, now];
-		if (tapTimes.length < 2) return;
+		tapTimes = [...tapTimes, now].slice(-TAPS_KEPT);
+		const at = songTime?.() ?? null;
+		tapSongTimes = at === null ? [] : [...tapSongTimes, at].slice(-TAPS_KEPT);
 
-		// Keep last 8 taps for a stable average
-		if (tapTimes.length > 8) tapTimes = tapTimes.slice(-8);
-
-		const intervals: number[] = [];
-		for (let i = 1; i < tapTimes.length; i++) {
-			intervals.push(tapTimes[i] - tapTimes[i - 1]);
-		}
-		const avgMs = intervals.reduce((a, b) => a + b, 0) / intervals.length;
-		const tapped = Math.round((60000 / avgMs) * 2) / 2;
-		onBpmChange(Math.min(MAX_BPM, Math.max(MIN_BPM, tapped)));
+		const tapped = tappedBpm(tapTimes);
+		if (tapped === null) return;
+		onBpmChange(tapped);
+		if (!onBeatOffsetChange || tapSongTimes.length < 2) return;
+		const offset = tappedBeatOffset(tapSongTimes, tapped);
+		if (offset !== null) onBeatOffsetChange(offset);
 	}
 </script>
 
@@ -99,12 +117,51 @@
 	</span>
 	<button
 		class="pill"
-		title="Tap along to the beat to set the BPM"
+		title={onBeatOffsetChange
+			? "Tap along to the beat to set the BPM. Tap while the song plays and the beat lines up with your taps too."
+			: "Tap along to the beat to set the BPM"}
 		onclick={handleTap}
 	>
 		Tap{tapTimes.length >= 2 ? ` (${tapTimes.length})` : ""}
 	</button>
 </div>
+{#if bpm > 0}
+	<div class="config-row beat-row">
+		<button
+			class="pill"
+			title="Halve the BPM, for a detection that counted twice the beats"
+			onclick={() => onBpmChange(scaledBpm(bpm, 0.5))}>÷2</button
+		>
+		<button
+			class="pill"
+			title="Double the BPM, for a detection that counted half the beats"
+			onclick={() => onBpmChange(scaledBpm(bpm, 2))}>×2</button
+		>
+		{#if onBeatOffsetChange}
+			<span class="beat-nudge">
+				<button
+					class="pill"
+					title="Move the beat 10 ms earlier"
+					aria-label="Move the beat earlier"
+					onclick={() =>
+						onBeatOffsetChange(nudgedBeatOffset(beatOffset, -NUDGE_SEC, bpm))}
+					>−</button
+				>
+				<span class="beat-offset" title="Where the first beat falls in the song"
+					>{Math.round(beatOffset * 1000)} ms</span
+				>
+				<button
+					class="pill"
+					title="Move the beat 10 ms later"
+					aria-label="Move the beat later"
+					onclick={() =>
+						onBeatOffsetChange(nudgedBeatOffset(beatOffset, NUDGE_SEC, bpm))}
+					>+</button
+				>
+			</span>
+		{/if}
+	</div>
+{/if}
 
 <style>
 	.config-row {
@@ -121,6 +178,26 @@
 		font-size: 0.76rem;
 		color: var(--text-2);
 		user-select: none;
+	}
+
+	.beat-row {
+		margin-top: 0.35rem;
+	}
+
+	.beat-nudge {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.3rem;
+		margin-left: auto;
+	}
+
+	.beat-offset {
+		min-width: 4.5ch;
+		text-align: right;
+		color: var(--text-2);
+		font-family: var(--font-mono);
+		font-size: 0.7rem;
+		font-variant-numeric: tabular-nums;
 	}
 
 	.detect-wrap {
