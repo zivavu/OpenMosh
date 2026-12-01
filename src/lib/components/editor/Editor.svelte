@@ -71,6 +71,7 @@
 	import { clearEffects as clearEffectsFn } from "../../editor/mosh";
 	import { executeRecording } from "../../editor/recording";
 	import { ownProjectName } from "../../editor/project-names";
+	import { compareView } from "../../compare-view.svelte";
 	import { createRecordingState } from "../../editor/recording-state.svelte";
 	import { createMoshSession } from "../../editor/mosh-session";
 	import { PanelBurstController } from "../../editor/panel-burst";
@@ -2090,6 +2091,7 @@
 	const keyRowLanes = new LaneFolds(KEY_ROWS_KEY);
 
 	const handleKeydown = createKeyboardHandler({
+		compare: () => (compareView.on = true),
 		save,
 		saveProject: saveProjectFile,
 		mosh,

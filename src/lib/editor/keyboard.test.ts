@@ -28,6 +28,7 @@ function setup(withStepKey = true) {
 		togglePlay: call("play"),
 		toggleRepeat: call("repeat"),
 		splitAtPlayhead: call("split"),
+		compare: call("compare"),
 		zoomTimeline: (inward) => calls.push(inward ? "zoomIn" : "zoomOut"),
 		stepKey: withStepKey
 			? (dir) => calls.push(dir < 0 ? "prevKey" : "nextKey")
@@ -67,7 +68,7 @@ describe("editor keyboard", () => {
 		for (const key of ["ArrowRight", "ArrowLeft", "v", "f", "c", "d", "r"]) {
 			press(key);
 		}
-		for (const key of ["j", "k", "s", "+", "=", "-", "_", " "]) press(key);
+		for (const key of ["j", "k", "s", "b", "+", "=", "-", "_", " "]) press(key);
 		expect(calls).toEqual([
 			"mosh",
 			"undoMosh",
@@ -79,6 +80,7 @@ describe("editor keyboard", () => {
 			"prevKey",
 			"nextKey",
 			"split",
+			"compare",
 			"zoomIn",
 			"zoomIn",
 			"zoomOut",
@@ -203,6 +205,7 @@ describe("the shortcuts modal", () => {
 			"S",
 			"J",
 			"K",
+			"B",
 			"+",
 			"-",
 		]) {

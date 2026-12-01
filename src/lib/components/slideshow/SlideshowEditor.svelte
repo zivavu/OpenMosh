@@ -46,6 +46,7 @@
 	import { executeSlideshowRecording } from "../../slideshow/slideshow-recorder";
 	import { downloadBlob } from "../../recorder";
 	import { ownProjectName } from "../../editor/project-names";
+	import { COMPARE_KEY, compareView } from "../../compare-view.svelte";
 	import type {
 		SlideshowConfig,
 		SlideshowMoshMode,
@@ -1886,6 +1887,9 @@
 		} else if (key === "d" && !e.altKey && !e.shiftKey) {
 			e.preventDefault();
 			timelineAxis?.markStartHere();
+		} else if (key === COMPARE_KEY && !e.altKey && !e.shiftKey) {
+			e.preventDefault();
+			compareView.on = true;
 		} else if (key === "s" && !e.altKey && !e.shiftKey) {
 			e.preventDefault();
 			if (!timelineAxis) return;

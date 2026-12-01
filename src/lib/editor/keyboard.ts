@@ -26,6 +26,8 @@ export interface KeyboardActions {
 	zoomTimeline: (inward: boolean) => void;
 	/** J/K: the playhead to the previous or next key. */
 	stepKey?: (direction: -1 | 1) => void;
+	/** B, held: the preview without effects. */
+	compare?: () => void;
 }
 
 export function createKeyboardHandler(
@@ -106,6 +108,15 @@ export function createKeyboardHandler(
 		} else if (key === "s" && !mod && !e.altKey && !e.shiftKey) {
 			e.preventDefault();
 			actions.splitAtPlayhead();
+		} else if (
+			key === "b" &&
+			actions.compare &&
+			!mod &&
+			!e.altKey &&
+			!e.shiftKey
+		) {
+			e.preventDefault();
+			actions.compare();
 		} else if (!mod && (e.key === "+" || e.key === "=")) {
 			// "=" as well as "+": "+" needs Shift on most layouts, and other apps zoom on the unshifted key.
 			e.preventDefault();
