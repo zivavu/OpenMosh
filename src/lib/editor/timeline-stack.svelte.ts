@@ -188,6 +188,9 @@ export class TimelineStackState {
 		this.snapGuide = null;
 	}
 
+	/** The editor's Ctrl+Z, for a drag that Esc takes back. */
+	undoLatest = $state<(() => void) | null>(null);
+
 	/** Grows the project when a drag carries clips past its end; null where the length is fixed. */
 	growTo = $state<((length: number) => void) | null>(null);
 	/** Puts `by` seconds before everything (negative takes them back out), when a

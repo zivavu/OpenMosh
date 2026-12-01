@@ -937,6 +937,19 @@ export class ClipLaneController<
 			: null;
 	}
 
+	/** End the drag where it started: its one undo step, growth and all, is taken back. */
+	#cancelDrag(): void {
+		const edited = this.#pendingEditKey === null;
+		this.drag = null;
+		this.#pointer = null;
+		this.#clickOnUp = null;
+		this.#pendingEditKey = null;
+		this.stack.dragReadout = null;
+		this.stack.endDrag();
+		this.stack.endSnap();
+		if (edited) this.stack.undoLatest?.();
+	}
+
 	/** The drag's undo entry, under a stamp the front's growth can join later. */
 	#recordDrag(key: string): void {
 		asOneEdit(() => {
@@ -1027,8 +1040,15 @@ export class ClipLaneController<
 			}
 			return;
 		}
-		// Esc or Delete mid-drag would pull the clips out from under the pointer.
-		if (this.drag || this.#boxStart) return;
+		// Esc backs a clip drag out; Delete mid-drag would pull the clips from under the pointer.
+		if (this.drag || this.#boxStart) {
+			if (e.key === "Escape" && this.drag) {
+				e.preventDefault();
+				e.stopPropagation();
+				this.#cancelDrag();
+			}
+			return;
+		}
 		// Escape marked as used, so fullscreen only exits on one nothing else took.
 		if (e.key === "Escape" && this.pastingJoins) {
 			e.preventDefault();

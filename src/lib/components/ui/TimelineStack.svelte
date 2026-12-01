@@ -47,6 +47,8 @@
 		onToggleRepeat?: ((clipIds: string[]) => void) | null;
 		/** Set where the project owns its length: dragging clips past the end grows it. */
 		onGrow?: ((length: number) => void) | null;
+		/** Undo the newest edit; Esc mid-drag uses it to take the drag back. */
+		onUndo?: (() => void) | null;
 		/** Adds seconds before everything; see TimelineStackState.growFront. */
 		onGrowFront?: ((by: number) => void) | null;
 		maxLength?: number;
@@ -80,6 +82,7 @@
 		repeatClipIds = [],
 		onToggleRepeat = null,
 		onGrow = null,
+		onUndo = null,
 		onGrowFront = null,
 		maxLength = Infinity,
 		toolbar,
@@ -113,6 +116,7 @@
 	});
 	$effect(() => {
 		stack.growTo = onGrow;
+		stack.undoLatest = onUndo;
 		stack.growFront = onGrowFront;
 		stack.maxLength = maxLength;
 	});
