@@ -6,6 +6,7 @@ import {
 	liveEffects,
 	openEditor,
 	PREVIEW_CANVAS,
+	PROJECT_INPUT,
 	clipMoshButton,
 	mediaClips,
 	renameOnlySong,
@@ -189,7 +190,7 @@ test("a project saved to a file comes back after storage is cleared", async ({
 	await expect(page.locator(".saved-item")).toHaveCount(0);
 
 	// Open the file back through the upload screen's project picker.
-	await page.locator('input[accept=".openmosh"]').setInputFiles(filePath!);
+	await page.locator(PROJECT_INPUT).setInputFiles(filePath!);
 	await expect(page.locator(PREVIEW_CANVAS)).toBeVisible({ timeout: 30_000 });
 	await waitForRender(page);
 
@@ -221,7 +222,7 @@ test("opening a file of a stored project offers that project back", async ({
 	const openFile = async () => {
 		await page.goto("/");
 		await selectMode(page, "Editor");
-		await page.locator('input[accept=".openmosh"]').setInputFiles(filePath!);
+		await page.locator(PROJECT_INPUT).setInputFiles(filePath!);
 	};
 	const prompt = page.getByRole("alertdialog", {
 		name: "Already in your projects",

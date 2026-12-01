@@ -6,7 +6,8 @@
 		/** Reopen a song's saved sequence, no media picking needed. */
 		onSequenceFromSong: (trackId: string) => void;
 		/** A project file dropped or picked on this mode; the app imports and opens it. */
-		onProjectFile: (file: File, mode: ProjectFileMode) => void;
+		/** Opens in its own mode, whichever one is showing. */
+		onProjectFile: (file: File) => void;
 		onSessionOpen: (mode: SessionMode, key: string) => void;
 		onSlideshow: (files: File[]) => void;
 		onaudio?: (file: File) => void;
@@ -285,7 +286,7 @@
 	function onProjectInputChange(e: Event) {
 		const input = e.target as HTMLInputElement;
 		const file = input.files?.[0];
-		if (file) onProjectFile(file, selectedMode);
+		if (file) onProjectFile(file);
 		input.value = "";
 	}
 
@@ -405,7 +406,7 @@
 	async function handleFile(untyped: File) {
 		const file = withMediaType(untyped);
 		if (isProjectFile(file)) {
-			onProjectFile(file, selectedMode);
+			onProjectFile(file);
 			return;
 		}
 		if (!isAcceptedFile(file)) {
@@ -423,7 +424,7 @@
 		const all = Array.from(files, withMediaType);
 		const project = all.find(isProjectFile);
 		if (project) {
-			onProjectFile(project, selectedMode);
+			onProjectFile(project);
 			return;
 		}
 		let accepted = all.filter((f) => isAcceptedFile(f));
@@ -534,11 +535,11 @@
 
 	function takeFiles(files: FileList | File[]) {
 		if (files.length === 0) return;
-		// A project file opens the Editor whatever mode is showing.
+		// A project file opens in its own mode, whichever one is showing.
 		const all = Array.from(files, withMediaType);
 		const project = all.find(isProjectFile);
 		if (project) {
-			onProjectFile(project, selectedMode);
+			onProjectFile(project);
 			return;
 		}
 
@@ -575,7 +576,7 @@
 
 		const project = Array.from(input.files).find(isProjectFile);
 		if (project) {
-			onProjectFile(project, selectedMode);
+			onProjectFile(project);
 			input.value = "";
 			return;
 		}
@@ -596,7 +597,7 @@
 			),
 			...(takesSvg ? ["image/svg+xml", ".svg"] : []),
 			...models,
-			PROJECT_EXTENSIONS[selectedMode],
+			...Object.values(PROJECT_EXTENSIONS),
 		].join(",");
 	}
 	function getIsMultiple() {
@@ -882,7 +883,7 @@
 	<input
 		bind:this={projectInput}
 		type="file"
-		accept={PROJECT_EXTENSIONS[selectedMode]}
+		accept={Object.values(PROJECT_EXTENSIONS).join(",")}
 		onchange={onProjectInputChange}
 		hidden
 	/>

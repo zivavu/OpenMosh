@@ -46,6 +46,7 @@
 	import { executeSlideshowRecording } from "../../slideshow/slideshow-recorder";
 	import { downloadBlob } from "../../recorder";
 	import { ownProjectName } from "../../editor/project-names";
+	import { projectFileModeOf } from "../../project-file/manifest";
 	import { COMPARE_KEY, compareView } from "../../compare-view.svelte";
 	import { shortcutsModal } from "../ui/shortcuts-modal.svelte";
 	import type {
@@ -151,6 +152,8 @@
 		onExit?: () => void;
 		/** Open another saved slideshow in place of this one. */
 		onOpenProject?: (key: string) => void;
+		/** A dropped or pasted project file, opened in place of this slideshow. */
+		onProjectFile?: (file: File) => void;
 		/** The slideshow now saves under this key. */
 		onProjectReady?: (key: string) => void;
 	}
@@ -165,6 +168,7 @@
 		warmRenderer = null,
 		onExit,
 		onOpenProject,
+		onProjectFile,
 		onProjectReady,
 	}: Props = $props();
 
@@ -1763,7 +1767,11 @@
 
 	let dragging = $state(false);
 
-	function handleDroppedFiles(files: FileList) {
+	function handleDroppedFiles(files: FileList | File[]) {
+		const project = Array.from(files).find(
+			(f) => projectFileModeOf(f.name) !== null,
+		);
+		if (project && onProjectFile) return onProjectFile(project);
 		const first = withMediaType(files[0]);
 		if (first.type.startsWith("audio/")) {
 			clearTrack();

@@ -20,7 +20,6 @@
 		type ProjectImportProgress,
 		type ProjectOpening,
 	} from "./lib/project-file/import";
-	import type { ProjectFileMode } from "./lib/project-file/manifest";
 	import {
 		newSessionKey,
 		openSession,
@@ -349,16 +348,11 @@
 		});
 	}
 
-	const MODE_FILE: Record<ProjectFileMode, { kind: string; mode: string }> = {
-		sequence: { kind: "an Editor project", mode: "Editor" },
-		single: { kind: "a Single edit", mode: "Single" },
-		slideshow: { kind: "a Slideshow", mode: "Slideshow" },
-	};
-
-	/** Import a project file as a new project or edit, then open it the normal way.
-	 * Only a file of the mode the upload screen is on opens. */
-	async function openProjectFromFile(file: File, mode: ProjectFileMode) {
+	/** Import a project file as a new project or edit, then open it in its own mode,
+	 * whichever screen it was dropped on. */
+	async function openProjectFromFile(file: File) {
 		if (projectOpening) return;
+		const replacing = editorOpen();
 		projectOpening = {
 			name: file.name.replace(/\.openmosh(?:-single|-slideshow)?$/i, ""),
 			stage: "checking",
@@ -373,15 +367,7 @@
 		};
 		try {
 			const project = await readProjectFile(file);
-			const saved = MODE_FILE[project.manifest.mode];
-			if (project.manifest.mode !== mode) {
-				showToast(
-					`That file is ${saved.kind}. Switch to ${saved.mode} to open it.`,
-					"error",
-					8000,
-				);
-				return;
-			}
+			const mode = project.manifest.mode;
 			const copy = await findStoredCopy(project);
 			const choice = copy ? await askAboutStoredCopy(copy.name) : "copy";
 			if (choice === "cancel") return;
@@ -392,8 +378,8 @@
 			if (projectOpening) projectOpening.stage = "opening";
 			const opened =
 				mode === "sequence"
-					? await openSequenceFromSong(key)
-					: await openSessionByKey(mode, key);
+					? await openSequenceFromSong(key, replacing)
+					: await openSessionByKey(mode, key, replacing);
 			if (!opened) showToast("Couldn't open that project", "error");
 		} catch (e) {
 			showToast(
@@ -548,6 +534,7 @@
 					{warmRenderer}
 					onExit={exitToUpload}
 					onProjectReady={(key: string) => linkOpenEdit("slideshow", key)}
+					onProjectFile={openProjectFromFile}
 					onOpenProject={async (key: string) => {
 						if (!(await openSessionByKey("slideshow", key, true))) {
 							showToast("That project is no longer stored", "error");
@@ -578,6 +565,7 @@
 					{warmRenderer}
 					onExit={exitToUpload}
 					onProjectReady={(key: string) => linkOpenEdit("sequence", key)}
+					onProjectFile={openProjectFromFile}
 					onOpenProject={async (key: string) => {
 						if (!(await openSequenceFromSong(key, true))) {
 							showToast("That project is no longer stored", "error");
@@ -603,6 +591,7 @@
 					{warmRenderer}
 					onExit={exitToUpload}
 					onProjectReady={(key: string) => linkOpenEdit("single", key)}
+					onProjectFile={openProjectFromFile}
 					onOpenProject={async (key: string) => {
 						if (!(await openSessionByKey("single", key, true))) {
 							showToast("That project is no longer stored", "error");

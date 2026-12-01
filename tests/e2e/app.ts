@@ -12,6 +12,10 @@ import {
 
 export const PREVIEW_CANVAS = 'canvas[aria-label="Effect preview canvas"]';
 
+/** The upload screen's project picker, which takes every mode's files. */
+export const PROJECT_INPUT =
+	'input[accept=".openmosh,.openmosh-single,.openmosh-slideshow"]';
+
 /** Downscale big enough to tell a red frame from a blue one, small enough to ship per poll. */
 const SAMPLE = 32;
 
