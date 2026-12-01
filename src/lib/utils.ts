@@ -18,6 +18,28 @@ export function fmtAgo(t: number): string {
 	return new Date(t).toLocaleDateString();
 }
 
+/** Letters, digits, `-_. ` kept, spaces turned to dashes: safe as a file name everywhere. */
+export function fileSafe(name: string): string {
+	return name
+		.trim()
+		.replace(/[^\p{L}\p{M}\p{N}\-_. ]+/gu, "")
+		.replace(/\s+/g, "-")
+		.replace(/^-+|-+$/g, "");
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** `my-song-2026-12-01-1432.mp4`: the project's name and when it was exported. */
+export function exportFileName(
+	title: string | null | undefined,
+	ext: string,
+	now = new Date(),
+): string {
+	const base = fileSafe((title ?? "").replace(/\.[a-z0-9]{1,5}$/i, ""));
+	const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+	return `${base || "openmosh"}-${stamp}.${ext}`;
+}
+
 export function downloadFile(blob: Blob, name: string) {
 	const url = URL.createObjectURL(blob);
 	const a = document.createElement("a");

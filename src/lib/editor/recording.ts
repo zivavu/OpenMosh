@@ -96,6 +96,8 @@ export interface RecordingContext {
 	bpm?: number;
 	/** Seconds into the song of its first beat. */
 	beatOffset?: number;
+	/** What the downloaded file is named after. */
+	title?: string;
 }
 
 export async function executeRecording(ctx: RecordingContext): Promise<void> {
@@ -429,7 +431,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 						: {}),
 			...(effectsRef && { effectsRef, audioGroupsRef }),
 		});
-		downloadBlob(blob, container);
+		downloadBlob(blob, container, ctx.title);
 	} finally {
 		// Stops mediabunny's pre-decode pipeline and closes its decoder on abort/error.
 		// Not awaited: a cancel can leave a read pending, and return() queues behind it.

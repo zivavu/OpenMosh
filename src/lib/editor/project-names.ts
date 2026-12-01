@@ -21,6 +21,16 @@ export function uniqueName(name: string, taken: Iterable<string>): string {
 	return `${name} (${n})`;
 }
 
+/** The name the user gave the work under `key`, if any. */
+export function ownProjectName(
+	key: string,
+	mode: "sequence" | "single" | "slideshow",
+): string | undefined {
+	return readProjectNames()[
+		mode === "sequence" ? key : projectKeyForSession(key)
+	];
+}
+
 export function readProjectNames(): Record<string, string> {
 	const raw = readJson<unknown>(KEY, null);
 	return raw && typeof raw === "object" && !Array.isArray(raw)

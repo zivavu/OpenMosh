@@ -33,6 +33,8 @@ export interface SlideshowRecordContext {
 	onFinalizing: () => void;
 	onNotice?: (message: string) => void;
 	signal: AbortSignal;
+	/** What the downloaded file is named after. */
+	title?: string;
 }
 
 export async function executeSlideshowRecording(
@@ -175,5 +177,5 @@ export async function executeSlideshowRecording(
 		for (const sampler of samplerMap.values()) sampler.dispose();
 	}
 
-	downloadBlob(blob, container);
+	downloadBlob(blob, container, ctx.title);
 }

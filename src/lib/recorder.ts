@@ -39,7 +39,7 @@ export type CustomRender = (
 import type { StreamTargetChunk, VideoCodec } from "mediabunny";
 import type { EffectInstance } from "./effects";
 import type { GlRenderer } from "./gl/renderer";
-import { downloadFile } from "./utils";
+import { downloadFile, exportFileName } from "./utils";
 import { openExportFile, removeExportFile } from "./export-files";
 import type { VideoContainer } from "./export-format.svelte";
 import {
@@ -878,6 +878,6 @@ export async function recordVideo(opts: RecordOptions): Promise<Blob> {
 	return encodeVideo(opts);
 }
 
-export function downloadBlob(blob: Blob, ext = "webm") {
-	downloadFile(blob, `openmosh-${Date.now()}.${ext}`);
+export function downloadBlob(blob: Blob, ext: string, title?: string) {
+	downloadFile(blob, exportFileName(title, ext));
 }
