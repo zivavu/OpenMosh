@@ -109,6 +109,8 @@
 
 	--slider-track: #6e6e7a;
 	--slider-thumb: #c8c8d2;
+	--slider-thumb-w: 9px;
+	--slider-default: var(--text-2); /* the tick marking a slider's default */
 	--slider-hit: 18px;
 
 	/* State colors: each one means something, none are decorative */
@@ -585,7 +587,7 @@ input[type="range"]:disabled {
 input[type="range"]::-webkit-slider-thumb {
 	appearance: none;
 	-webkit-appearance: none;
-	width: 9px;
+	width: var(--slider-thumb-w);
 	height: 13px;
 	border-radius: 4px;
 	background: var(--slider-thumb);
@@ -594,7 +596,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 input[type="range"]::-moz-range-thumb {
-	width: 9px;
+	width: var(--slider-thumb-w);
 	height: 13px;
 	border: none;
 	border-radius: 4px;
@@ -614,15 +616,14 @@ input[type="range"]:hover:not(:disabled)::-moz-range-thumb {
 @media (max-width: 800px) {
 	:root {
 		--slider-hit: 24px;
+		--slider-thumb-w: 14px;
 	}
 
 	input[type="range"]::-webkit-slider-thumb {
-		width: 14px;
 		height: 20px;
 	}
 
 	input[type="range"]::-moz-range-thumb {
-		width: 14px;
 		height: 20px;
 	}
 }

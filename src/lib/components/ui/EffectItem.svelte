@@ -17,6 +17,7 @@
 		Lock,
 		LockOpen,
 		Music,
+		RotateCcw,
 		Trash2,
 		X,
 	} from "lucide-svelte";
@@ -631,6 +632,8 @@
 								{@const linked = hasTrack && !!effect.volumeLinks?.[param.key]}
 								{@const shown = paramValueAt(effect, param.key, keyTime)}
 								{@const waiting = keyOutside && keyed}
+								{@const resettable =
+									!keyed && !linked && +shown !== param.defaultValue}
 								<div
 									class="param-range-wrap"
 									title={waiting ? KEY_OUTSIDE_HINT : undefined}
@@ -655,6 +658,7 @@
 										max={param.max}
 										step={param.step}
 										curve={param.curve}
+										defaultValue={param.defaultValue}
 										disabled={linked || waiting}
 										oninput={(v) => onParamChange(param.key, v)}
 										ondblclick={() =>
@@ -663,6 +667,17 @@
 									<span class="param-value"
 										>{parseFloat(shown.toString()).toFixed(2)}</span
 									>
+									<button
+										class="param-reset"
+										class:shown={resettable}
+										type="button"
+										tabindex={resettable ? 0 : -1}
+										title="Reset to default"
+										aria-label="Reset {param.label}"
+										onclick={() => onParamChange(param.key, param.defaultValue)}
+									>
+										<RotateCcw size={10} />
+									</button>
 									{#if keyTime !== null && onKeyToggle && !linked}
 										{@const keys = keyLink?.keys ?? effect.keys?.[param.key]}
 										<KeyDiamond
@@ -1477,6 +1492,36 @@
 		min-width: 36px;
 		text-align: right;
 		font-variant-numeric: tabular-nums;
+	}
+
+	.param-reset {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 16px;
+		height: 16px;
+		margin-left: -0.2rem;
+		padding: 0;
+		background: none;
+		border: none;
+		border-radius: var(--r-1);
+		color: var(--text-4);
+		cursor: pointer;
+		opacity: 0;
+		pointer-events: none;
+		transition:
+			opacity var(--t-fast),
+			color var(--t-fast);
+	}
+
+	.param-row:hover .param-reset.shown,
+	.param-reset.shown:focus-visible {
+		opacity: 1;
+		pointer-events: auto;
+	}
+
+	.param-reset:hover {
+		color: var(--text);
 	}
 
 	.param-range-wrap {
