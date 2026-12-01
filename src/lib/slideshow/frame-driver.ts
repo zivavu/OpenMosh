@@ -9,6 +9,45 @@ import type { SlideVideoSampler } from "./video-sampler";
 /** beatAtTime's "stopped" sentinel (subdivision 0). */
 const HOLD_BEAT = Number.MAX_SAFE_INTEGER;
 
+/** Slide index under the playhead at `time`, matching what playback holds there. */
+export function slideIndexAtTime(
+	time: number,
+	config: SlideshowConfig,
+	slideCount: number,
+): number {
+	if (slideCount <= 0) return -1;
+	if (!(config.bpm > 0) || !Number.isFinite(config.bpm)) return 0;
+	const t = Math.max(0, time);
+	const beat = beatAtTime(
+		t,
+		config.bpm,
+		config.beatOffset,
+		config.segments,
+		config.subdivision,
+	);
+	if (beat.index !== HOLD_BEAT) return beat.index % slideCount;
+
+	// Inside a stop (subdivision 0): walk back across earlier segment edges to
+	// find the last running beat whose slide is being held.
+	const earlier = config.segments
+		.flatMap((s) =>
+			s.endTime != null ? [s.startTime, s.endTime] : [s.startTime],
+		)
+		.filter((edge) => edge > 0 && edge <= t)
+		.sort((a, b) => b - a);
+	for (const edge of earlier) {
+		const prev = beatAtTime(
+			Math.max(0, edge - 1e-6),
+			config.bpm,
+			config.beatOffset,
+			config.segments,
+			config.subdivision,
+		);
+		if (prev.index !== HOLD_BEAT) return prev.index % slideCount;
+	}
+	return 0;
+}
+
 export interface SlideshowFrameSources {
 	getImage(slide: SlideshowSlide): SourceImage | undefined;
 	getSampler(slide: SlideshowSlide): SlideVideoSampler | undefined;
