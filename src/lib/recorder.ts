@@ -39,6 +39,7 @@ export type CustomRender = (
 import type { StreamTargetChunk, VideoCodec } from "mediabunny";
 import type { EffectInstance } from "./effects";
 import type { GlRenderer } from "./gl/renderer";
+import { notifyExportSaved } from "./export-share";
 import { downloadFile, exportFileName } from "./utils";
 import { openExportFile, removeExportFile } from "./export-files";
 import type { VideoContainer } from "./export-format.svelte";
@@ -879,5 +880,7 @@ export async function recordVideo(opts: RecordOptions): Promise<Blob> {
 }
 
 export function downloadBlob(blob: Blob, ext: string, title?: string) {
-	downloadFile(blob, exportFileName(title, ext));
+	const name = exportFileName(title, ext);
+	downloadFile(blob, name);
+	notifyExportSaved(blob, name, ext);
 }

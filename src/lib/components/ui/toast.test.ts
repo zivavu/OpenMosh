@@ -77,6 +77,17 @@ describe("onDismiss", () => {
 		expect(undone).toBe(1);
 		expect(dismissed).toBe(0);
 	});
+
+	it("runs whichever action button is picked on a multi-action toast", () => {
+		const ran: string[] = [];
+		const id = showToast("Saved", "success", 0, [
+			{ label: "Copy", run: () => ran.push("copy") },
+			{ label: "Share", run: () => ran.push("share") },
+		]);
+		runToastAction(id, 1);
+		expect(ran).toEqual(["share"]);
+		expect(getToasts()).toHaveLength(0);
+	});
 });
 
 describe("holdToast", () => {

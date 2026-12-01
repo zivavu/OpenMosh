@@ -32,10 +32,14 @@
 				<Check size={14} strokeWidth={2.5} />
 			{/if}
 			<span class="message">{toast.message}</span>
-			{#if toast.action}
-				<button class="action" onclick={() => runToastAction(toast.id)}>
-					{toast.action.label}
-				</button>
+			{#if toast.actions?.length}
+				<div class="actions">
+					{#each toast.actions as action, i}
+						<button class="action" onclick={() => runToastAction(toast.id, i)}>
+							{action.label}
+						</button>
+					{/each}
+				</div>
 			{/if}
 			<button
 				class="close"
@@ -71,7 +75,7 @@
 		border: 1px solid var(--line);
 		color: var(--text);
 		font-size: 0.85rem;
-		max-width: min(320px, calc(100vw - 2rem));
+		max-width: min(380px, calc(100vw - 2rem));
 		box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 		animation: slideIn 0.2s ease;
 	}
@@ -95,6 +99,13 @@
 		min-width: 0;
 		line-height: 1.4;
 		overflow-wrap: anywhere;
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: 0.35rem;
+		flex-shrink: 0;
 	}
 
 	.action {
