@@ -42,7 +42,10 @@
 	import type { GlRenderer, SourceFit } from "../../gl/renderer";
 	import { fitPreviewSize, measureDisplaySize } from "../../gl/preview-size";
 	import { detectBpm } from "../../slideshow/bpm-detector";
-	import { SlideshowFrameDriver } from "../../slideshow/frame-driver";
+	import {
+		SlideshowFrameDriver,
+		slideIndexAtTime,
+	} from "../../slideshow/frame-driver";
 	import { executeSlideshowRecording } from "../../slideshow/slideshow-recorder";
 	import { downloadBlob } from "../../recorder";
 	import { ownProjectName } from "../../editor/project-names";
@@ -937,48 +940,156 @@
 			glRenderer.initVideoSource(first.width, first.height);
 			naturalWidth = first.width;
 			naturalHeight = first.height;
-			void ensureSampler(first).then(async (sampler) => {
-				if (!sampler || !glRenderer || previewPlaying) return;
-				const frame = await sampler.at(0);
-				if (frame) {
-					glRenderer.updateSourceFrame(frame);
-					frame.close();
-					glRenderer.render(effects, 0, currentTextLayers());
-				}
-			});
 		}
 	});
 
-	// GlCanvas applies the preview size only after its own load, which the video-first
-	// path bypasses. Also re-runs when recording ends.
-	$effect(() => {
-		recordingState.recording;
-		if (previewImageSrc || !glRenderer || naturalWidth == null) return;
-		if (previewRenderSize) {
+	const playheadSlide = $derived.by(() => {
+		const idx = slideIndexAtTime(textTime, config, slides.length);
+		return idx >= 0 ? (slides[idx] ?? null) : null;
+	});
+
+	let pausedSlideGen = 0;
+	let uploadedRenderer: GlRenderer | null = null;
+	let uploadedSlideId: string | null = null;
+	let uploadedSlideUrl: string | null = null;
+	let uploadedVideoTime: number | null = null;
+
+	function renderPausedPreview() {
+		if (!glRenderer || previewPlaying || recordingState.recording) return;
+		if (!previewImageSrc && previewRenderSize) {
 			glRenderer.resize(previewRenderSize.width, previewRenderSize.height);
-			glRenderer.setSourceFit(sourceFit);
-			if (!previewPlaying) glRenderer.render(effects, 0, currentTextLayers());
 		}
-	});
+		// Set here too: this effect can run before GlCanvas's, leaving no later frame to fix it.
+		glRenderer.setSourceFit(sourceFit);
+		glRenderer.setBeat(beatsAt(textTime), config.bpm / 60);
+		glRenderer.render(compareView.on ? [] : effects, 0, currentTextLayers());
+	}
 
-	// Image-first counterpart: GlCanvas uploads the texture and sizes the canvas but
-	// never draws, since the slideshow owns rendering.
+	// While paused, keep the canvas on the slide under the playhead and redraw on edits.
 	$effect(() => {
-		recordingState.recording;
-		if (!previewImageSrc || !glRenderer || naturalWidth == null) return;
-		if (previewPlaying) return;
-		// Re-draw after a resize and on effect edits, so a stopped preview reflects the panel.
+		const gen = ++pausedSlideGen;
+		const recording = recordingState.recording;
+		const playing = previewPlaying;
+		if (playing || recording) {
+			uploadedSlideId = null;
+			uploadedSlideUrl = null;
+			uploadedVideoTime = null;
+			return;
+		}
+		const r = glRenderer;
+		if (!r || naturalWidth == null) return;
+
 		previewRenderSize;
+		sourceFit;
+		compareView.on;
 		for (const e of effects) {
 			e.enabled;
 			for (const k of Object.keys(e.values)) e.values[k];
 		}
-		textTime;
+		const t = Math.max(0, textTime);
 		textTimeline;
-		// Set here too: this effect can run before the child's, leaving no later frame to fix it.
-		glRenderer.setSourceFit(sourceFit);
-		glRenderer.setBeat(beatsAt(textTime), config.bpm / 60);
-		glRenderer.render(effects, 0, currentTextLayers());
+		const slide = playheadSlide;
+		const slideUrl = slide?.objectUrl ?? null;
+
+		if (!slide) {
+			if (uploadedRenderer !== r || uploadedSlideId !== null) {
+				r.clearSource();
+				uploadedRenderer = r;
+				uploadedSlideId = null;
+				uploadedSlideUrl = null;
+				uploadedVideoTime = null;
+			}
+			renderPausedPreview();
+			return;
+		}
+
+		const sameRenderer = uploadedRenderer === r;
+		if (slide.kind === "image") {
+			if (
+				sameRenderer &&
+				uploadedSlideId === slide.id &&
+				uploadedSlideUrl === slideUrl
+			) {
+				renderPausedPreview();
+				return;
+			}
+			const cached = getCachedImage(slide);
+			if (cached) {
+				r.updateSourceImage(cached);
+				uploadedRenderer = r;
+				uploadedSlideId = slide.id;
+				uploadedSlideUrl = slideUrl;
+				uploadedVideoTime = null;
+				renderPausedPreview();
+				return;
+			}
+			// GlCanvas already uploaded previewImageSrc on first load, so draw it at once.
+			if (uploadedRenderer === null && slideUrl === previewImageSrc) {
+				uploadedRenderer = r;
+				uploadedSlideId = slide.id;
+				uploadedSlideUrl = slideUrl;
+				uploadedVideoTime = null;
+				renderPausedPreview();
+				return;
+			}
+			const target = slide;
+			void loadSlideBitmap(target).then(() => {
+				if (
+					gen !== pausedSlideGen ||
+					previewPlaying ||
+					recordingState.recording ||
+					glRenderer !== r
+				)
+					return;
+				const bmp = imageCache.get(target.id);
+				if (!bmp) return;
+				r.updateSourceImage(bmp);
+				uploadedRenderer = r;
+				uploadedSlideId = target.id;
+				uploadedSlideUrl = slideUrl;
+				uploadedVideoTime = null;
+				renderPausedPreview();
+			});
+			return;
+		}
+
+		if (
+			sameRenderer &&
+			uploadedSlideId === slide.id &&
+			uploadedVideoTime === t
+		) {
+			renderPausedPreview();
+			return;
+		}
+		const target = slide;
+		void ensureSampler(target).then(async (sampler) => {
+			if (
+				gen !== pausedSlideGen ||
+				!sampler ||
+				glRenderer !== r ||
+				previewPlaying ||
+				recordingState.recording
+			)
+				return;
+			const frame = await sampler.at(t);
+			if (!frame) return;
+			if (
+				gen !== pausedSlideGen ||
+				glRenderer !== r ||
+				previewPlaying ||
+				recordingState.recording
+			) {
+				frame.close();
+				return;
+			}
+			r.updateSourceFrame(frame);
+			frame.close();
+			uploadedRenderer = r;
+			uploadedSlideId = target.id;
+			uploadedSlideUrl = null;
+			uploadedVideoTime = t;
+			renderPausedPreview();
+		});
 	});
 
 	const audio = new AudioManager({
@@ -1426,7 +1537,11 @@
 			);
 			glRenderer.setBeat(beatsAt(t), config.bpm / 60);
 			glRenderer.render(
-				previewEffects.length > 0 ? previewEffects : effects,
+				compareView.on
+					? []
+					: previewEffects.length > 0
+						? previewEffects
+						: effects,
 				nowMs / 1000,
 				currentTextLayers(),
 			);
