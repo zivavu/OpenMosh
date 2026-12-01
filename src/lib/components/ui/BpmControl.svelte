@@ -86,22 +86,41 @@
 
 <div class="config-row">
 	<label for={id}>BPM</label>
-	<NumberField
-		{id}
-		value={bpm}
-		min={MIN_BPM}
-		max={MAX_BPM}
-		step={1}
-		fineStep={0.5}
-		emptyValue={DEFAULT_BPM}
-		unit="BPM"
-		upTitle="Faster (shift for half a beat)"
-		downTitle="Slower (shift for half a beat)"
-		onChange={onBpmChange}
-	/>
+	<div class="bpm-cluster">
+		<NumberField
+			{id}
+			value={bpm}
+			min={MIN_BPM}
+			max={MAX_BPM}
+			step={1}
+			fineStep={0.5}
+			emptyValue={DEFAULT_BPM}
+			unit="BPM"
+			upTitle="Faster (shift for half a beat)"
+			downTitle="Slower (shift for half a beat)"
+			onChange={onBpmChange}
+		/>
+		<div class="scale-stack">
+			<button
+				type="button"
+				class="scale-btn"
+				disabled={bpm <= 0 || bpm >= MAX_BPM}
+				title="Double the BPM, for a detection that counted half the beats"
+				onclick={() => onBpmChange(scaledBpm(bpm, 2))}>×2</button
+			>
+			<button
+				type="button"
+				class="scale-btn"
+				disabled={bpm <= 0 || bpm <= MIN_BPM}
+				title="Halve the BPM, for a detection that counted twice the beats"
+				onclick={() => onBpmChange(scaledBpm(bpm, 0.5))}>÷2</button
+			>
+		</div>
+	</div>
 	<!-- The hint sits on a wrapper: a disabled button doesn't always get the hover. -->
 	<span class="detect-wrap" title={detectHint}>
 		<button
+			type="button"
 			class="pill detect-auto"
 			class:detecting={bpmDetecting}
 			onclick={onDetectBpm}
@@ -116,6 +135,7 @@
 		</button>
 	</span>
 	<button
+		type="button"
 		class="pill"
 		title={onBeatOffsetChange
 			? "Tap along to the beat to set the BPM. Tap while the song plays and the beat lines up with your taps too."
@@ -125,41 +145,32 @@
 		Tap{tapTimes.length >= 2 ? ` (${tapTimes.length})` : ""}
 	</button>
 </div>
-{#if bpm > 0}
-	<div class="config-row beat-row">
-		<button
-			class="pill"
-			title="Halve the BPM, for a detection that counted twice the beats"
-			onclick={() => onBpmChange(scaledBpm(bpm, 0.5))}>÷2</button
-		>
-		<button
-			class="pill"
-			title="Double the BPM, for a detection that counted half the beats"
-			onclick={() => onBpmChange(scaledBpm(bpm, 2))}>×2</button
-		>
-		{#if onBeatOffsetChange}
-			<span class="beat-nudge">
-				<button
-					class="pill"
-					title="Move the beat 10 ms earlier"
-					aria-label="Move the beat earlier"
-					onclick={() =>
-						onBeatOffsetChange(nudgedBeatOffset(beatOffset, -NUDGE_SEC, bpm))}
-					>−</button
-				>
-				<span class="beat-offset" title="Where the first beat falls in the song"
-					>{Math.round(beatOffset * 1000)} ms</span
-				>
-				<button
-					class="pill"
-					title="Move the beat 10 ms later"
-					aria-label="Move the beat later"
-					onclick={() =>
-						onBeatOffsetChange(nudgedBeatOffset(beatOffset, NUDGE_SEC, bpm))}
-					>+</button
-				>
-			</span>
-		{/if}
+{#if bpm > 0 && onBeatOffsetChange}
+	<div class="config-row">
+		<span class="row-label">Beat offset</span>
+		<span class="beat-nudge">
+			<button
+				type="button"
+				class="pill"
+				title="Move the beat 10 ms earlier"
+				aria-label="Move the beat earlier"
+				onclick={() =>
+					onBeatOffsetChange(nudgedBeatOffset(beatOffset, -NUDGE_SEC, bpm))}
+				>−</button
+			>
+			<span class="beat-offset" title="Where the first beat falls in the song"
+				>{Math.round(beatOffset * 1000)} ms</span
+			>
+			<button
+				type="button"
+				class="pill"
+				title="Move the beat 10 ms later"
+				aria-label="Move the beat later"
+				onclick={() =>
+					onBeatOffsetChange(nudgedBeatOffset(beatOffset, NUDGE_SEC, bpm))}
+				>+</button
+			>
+		</span>
 	</div>
 {/if}
 
@@ -167,21 +178,67 @@
 	.config-row {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: 0.4rem;
 		font-size: 0.78rem;
 	}
 
 	/* Reads as the host panel's own row labels, at its own width: the field and both
 	   buttons need the rest of a sidebar's row. */
-	.config-row label {
+	.config-row label,
+	.row-label {
 		flex-shrink: 0;
 		font-size: 0.76rem;
 		color: var(--text-2);
 		user-select: none;
 	}
 
-	.beat-row {
-		margin-top: 0.35rem;
+	.bpm-cluster {
+		--number-field-w: 56px;
+		--number-field-px: 0.35rem;
+		display: flex;
+		align-items: stretch;
+		gap: 0.2rem;
+	}
+
+	.scale-stack {
+		display: flex;
+		flex-direction: column;
+		gap: 1px;
+	}
+
+	.scale-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		flex: 1;
+		min-height: 0;
+		padding: 0;
+		border: 1px solid var(--line-strong);
+		border-radius: var(--r-1);
+		background: var(--sunken);
+		color: var(--text-2);
+		font-family: var(--font-mono);
+		font-size: 0.56rem;
+		font-weight: 600;
+		line-height: 1;
+		letter-spacing: -0.02em;
+		cursor: pointer;
+		transition:
+			color var(--t-fast),
+			border-color var(--t-fast),
+			background var(--t-fast);
+	}
+
+	.scale-btn:hover:not(:disabled) {
+		color: var(--live);
+		border-color: var(--live-dim);
+		background: rgba(110, 231, 192, 0.1);
+	}
+
+	.scale-btn:disabled {
+		opacity: 0.35;
+		cursor: default;
 	}
 
 	.beat-nudge {
