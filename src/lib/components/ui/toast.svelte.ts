@@ -15,7 +15,7 @@ export interface Toast {
 	message: string;
 	type: ToastType;
 	duration: number;
-	action?: ToastAction;
+	actions?: ToastAction[];
 }
 
 let toasts = $state<Toast[]>([]);
@@ -86,11 +86,18 @@ export function showToast(
 	message: string,
 	type: ToastType = "info",
 	duration = 4000,
-	action?: ToastAction,
+	action?: ToastAction | ToastAction[],
 	onDismiss?: () => void,
 ) {
 	const id = nextId++;
-	toasts = [...toasts, { id, message, type, duration, action }];
+	const actions = action
+		? Array.isArray(action)
+			? action.length > 0
+				? action
+				: undefined
+			: [action]
+		: undefined;
+	toasts = [...toasts, { id, message, type, duration, actions }];
 	if (onDismiss) onDismissCallbacks.set(id, onDismiss);
 	dismissAfter(id, duration);
 	return id;
@@ -108,7 +115,7 @@ export function updateToast(
 		return showToast(message, type, duration);
 	onDismissCallbacks.delete(id);
 	toasts = toasts.map((t) =>
-		t.id === id ? { ...t, message, type, duration, action: undefined } : t,
+		t.id === id ? { ...t, message, type, duration, actions: undefined } : t,
 	);
 	dismissAfter(id, duration);
 	return id;
@@ -122,13 +129,14 @@ function removeToast(id: number) {
 	toasts = toasts.filter((t) => t.id !== id);
 }
 
-/** Run a toast's action and dismiss it without triggering onDismiss. */
-export function runToastAction(id: number) {
+/** Run one of a toast's actions and dismiss it without triggering onDismiss. */
+export function runToastAction(id: number, index = 0) {
 	const toast = toasts.find((t) => t.id === id);
-	if (!toast?.action) return;
+	const action = toast?.actions?.[index];
+	if (!action) return;
 	onDismissCallbacks.delete(id);
 	removeToast(id);
-	toast.action.run();
+	action.run();
 }
 
 export function dismissToast(id: number) {
