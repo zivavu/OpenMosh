@@ -23,6 +23,23 @@ export function wheelZoomNotches(deltaY: number, deltaMode: number): number {
 	return Math.max(-1, Math.min(1, deltaY / PIXELS_PER_NOTCH));
 }
 
+/** Room left either side of what's framed, as a share of its length. */
+const FRAME_PAD = 0.06;
+
+/** The view that shows `from..to` with a little room either side, inside the track. */
+export function framedView(
+	from: number,
+	to: number,
+	trackDuration: number,
+): { start: number; end: number } {
+	const minDur = Math.max(trackDuration * MIN_ZOOM_FRACTION, 0.1);
+	const pad = (to - from) * FRAME_PAD;
+	const dur = Math.min(trackDuration, Math.max(minDur, to - from + 2 * pad));
+	const mid = (from + to) / 2;
+	const start = Math.max(0, Math.min(trackDuration - dur, mid - dur / 2));
+	return { start, end: start + dur };
+}
+
 export class TimelineViewport {
 	viewStart = $state(0);
 	viewEnd = $state(0);

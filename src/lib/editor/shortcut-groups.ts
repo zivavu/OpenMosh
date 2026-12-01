@@ -76,6 +76,11 @@ const timelineGroup = (wheelScrollsLanes: boolean): ShortcutGroup => ({
 		{ keys: ["Shift+Scroll"], description: "Pan" },
 		{ keys: ["+", "-"], description: "Zoom one notch" },
 		{
+			keys: ["\\"],
+			description:
+				"Fit the selected clips in view; again, or with none selected, the whole project",
+		},
+		{
 			keys: ["C"],
 			description: "Follow the playhead, or stop; a pan or scrub stops it too",
 		},

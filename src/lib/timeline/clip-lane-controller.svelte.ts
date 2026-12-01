@@ -391,11 +391,18 @@ export class ClipLaneController<
 		const unsnap = this.stack.registerSnapSource(laneId, () =>
 			this.#snapPoints(laneId),
 		);
+		const unselect = this.stack.registerSelectionSource(laneId, () => {
+			const ids = this.host.selectedClipIds;
+			return ids.length === 0
+				? []
+				: (this.laneOf(laneId)?.clips.filter((c) => ids.includes(c.id)) ?? []);
+		});
 		return {
 			destroy: () => {
 				shared.destroy();
 				unregister();
 				unsnap();
+				unselect();
 				this.#trackEls.delete(node);
 			},
 		};

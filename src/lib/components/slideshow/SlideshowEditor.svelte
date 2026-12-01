@@ -1904,6 +1904,9 @@
 		} else if (e.key === "-" || e.key === "_") {
 			e.preventDefault();
 			timelineAxis?.vp.zoomStep(false);
+		} else if (e.key === "\\") {
+			e.preventDefault();
+			timelineAxis?.frameSelection();
 		}
 	}
 </script>
