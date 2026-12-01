@@ -10,6 +10,8 @@
 		step?: number;
 		/** Exponent (>1) for a non-linear slider: low end of [min, max] spans more of the track. */
 		curve?: number;
+		/** Marked on the track, so how far the value has moved shows at a glance. */
+		defaultValue?: number;
 		/** How the value reads when typed; the row's read-out hides in favor of the field. */
 		display?: FieldDisplay;
 		/** Stays a track with number inputs on: a seek bar, where scrubbing is the point. */
@@ -26,6 +28,7 @@
 		max,
 		step = 1,
 		curve = 1,
+		defaultValue,
 		display,
 		sliderOnly = false,
 		id,
@@ -49,6 +52,12 @@
 		const raw = min + eased * (max - min);
 		return Math.round(raw / step) * step;
 	}
+
+	const defaultPos = $derived(
+		defaultValue === undefined || max === min
+			? undefined
+			: Math.min(1, Math.max(0, valueToTrack(defaultValue) / TRACK_STEPS)),
+	);
 
 	let trackValue = $state(valueToTrack(value));
 	$effect(() => {
@@ -79,6 +88,8 @@
 		{max}
 		{step}
 		{disabled}
+		class:has-default={defaultPos !== undefined}
+		style:--default-pos={defaultPos}
 		bind:value
 		oninput={(e) => oninput?.(+(e.currentTarget as HTMLInputElement).value)}
 		{ondblclick}
@@ -91,6 +102,8 @@
 		max={TRACK_STEPS}
 		step="1"
 		{disabled}
+		class:has-default={defaultPos !== undefined}
+		style:--default-pos={defaultPos}
 		bind:value={trackValue}
 		oninput={(e) => {
 			const v = trackToValue(+(e.currentTarget as HTMLInputElement).value);
@@ -106,5 +119,18 @@
 		flex: 1;
 		width: 0;
 		min-width: 0;
+	}
+
+	/* The tick sits where the thumb's centre would be at the default. */
+	input.has-default {
+		background:
+			linear-gradient(var(--slider-default), var(--slider-default))
+				calc(
+					var(--slider-thumb-w) / 2 + (100% - var(--slider-thumb-w)) *
+						var(--default-pos) - 0.5px
+				)
+				center / 1px 9px no-repeat,
+			linear-gradient(var(--slider-track), var(--slider-track)) center / 100%
+				4px no-repeat;
 	}
 </style>
