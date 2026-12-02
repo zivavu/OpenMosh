@@ -14,7 +14,6 @@ const ANIMATED_POOL = [
 	"swirl",
 	"tunnel",
 	"tile",
-	"melt",
 	"jitter",
 	"shockwave",
 	"data-bend",
@@ -69,14 +68,13 @@ const TRANSITION_POOL = [
 	"burn",
 	"crosswarp",
 	"crosszoom",
-	"cube",
 ];
 
-/** Share of the beat the blend occupies, tuned for a ~0.45s blend at 20 BPM. */
+/** Share of the beat the blend occupies, tuned for a ~0.75s blend at 20 BPM. */
 const TRANSITION_BEATS = 0.15;
 
 /** Sources cut on the beat, never per frame: swapping posters at frame rate strobes. */
-const BEATS_PER_SOURCE = 2;
+const BEATS_PER_SOURCE = 1.5;
 
 function pick<T>(arr: T[]): T {
 	return arr[Math.floor(Math.random() * arr.length)];
@@ -86,8 +84,8 @@ function buildChain(): EffectInstance[] {
 	const ids = new Set<string>([pick(ANIMATED_POOL)]);
 	// A second animated effect most of the time: one alone reads as a loop.
 	if (Math.random() > 0.35) ids.add(pick(ANIMATED_POOL));
-	if (Math.random() > 0.7) ids.add(pick(ANIMATED_POOL));
-	const extras = 2 + Math.floor(Math.random() * 2);
+	if (Math.random() > 0.5) ids.add(pick(ANIMATED_POOL));
+	const extras = 4 + Math.floor(Math.random() * 4);
 	for (let i = 0; i < extras; i++) ids.add(pick(STATIC_POOL));
 
 	const chain: EffectInstance[] = [];

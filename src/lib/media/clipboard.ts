@@ -14,6 +14,7 @@ import {
 	pasteOntoClips,
 } from "../timeline/clip-clipboard";
 import type { ClipBlockEntry } from "../timeline/clips";
+import type { FadeCurve } from "../timeline/fade-curve";
 import {
 	createMediaClip,
 	type MediaClip,
@@ -35,6 +36,7 @@ export interface MediaClipboardEntry extends ClipBlockEntry {
 	chain: CopiedChain;
 	fadeInSec?: number;
 	fadeOutSec?: number;
+	fadeCurve?: FadeCurve;
 	gain?: number;
 	/** Its sound went to an audio lane; a paste mustn't play it a second time. */
 	audioDetached?: boolean;
@@ -74,6 +76,7 @@ export function copyMediaClips(
 			chain: captureChain(clip),
 			fadeInSec: clip.fadeInSec,
 			fadeOutSec: clip.fadeOutSec,
+			fadeCurve: clip.fadeCurve,
 			gain: clip.gain,
 			audioDetached: clip.audioDetached,
 			bounce: clip.bounce,
@@ -114,6 +117,7 @@ export function pasteMediaClips(
 			if (e.animation !== undefined) clip.animation = e.animation;
 			if (e.fadeInSec !== undefined) clip.fadeInSec = e.fadeInSec;
 			if (e.fadeOutSec !== undefined) clip.fadeOutSec = e.fadeOutSec;
+			if (e.fadeCurve !== undefined) clip.fadeCurve = e.fadeCurve;
 			if (e.gain !== undefined) clip.gain = e.gain;
 			if (e.audioDetached) clip.audioDetached = true;
 			if (e.bounce) clip.bounce = true;

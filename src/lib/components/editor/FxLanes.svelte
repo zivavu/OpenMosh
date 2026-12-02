@@ -2,6 +2,8 @@
 	import KeyRows from "../timeline/KeyRows.svelte";
 	import KeyRowsToggle from "../timeline/KeyRowsToggle.svelte";
 	import { clipAt } from "../../timeline/clips";
+	import type { FadeCurve } from "../../timeline/fade-curve";
+	import FadeCurveSelect from "../timeline/FadeCurveSelect.svelte";
 	import { effectFocus } from "../../effects/effect-focus.svelte";
 	import {
 		chainKeyRows,
@@ -241,6 +243,26 @@
 		const fades = selectedClips.map((c) => c.fadeSec ?? 0);
 		return fades.every((v) => v === fades[0]) ? fades[0] : undefined;
 	});
+
+	let commonCurve = $derived.by(() => {
+		const curves = selectedClips.map((c): FadeCurve => c.fadeCurve ?? "linear");
+		return curves.every((v) => v === curves[0]) ? curves[0] : undefined;
+	});
+
+	function setFadeCurve(curve: FadeCurve) {
+		const ids = new Set(selectedClipIds);
+		onBeforeEdit?.();
+		onChange(
+			lanes.map((l) => ({
+				...l,
+				clips: l.clips.map((c) =>
+					ids.has(c.id)
+						? { ...c, fadeCurve: curve === "linear" ? undefined : curve }
+						: c,
+				),
+			})),
+		);
+	}
 
 	function setFade(sec: number) {
 		const ids = new Set(selectedClipIds);
@@ -514,6 +536,10 @@
 				<option value={String(sec)}>{sec}s</option>
 			{/each}
 		</select>
+		{#if commonFade !== 0}
+			<span class="tl-tool-label">Curve</span>
+			<FadeCurveSelect value={commonCurve} onChange={setFadeCurve} compact />
+		{/if}
 	</ChainClipBar>
 {/snippet}
 

@@ -203,6 +203,25 @@ describe("segmentEnvelope", () => {
 			{ t: 10, gain: 0 },
 		]);
 	});
+
+	it("traces a bent curve with points across each ramp", () => {
+		const lane = createAudioLane("Voice");
+		const clip = createAudioClip(0, 10, trackSourceId("v"));
+		clip.fadeInSec = 2;
+		clip.fadeCurve = "slow";
+		lane.clips = [clip];
+		const [seg] = planMix({
+			timeline: { enabled: true, lanes: [], audioLanes: [lane] },
+			edits: {},
+			videos: {},
+		});
+		const envelope = segmentEnvelope(seg);
+		const ramp = envelope.filter((p) => p.t > 0 && p.t < 2);
+		expect(ramp.length).toBeGreaterThan(10);
+		const mid = envelope.find((p) => p.t === 1);
+		expect(mid?.gain).toBeCloseTo(0.125);
+		expect(envelope.at(-1)).toEqual({ t: 10, gain: 1 });
+	});
 });
 
 describe("source ends", () => {

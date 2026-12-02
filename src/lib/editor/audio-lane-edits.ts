@@ -225,6 +225,7 @@ export function createAudioLaneEdits(host: AudioLaneEditsHost) {
 				gain: clip.gain,
 				fadeInSec: clip.fadeInSec,
 				fadeOutSec: clip.fadeOutSec,
+				fadeCurve: clip.fadeCurve,
 				bounce: clip.bounce,
 				bounceBack: clip.bounceBack,
 			};

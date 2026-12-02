@@ -8,6 +8,7 @@ import {
 	type ClipBlockPaste,
 } from "../timeline/clip-clipboard";
 import type { ClipBlockEntry } from "../timeline/clips";
+import type { FadeCurve } from "../timeline/fade-curve";
 import {
 	applyChainTo,
 	captureChain,
@@ -18,6 +19,7 @@ import { createFxClip, type FxClip, type FxLane } from "./fx-lanes";
 export interface FxClipboardEntry extends ClipBlockEntry {
 	chain: CopiedChain;
 	fadeSec?: number;
+	fadeCurve?: FadeCurve;
 }
 
 /** Snapshot the given clips, anchored at the earliest one's start. */
@@ -28,7 +30,11 @@ export function copyFxClips(
 	return copyClipBlock<FxClip, FxLane, FxClipboardEntry>(
 		lanes,
 		clipIds,
-		(clip) => ({ chain: captureChain(clip), fadeSec: clip.fadeSec }),
+		(clip) => ({
+			chain: captureChain(clip),
+			fadeSec: clip.fadeSec,
+			fadeCurve: clip.fadeCurve,
+		}),
 	);
 }
 
@@ -55,6 +61,7 @@ export function pasteFxClips(
 				effects: e.chain.effects.map(cloneEffectInstance),
 			});
 			if (e.fadeSec !== undefined) clip.fadeSec = e.fadeSec;
+			if (e.fadeCurve !== undefined) clip.fadeCurve = e.fadeCurve;
 			return clip;
 		},
 	);

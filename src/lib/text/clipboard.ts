@@ -15,6 +15,7 @@ import {
 	pasteOntoClips,
 } from "../timeline/clip-clipboard";
 import type { ClipBlockEntry } from "../timeline/clips";
+import type { FadeCurve } from "../timeline/fade-curve";
 import {
 	createTextClip,
 	type TextClip,
@@ -28,6 +29,7 @@ export interface TextClipboardEntry extends ClipBlockEntry {
 	chain: CopiedChain;
 	fadeInSec?: number;
 	fadeOutSec?: number;
+	fadeCurve?: FadeCurve;
 	x?: number;
 	y?: number;
 }
@@ -51,6 +53,7 @@ export function copyTextClips(
 			chain: captureChain(clip),
 			fadeInSec: clip.fadeInSec,
 			fadeOutSec: clip.fadeOutSec,
+			fadeCurve: clip.fadeCurve,
 			x: clip.x,
 			y: clip.y,
 		}),
@@ -81,6 +84,7 @@ export function pasteTextClips(
 			const clip = applyChainTo(createTextClip(start, end, e.text), chainOf(e));
 			if (e.fadeInSec !== undefined) clip.fadeInSec = e.fadeInSec;
 			if (e.fadeOutSec !== undefined) clip.fadeOutSec = e.fadeOutSec;
+			if (e.fadeCurve !== undefined) clip.fadeCurve = e.fadeCurve;
 			if (e.x !== undefined) clip.x = e.x;
 			if (e.y !== undefined) clip.y = e.y;
 			return clip;

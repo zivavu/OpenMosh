@@ -751,6 +751,14 @@ describe("clipFadeWeight", () => {
 	it("is full strength on a clip too short to ramp", () => {
 		expect(clipFadeWeight(clip("a", 5, 5), 1, 1, 5)).toBe(1);
 	});
+
+	it("bends both ramps along the curve, the fade out mirrored", () => {
+		const c = clip("a", 0, 10);
+		expect(clipFadeWeight(c, 2, 2, 0.5, "slow")).toBeCloseTo(0.25 ** 3);
+		expect(clipFadeWeight(c, 2, 2, 9.5, "slow")).toBeCloseTo(0.25 ** 3);
+		expect(clipFadeWeight(c, 2, 2, 5, "slow")).toBe(1);
+		expect(clipFadeWeight(c, 2, 2, 10, "fast")).toBe(0);
+	});
 });
 
 describe("fitClipsToDuration", () => {

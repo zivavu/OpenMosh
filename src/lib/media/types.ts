@@ -1,4 +1,5 @@
 import { finiteOr, records } from "../records";
+import { normalizeFadeCurve, type FadeCurve } from "../timeline/fade-curve";
 import { restoreEffects } from "../effects";
 import type { EffectInstance } from "../effects/types";
 import {
@@ -93,6 +94,8 @@ export interface MediaClip extends ChainClip {
 	 * `fadeOutSec` before its end. */
 	fadeInSec?: number;
 	fadeOutSec?: number;
+	/** Absent means linear. */
+	fadeCurve?: FadeCurve;
 	/** Linear volume of the video's own sound on this clip. Absent means 1. */
 	gain?: number;
 	/** The sound was moved onto an audio lane, so the clip plays silent. */
@@ -221,7 +224,13 @@ function normalizeClipSpeed(raw: unknown): number | undefined {
 
 /** How strongly the clip's layer shows at `time`, 1 unless a fade is ramping. */
 export function mediaClipWeight(clip: MediaClip, time: number): number {
-	return clipFadeWeight(clip, clip.fadeInSec, clip.fadeOutSec, time);
+	return clipFadeWeight(
+		clip,
+		clip.fadeInSec,
+		clip.fadeOutSec,
+		time,
+		clip.fadeCurve,
+	);
 }
 
 /** The media a clip plays over time, as its start trim sees it. */
@@ -410,6 +419,7 @@ export function normalizeMediaTimeline(raw: unknown): MediaTimeline {
 					// Saved before the two edges split, `fadeSec` ramped both.
 					fadeInSec: finiteOr(clip.fadeInSec ?? clip.fadeSec, undefined),
 					fadeOutSec: finiteOr(clip.fadeOutSec ?? clip.fadeSec, undefined),
+					fadeCurve: normalizeFadeCurve(clip.fadeCurve),
 					gain: finiteOr(clip.gain, undefined),
 					audioDetached: clip.audioDetached || undefined,
 					transition: normalizeClipTransition(clip.transition),

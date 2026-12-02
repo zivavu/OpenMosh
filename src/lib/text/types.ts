@@ -12,6 +12,7 @@ import { cleanEffects, handBuiltLabel } from "../editor/sequence";
 import { FONT_OPTIONS } from "../text-overlay/fonts";
 import type { TextOverlayBlendMode } from "../text-overlay/types";
 import { clipFadeWeight, fitClipsToDuration } from "../timeline/clips";
+import { normalizeFadeCurve, type FadeCurve } from "../timeline/fade-curve";
 
 export type TextAlign = "left" | "center" | "right";
 
@@ -82,6 +83,8 @@ export interface TextClip extends ChainClip {
 	 * end, each edge on its own. Absent means no ramp. */
 	fadeInSec?: number;
 	fadeOutSec?: number;
+	/** Absent means linear. */
+	fadeCurve?: FadeCurve;
 }
 
 /** Where the clip's text is anchored, normalized. */
@@ -94,7 +97,13 @@ export function textClipPosition(
 
 /** How strongly the clip shows at `time`, 1 unless a fade is ramping. */
 export function textClipWeight(clip: TextClip, time: number): number {
-	return clipFadeWeight(clip, clip.fadeInSec, clip.fadeOutSec, time);
+	return clipFadeWeight(
+		clip,
+		clip.fadeInSec,
+		clip.fadeOutSec,
+		time,
+		clip.fadeCurve,
+	);
 }
 
 /** A text layer. Clips within a lane never overlap, so a lane shows at most one
@@ -277,6 +286,8 @@ export function normalizeTextTimeline(raw: unknown): TextTimeline {
 					const fadeOut = finiteOr(clip.fadeOutSec, 0);
 					if (fadeIn > 0) out.fadeInSec = fadeIn;
 					if (fadeOut > 0) out.fadeOutSec = fadeOut;
+					const fadeCurve = normalizeFadeCurve(clip.fadeCurve);
+					if (fadeCurve) out.fadeCurve = fadeCurve;
 					return out;
 				}),
 			};

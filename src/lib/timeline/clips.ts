@@ -1,3 +1,5 @@
+import { fadeCurveAt, type FadeCurve } from "./fade-curve";
+
 /** Clip geometry shared by every lane that holds free-floating, non-overlapping
  * spans: the text lanes and the sequence fx lanes. Nothing here knows what a clip carries. */
 
@@ -617,12 +619,13 @@ export function replaceClipIn<C extends TimelineClip, L extends ClipLane<C>>(
 export type FadeEdge = "fadeInSec" | "fadeOutSec";
 
 /** How strongly a clip applies at `time`: 1 across the body, ramping from 0 at
- * each edge that has a fade. */
+ * each edge that has a fade, along `curve`. */
 export function clipFadeWeight(
 	clip: TimelineClip,
 	fadeInSec: number | undefined,
 	fadeOutSec: number | undefined,
 	time: number,
+	curve?: FadeCurve,
 ): number {
 	let fadeIn = Math.max(0, fadeInSec ?? 0);
 	let fadeOut = Math.max(0, fadeOutSec ?? 0);
@@ -638,7 +641,7 @@ export function clipFadeWeight(
 	if (time < clip.start || time > clip.end) return 0;
 	const inWeight = fadeIn > 0 ? (time - clip.start) / fadeIn : 1;
 	const outWeight = fadeOut > 0 ? (clip.end - time) / fadeOut : 1;
-	return Math.max(0, Math.min(1, inWeight, outWeight));
+	return fadeCurveAt(curve, Math.min(inWeight, outWeight));
 }
 
 /** Clamp a lane's clips into [0, duration], for when the master clock shrinks under

@@ -327,6 +327,12 @@ describe("fxClipWeight", () => {
 		expect(fxClipWeight(c, -5)).toBe(0);
 		expect(fxClipWeight(c, 50)).toBe(0);
 	});
+
+	test("ramps along the clip's curve", () => {
+		const c: FxClip = { ...faded(2), fadeCurve: "smooth" };
+		expect(fxClipWeight(c, 0.5)).toBeCloseTo(0.15625, 5);
+		expect(fxClipWeight(c, 9.5)).toBeCloseTo(0.15625, 5);
+	});
 });
 
 describe("fade weights in the layer source", () => {

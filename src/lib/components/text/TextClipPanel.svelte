@@ -25,6 +25,7 @@
 	import ClipChainSection from "../timeline/ClipChainSection.svelte";
 	import ClipPanel from "../timeline/ClipPanel.svelte";
 	import FadeRows from "../timeline/FadeRows.svelte";
+	import type { FadeCurve } from "../../timeline/fade-curve";
 	import LayerCompositeRows from "../timeline/LayerCompositeRows.svelte";
 
 	interface Props {
@@ -157,6 +158,15 @@
 		onClipChange({ ...clip, [edge]: sec > 0 ? sec : undefined });
 	}
 
+	function setFadeCurve(curve: FadeCurve) {
+		if (!clip) return;
+		onBeforeEdit?.();
+		onClipChange({
+			...clip,
+			fadeCurve: curve === "linear" ? undefined : curve,
+		});
+	}
+
 	let opaqueNames = $derived(
 		(clip?.effects ?? [])
 			.filter((e) => e.enabled && OPAQUE_OUTPUT_EFFECTS.has(e.defId))
@@ -184,7 +194,13 @@
 				oninput={(e) => setText((e.currentTarget as HTMLTextAreaElement).value)}
 			></textarea>
 
-			<FadeRows {clip} noun="this text" idPrefix="tc" onFade={setFade} />
+			<FadeRows
+				{clip}
+				noun="this text"
+				idPrefix="tc"
+				onFade={setFade}
+				onCurve={setFadeCurve}
+			/>
 
 			<!-- The beat picks the font while it's on. -->
 			{#if !lane.style.fontCycle.enabled}

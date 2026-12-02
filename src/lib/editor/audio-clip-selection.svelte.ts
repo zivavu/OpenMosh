@@ -1,5 +1,6 @@
 import type { AudioClip, AudioLane } from "../mix/types";
 import type { FadeEdge } from "../timeline/clips";
+import type { FadeCurve } from "../timeline/fade-curve";
 
 export interface AudioClipSelectionHost {
 	readonly lanes: AudioLane[];
@@ -36,6 +37,9 @@ export class AudioClipSelection {
 	gain = $derived(common(this.clips.map((c) => c.gain ?? 1)));
 	fadeInSec = $derived(common(this.clips.map((c) => c.fadeInSec ?? 0)));
 	fadeOutSec = $derived(common(this.clips.map((c) => c.fadeOutSec ?? 0)));
+	fadeCurve = $derived(
+		common(this.clips.map((c): FadeCurve => c.fadeCurve ?? "linear")),
+	);
 	/** The one source the selection plays, if that's all it plays. */
 	sourceId = $derived(common(this.clips.map((c) => c.sourceId)));
 	allLoop = $derived(this.clips.length > 0 && this.clips.every((c) => c.loop));
@@ -79,6 +83,14 @@ export class AudioClipSelection {
 			(c) => ({ ...c, [edge]: sec > 0 ? sec : undefined }),
 			coalesce ? this.#key(edge) : undefined,
 		);
+	}
+
+	/** Linear is the default, carried as an absent field. */
+	setFadeCurve(curve: FadeCurve) {
+		this.update((c) => ({
+			...c,
+			fadeCurve: curve === "linear" ? undefined : curve,
+		}));
 	}
 
 	setLoop(loop: boolean) {

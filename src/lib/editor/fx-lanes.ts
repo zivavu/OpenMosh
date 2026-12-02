@@ -1,6 +1,7 @@
 /** Stacked effect lanes for sequence mode; an fx lane takes no media, just effects. */
 
 import { finiteOr, records } from "../records";
+import { normalizeFadeCurve, type FadeCurve } from "../timeline/fade-curve";
 import {
 	generateId,
 	restoreEffects,
@@ -39,11 +40,13 @@ import { beatsToSeconds, cleanEffects, type ChainMode } from "./sequence";
 export interface FxClip extends ChainClip {
 	/** Fade the lane's contribution in and out over this many seconds at each edge. */
 	fadeSec?: number;
+	/** Absent means linear. */
+	fadeCurve?: FadeCurve;
 }
 
 /** How strongly `clip` applies at `time`: 1 across the body, 0 at a faded edge. */
 export function fxClipWeight(clip: FxClip, time: number): number {
-	return clipFadeWeight(clip, clip.fadeSec, clip.fadeSec, time);
+	return clipFadeWeight(clip, clip.fadeSec, clip.fadeSec, time, clip.fadeCurve);
 }
 
 /** 0-based re-roll tick index inside an interval clip. */
@@ -314,6 +317,7 @@ export function normalizeFxLanes(raw: unknown): FxLane[] {
 				intervalBeats: clip.intervalBeats,
 				seed: clip.seed,
 				fadeSec: clip.fadeSec,
+				fadeCurve: normalizeFadeCurve(clip.fadeCurve),
 			})),
 	}));
 }

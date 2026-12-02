@@ -520,7 +520,9 @@
 			<ClipFades
 				fadeInSec={selection.fadeInSec}
 				fadeOutSec={selection.fadeOutSec}
+				fadeCurve={selection.fadeCurve}
 				onFade={(edge, sec) => selection.setFade(edge, sec)}
+				onCurve={(curve) => selection.setFadeCurve(curve)}
 			/>
 			<RepeatButton clipIds={selectedClipIds} />
 		</div>

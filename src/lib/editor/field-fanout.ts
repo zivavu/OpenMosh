@@ -31,6 +31,7 @@ export function withChangedFields<T extends object>(
 const SHARED_MEDIA_CLIP_FIELDS = [
 	"fadeInSec",
 	"fadeOutSec",
+	"fadeCurve",
 	"transition",
 	"gain",
 	"bounce",
@@ -85,6 +86,7 @@ const SHARED_TEXT_CLIP_FIELDS = [
 	"y",
 	"fadeInSec",
 	"fadeOutSec",
+	"fadeCurve",
 ] as const satisfies readonly (keyof TextClip)[];
 
 export function fanOutTextClipFields(
