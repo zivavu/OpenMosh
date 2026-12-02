@@ -1,15 +1,6 @@
 <script lang="ts">
 	import LoadFailed from "../ui/LoadFailed.svelte";
-	import {
-		Box,
-		Camera,
-		FolderOpen,
-		GalleryHorizontal,
-		Palette,
-		Play,
-		Plus,
-		X,
-	} from "lucide-svelte";
+	import { Box, GalleryHorizontal, Play, X } from "lucide-svelte";
 	import {
 		SOURCE_DND_TYPE,
 		shortSourceName,
@@ -27,6 +18,7 @@
 	import type { ProxyAction } from "../../video/proxy-status";
 	import { lazy } from "../../lazy";
 	import { createLightbox } from "../ui/lightbox.svelte";
+	import EmptyMediaState from "../ui/EmptyMediaState.svelte";
 	import MediaAddCards from "../ui/MediaAddCards.svelte";
 	import MediaThumb from "../ui/MediaThumb.svelte";
 	import ProxyBadge from "../ui/ProxyBadge.svelte";
@@ -147,29 +139,13 @@
 	</div>
 
 	{#if sources.length === 0 && pendingCount === 0}
-		<div class="empty-state">
-			<span class="empty-label">NO MEDIA</span>
-			<p>
-				Drop images, videos or 3D models (OBJ, STL, GLB, FBX, PLY) in, or use
-				the button below.
-			</p>
-			<div class="empty-actions">
-				<button class="add-btn" onclick={() => fileInput?.click()}>
-					<Plus size={14} /> ADD MEDIA
-				</button>
-				<button class="add-btn" onclick={onGenerate}>
-					<Palette size={14} /> GENERATE
-				</button>
-				<button class="add-btn" onclick={onRecord}>
-					<Camera size={14} /> RECORD
-				</button>
-				{#if onProjects}
-					<button class="add-btn" onclick={onProjects}>
-						<FolderOpen size={14} /> PROJECTS
-					</button>
-				{/if}
-			</div>
-		</div>
+		<EmptyMediaState
+			text="Drop images, videos or 3D models (OBJ, STL, GLB, FBX, PLY) in, or use the buttons below."
+			onAdd={() => fileInput?.click()}
+			{onGenerate}
+			{onRecord}
+			{onProjects}
+		/>
 	{:else}
 		<div class="grid">
 			{#each sources as src, i (src.id)}
@@ -273,6 +249,8 @@
 
 <style>
 	.grid-view {
+		display: flex;
+		flex-direction: column;
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
@@ -294,61 +272,11 @@
 		letter-spacing: 0.1em;
 	}
 
-	.empty-state {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		gap: 0.7rem;
-		height: 70%;
-		color: var(--text-3);
-		font-size: 0.85rem;
-		text-align: center;
-	}
-
-	.empty-state p {
-		margin: 0;
-	}
-
-	.empty-label {
-		color: var(--mosh);
-		font-family: var(--font-mono);
-		font-size: 0.62rem;
-		letter-spacing: 0.16em;
-	}
-
-	.add-btn {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		padding: 0.5rem 0.9rem;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--r-2);
-		background: var(--raised);
-		color: var(--text);
-		font-family: var(--font-mono);
-		font-size: 0.68rem;
-		letter-spacing: 0.12em;
-		cursor: pointer;
-		transition:
-			border-color var(--t-fast),
-			color var(--t-fast);
-	}
-
-	.add-btn:hover {
-		border-color: var(--mosh);
-		color: var(--mosh);
-	}
-
-	.empty-actions {
-		display: flex;
-		gap: 0.5rem;
-	}
-
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
 		gap: 0.5rem;
+		flex-shrink: 0;
 	}
 
 	.card {
