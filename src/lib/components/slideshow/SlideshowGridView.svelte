@@ -1,10 +1,11 @@
 <script lang="ts">
 	import LoadFailed from "../ui/LoadFailed.svelte";
-	import { Camera, X, Play, Palette } from "lucide-svelte";
+	import { X, Play } from "lucide-svelte";
 	import type { SlideshowSlide } from "../../slideshow/types";
 	import type { ProxyAction } from "../../video/proxy-status";
 	import { lazy } from "../../lazy";
 	import { createLightbox } from "../ui/lightbox.svelte";
+	import EmptyMediaState from "../ui/EmptyMediaState.svelte";
 	import MediaAddCards from "../ui/MediaAddCards.svelte";
 	import MediaThumb from "../ui/MediaThumb.svelte";
 	import ProxyBadge from "../ui/ProxyBadge.svelte";
@@ -137,22 +138,13 @@
 	/>
 
 	{#if slides.length === 0}
-		<div class="empty-state">
-			<p>
-				Nothing here yet. Drop images or videos in, or use the button below.
-			</p>
-			<div class="empty-actions">
-				<button class="add-btn" onclick={() => fileInput.click()}
-					>Add media</button
-				>
-				<button class="add-btn generate" onclick={onGenerate}
-					><Palette size={13} /> Generate</button
-				>
-				<button class="add-btn generate" onclick={onSnap}
-					><Camera size={13} /> Snap</button
-				>
-			</div>
-		</div>
+		<EmptyMediaState
+			text="Drop images or videos in, or use the buttons below."
+			recordLabel="Snap"
+			onAdd={() => fileInput.click()}
+			{onGenerate}
+			onRecord={onSnap}
+		/>
 	{:else}
 		<div class="grid">
 			{#each slides as slide, i (slide.id)}
@@ -230,9 +222,13 @@
 
 <style>
 	.grid-view {
+		display: flex;
+		flex-direction: column;
 		flex: 1;
+		min-height: 0;
 		overflow-y: auto;
 		padding: 1rem;
+		background: var(--ink);
 		transition: background-color 0.2s;
 	}
 
@@ -240,38 +236,11 @@
 		background-color: rgba(255, 255, 255, 0.02);
 	}
 
-	.empty-state {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		justify-content: center;
-		height: 100%;
-		gap: 1rem;
-		color: var(--text-3);
-		font-size: 0.85rem;
-	}
-
-	.add-btn {
-		padding: 0.5rem 1.5rem;
-		border: 1.5px solid var(--line-strong);
-		border-radius: 999px;
-		background: transparent;
-		color: var(--text);
-		font-size: 0.8rem;
-		font-weight: 600;
-		cursor: pointer;
-		font-family: inherit;
-	}
-
-	.add-btn:hover {
-		border-color: var(--line-hover);
-		color: var(--text);
-	}
-
 	.grid {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
 		gap: 0.5rem;
+		flex-shrink: 0;
 	}
 
 	.slide-card {
@@ -355,18 +324,5 @@
 	.remove-btn:hover {
 		background: rgba(200, 50, 50, 0.8);
 		color: var(--text);
-	}
-
-	.empty-actions {
-		display: flex;
-		gap: 0.5rem;
-		justify-content: center;
-	}
-
-	.add-btn.generate {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.35rem;
-		color: var(--mosh);
 	}
 </style>

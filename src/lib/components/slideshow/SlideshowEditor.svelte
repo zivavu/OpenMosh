@@ -90,6 +90,7 @@
 	import TrackLibrary from "../ui/TrackLibrary.svelte";
 	import SlideshowActionBar from "./SlideshowActionBar.svelte";
 	import SlideshowConfigPanel from "./SlideshowConfigPanel.svelte";
+	import EmptyMediaState from "../ui/EmptyMediaState.svelte";
 	import SlideshowGridView from "./SlideshowGridView.svelte";
 	import SlideshowTopBar from "./SlideshowTopBar.svelte";
 	import SaveIndicator from "../ui/SaveIndicator.svelte";
@@ -2187,12 +2188,25 @@
 				}}
 			/>
 		{/if}
+		{#snippet noSlidesOverlay()}
+			<EmptyMediaState
+				card
+				text="This slideshow has no media. Add images or videos and the preview has something to show."
+				hint="or drop files anywhere"
+				recordLabel="Snap"
+				onAdd={() => slideInput?.click()}
+				onGenerate={() => (generateOpen = true)}
+				onRecord={() => (webcamOpen = true)}
+			/>
+		{/snippet}
+
 		<div
 			class="preview-area"
 			class:hidden={activeView === "grid"}
 			bind:this={previewArea}
 		>
 			<GlCanvas
+				overlay={slides.length === 0 ? noSlidesOverlay : undefined}
 				imageSrc={previewImageSrc}
 				effects={previewPlaying && previewEffects.length > 0
 					? previewEffects

@@ -7,14 +7,12 @@
 	import {
 		Download,
 		FolderDown,
-		Camera,
 		HelpCircle,
 		Library,
 		Stamp,
 		Maximize,
 		Pause,
 		Play,
-		Plus,
 		Palette,
 		TriangleAlert,
 		Type,
@@ -248,6 +246,7 @@
 	import TextClipPanel from "../text/TextClipPanel.svelte";
 	import GlCanvas from "./GlCanvas.svelte";
 	import SequenceGridView from "./SequenceGridView.svelte";
+	import EmptyMediaState from "../ui/EmptyMediaState.svelte";
 	import MediaPoolActions from "../ui/MediaPoolActions.svelte";
 	import TopBar from "../ui/TopBar.svelte";
 	import RoundButton from "../ui/RoundButton.svelte";
@@ -3121,25 +3120,14 @@
 		{/snippet}
 
 		{#snippet noMediaOverlay()}
-			<div class="no-media">
-				<span class="no-media-label">NO MEDIA</span>
-				<p class="no-media-text">
-					This project has no media. Add an image, a video or a 3D model and the
-					layers have something to show again.
-				</p>
-				<div class="no-media-actions">
-					<button class="no-media-btn" onclick={() => sourceInput?.click()}>
-						<Plus size={14} /> ADD MEDIA
-					</button>
-					<button class="no-media-btn" onclick={() => (generateOpen = true)}>
-						<Palette size={14} /> GENERATE
-					</button>
-					<button class="no-media-btn" onclick={() => (webcamOpen = true)}>
-						<Camera size={14} /> RECORD
-					</button>
-				</div>
-				<span class="no-media-hint">or drop files anywhere</span>
-			</div>
+			<EmptyMediaState
+				card
+				text="This project has no media. Add an image, a video or a 3D model and the layers have something to show again."
+				hint="or drop files anywhere"
+				onAdd={() => sourceInput?.click()}
+				onGenerate={() => (generateOpen = true)}
+				onRecord={() => (webcamOpen = true)}
+			/>
 		{/snippet}
 
 		{#if isLive}
@@ -4336,34 +4324,6 @@
 		color: var(--text-3);
 		font-size: 0.82rem;
 		line-height: 1.5;
-	}
-
-	.no-media-actions {
-		display: flex;
-		gap: 0.5rem;
-	}
-
-	.no-media-btn {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		padding: 0.5rem 0.9rem;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--r-2);
-		background: var(--raised);
-		color: var(--text);
-		font-family: var(--font-mono);
-		font-size: 0.68rem;
-		letter-spacing: 0.12em;
-		cursor: pointer;
-		transition:
-			border-color var(--t-fast),
-			color var(--t-fast);
-	}
-
-	.no-media-btn:hover {
-		border-color: var(--mosh);
-		color: var(--mosh);
 	}
 
 	.no-media-hint {
