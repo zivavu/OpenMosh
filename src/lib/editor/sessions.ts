@@ -180,7 +180,14 @@ export async function openSession(key: string): Promise<OpenedSession | null> {
 	} catch {
 		return null;
 	}
-	if (files.length === 0) return null;
+	// A slideshow cleared by the user saves with no source ids and reopens empty;
+	// non-empty ids that resolved to nothing means the stored media is gone.
+	if (
+		files.length === 0 &&
+		(session.mode !== "slideshow" || session.sourceIds.length > 0)
+	) {
+		return null;
+	}
 
 	// The song comes back with the media, or lanes restore keyed to an unloaded track.
 	let trackFile: File | null = null;

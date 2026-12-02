@@ -132,6 +132,25 @@ describe("a slideshow without a song", () => {
 		expect(list.map((s) => s.key)).toEqual([key]);
 		expect((await sessions.openSession(key))?.state).toEqual({ n: 1 });
 	});
+
+	test("reopens empty once every slide has been removed", async () => {
+		const key = sessions.newSessionKey("slideshow");
+		await sessions.saveSession(key, "slideshow", [image()], { n: 1 });
+		await sessions.saveSession(key, "slideshow", [], { n: 2 });
+		await store.pruneSequenceMedia();
+
+		const opened = await sessions.openSession(key);
+		expect(opened?.files).toEqual([]);
+		expect(opened?.state).toEqual({ n: 2 });
+	});
+
+	test("returns null when a slideshow with saved slides lost its media", async () => {
+		const key = sessions.newSessionKey("slideshow");
+		await sessions.saveSession(key, "slideshow", [image()], { n: 1 });
+		await store.deleteSequenceMedia(store.stableSourceId(image()));
+
+		expect(await sessions.openSession(key)).toBeNull();
+	});
 });
 
 describe("autosaving an edit", () => {
