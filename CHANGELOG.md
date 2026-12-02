@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.0.8](https://github.com/zivavu/OpenMosh/compare/v1.0.7...v1.0.8) (2026-12-02)
+
+Clip fades in the editor can follow a curve: linear, smooth, fast or slow. Drag a number field sideways to change it or double-click it to reset it, and every effect slider marks its default and goes back to it in one click. Hold B to see the picture without effects. On the timeline, a clip shows its time and length while you drag or trim it, Esc mid-drag puts it back, \ fits the selected clips or the whole project in view, the arrow keys move the start marker between clip edges, and ? lists every shortcut. In a slideshow you can line the beat up by tapping or by typing an offset, halve or double the BPM, and snap cuts and clips to the beat. Its timeline shows the song's waveform and, while paused, the slide under the playhead, and you can paste images and videos into it. Exports take the project's name, show how long they have left (in the tab title too), and can be shared or copied from the toast once saved. A project file opens in its own mode wherever you drop it. Deleting a recent project or clearing every slideshow image can be undone, and a cleared slideshow stays cleared after a reload.
+
+
+### Added
+
+* Choose a curve for clip fades ([3f76356](https://github.com/zivavu/OpenMosh/commit/3f763563072b24adfb1ec6289a162ba1937b0907))
+* Delete recent projects with an Undo toast instead of a confirm dialog ([489f791](https://github.com/zivavu/OpenMosh/commit/489f7910aa07d806a78a54462a773ab9fb51a2a1))
+* Drag number fields sideways to change them, and double-click one to reset it ([5c3ad5a](https://github.com/zivavu/OpenMosh/commit/5c3ad5affd385d7cd1c09af57f42d5a8cf14220d), [2a15895](https://github.com/zivavu/OpenMosh/commit/2a158951d75f82b8f39b3e935349b486c65e2b02))
+* Hold B to see the picture without effects ([0ae5c9a](https://github.com/zivavu/OpenMosh/commit/0ae5c9aac4b195c37249f4feb607d74dae669ae5))
+* Line the slideshow's beat up by tapping or in a beat offset field, halve or double its BPM, and snap cuts and clips to the beat ([560a547](https://github.com/zivavu/OpenMosh/commit/560a547a53cb7d7754d3013728ce240b75539095), [099134c](https://github.com/zivavu/OpenMosh/commit/099134c022802ce618b3e1f0108913f2e8df780e), [005de59](https://github.com/zivavu/OpenMosh/commit/005de598e51d3401f89f5806cfc215a5382c3446))
+* Mark each effect slider's default and reset it in one click ([4e7c7ad](https://github.com/zivavu/OpenMosh/commit/4e7c7adbd1ab7d3928b72c13d65fa9770c9fd7df))
+* Name exported files after the project, show how long an export has left, and put its progress in the tab title ([0069d57](https://github.com/zivavu/OpenMosh/commit/0069d5783246fb05b8da1d176fe421c932ac8b4f), [383503a](https://github.com/zivavu/OpenMosh/commit/383503adbe2fe03740b6727c09bc219d43bb122d))
+* Offer to share or copy an export from the saved toast, with Share for files up to 50 MB ([b410385](https://github.com/zivavu/OpenMosh/commit/b410385a430e260999c9f129cce30bf0b9d72291), [8467870](https://github.com/zivavu/OpenMosh/commit/84678701d26fe3339fd8e24f260934c34fbc43e6))
+* Open a project file in its own mode wherever it's dropped ([f04aeda](https://github.com/zivavu/OpenMosh/commit/f04aeda66a751f907173f67c51dcc1b2cc642d19))
+* Paste images and videos into a slideshow ([ff28b4d](https://github.com/zivavu/OpenMosh/commit/ff28b4d7d9d6182e2e23b66e010aa1a5392afdca))
+* Press \ to fit the selected clips or the whole project in view, move the start marker between clip edges with the arrow keys, and press ? for shortcuts ([4ffe1b3](https://github.com/zivavu/OpenMosh/commit/4ffe1b3e7e55c6ea2105294df2baf610be47bbce), [08aa444](https://github.com/zivavu/OpenMosh/commit/08aa444091eff8ad9c5b4981a94a99c52bd0bade))
+* Show a clip's time and length while dragging or trimming it, and press Esc mid-drag to put clips back ([5603032](https://github.com/zivavu/OpenMosh/commit/56030327f520620fe01bd7605a8144908f53f56b), [d82164f](https://github.com/zivavu/OpenMosh/commit/d82164ff17207a5685ef5c0c3274e3e72468311f))
+* Show the song's waveform on the slideshow timeline, and the slide under the playhead while paused ([cb7b49c](https://github.com/zivavu/OpenMosh/commit/cb7b49c9d9c663b7f9a08dd6996b5069f3e6b25b), [fed985f](https://github.com/zivavu/OpenMosh/commit/fed985ffd364d27c757bdd4c1e3241b21c392243))
+
+
+### Fixed
+
+* Keep locked effects as they are when you step through earlier moshes ([72d0314](https://github.com/zivavu/OpenMosh/commit/72d03143d21297231ec552bc8192bb71c182d675))
+* Save clearing all slideshow images and offer Undo ([cac56eb](https://github.com/zivavu/OpenMosh/commit/cac56eb7ae670dd3a696035bfffd75d180009945))
+* Show whole-number effect settings without decimals ([f003943](https://github.com/zivavu/OpenMosh/commit/f003943132ae943f959e184bc5f707292da92a18))
+
 ## [1.0.7](https://github.com/zivavu/OpenMosh/compare/v1.0.6...v1.0.7) (2026-11-28)
 
 Every effect row has a Reroll button that rolls fresh settings for that effect alone and switches it on. Bulge's center can sit anywhere in the frame. In the editor, selected audio clips open in the sidebar, where you can set their volume, looping, BPM source and Drives FX, and a media clip's timeline bar sets its fade in and fade out. Clear now resets Masks too, so only locked effects are left as they were. All hidden effects can come back in one click, and the upload screen's demo shows more effects. Grain no longer repeats in a pattern or slides across the picture, and the slideshow's Beat division setting works without a song.
