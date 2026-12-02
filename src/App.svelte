@@ -397,10 +397,15 @@
 		return sequenceFiles.length > 0 || sequenceProjectKey !== null;
 	}
 
+	/** A slideshow whose media was cleared opens with no files; a new one always has some. */
+	function slideshowOpen(): boolean {
+		return slideshowFiles.length > 0 || sessionKey !== null;
+	}
+
 	/** Whether the current route has its media, or would fall through to the upload screen. */
 	function editorOpen(): boolean {
 		if (view === "sequence") return sequenceOpen();
-		if (view === "slideshow") return slideshowFiles.length > 0;
+		if (view === "slideshow") return slideshowOpen();
 		if (view === "single") return !!file;
 		return false;
 	}
@@ -521,7 +526,7 @@
 {/snippet}
 
 <svelte:boundary onerror={(err) => console.error(err)}>
-	{#if view === "slideshow" && slideshowFiles.length > 0}
+	{#if view === "slideshow" && slideshowOpen()}
 		{#await loadSlideshowEditor() then SlideshowEditor}
 			{#key sessionKey}
 				<SlideshowEditor

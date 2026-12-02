@@ -67,7 +67,7 @@
 		probeSlideVideo,
 		SlideVideoSampler,
 	} from "../../slideshow/video-sampler";
-	import { showToast } from "../ui/toast.svelte";
+	import { dismissToast, showToast, UNDO_TOAST_MS } from "../ui/toast.svelte";
 	import { modKey } from "../../input-device";
 	import { downloadProjectFile } from "../../project-file/export";
 	import { shuffleInPlace } from "../../utils";
@@ -421,18 +421,12 @@
 		}
 	}
 
-	const UNDO_WINDOW_MS = 8000;
-
-	interface PendingRemoval {
-		slide: SlideshowSlide;
-		index: number;
-		timer: ReturnType<typeof setTimeout>;
-	}
-	/** Removed slides awaiting Undo; their object URLs stay alive. */
-	const pendingRemovals = new Map<string, PendingRemoval>();
+	/** Removed slides awaiting Undo; their object URLs stay alive until the toast closes. */
+	const pendingRemovals = new Map<string, SlideshowSlide>();
+	const removalToastIds = new Set<number>();
 
 	const sizeSync = new GeneratedSizeSync((id, url) => {
-		const s = slides.find((s) => s.id === id) ?? pendingRemovals.get(id)?.slide;
+		const s = slides.find((s) => s.id === id) ?? pendingRemovals.get(id);
 		if (!s) {
 			URL.revokeObjectURL(url);
 			return;
@@ -475,6 +469,12 @@
 
 	function disposeSlide(s: SlideshowSlide) {
 		sizeSync.untrack(s.id);
+		if (previewImageSrc === s.objectUrl) previewImageSrc = "";
+		if (uploadedSlideId === s.id) {
+			uploadedSlideId = null;
+			uploadedSlideUrl = null;
+			uploadedVideoTime = null;
+		}
 		URL.revokeObjectURL(s.objectUrl);
 		if (s.thumbUrl && s.thumbUrl !== s.objectUrl)
 			URL.revokeObjectURL(s.thumbUrl);
@@ -484,37 +484,67 @@
 		dropCachedImage(s.id);
 	}
 
+	function stageSlideRemoval(
+		removed: { slide: SlideshowSlide; index: number }[],
+		message: string,
+	) {
+		for (const { slide } of removed) {
+			proxyJobs.get(slide.id)?.cancel();
+			proxyJobs.delete(slide.id);
+			pendingRemovals.set(slide.id, slide);
+		}
+		if (slides.length === 0 && previewPlaying) stopPreview();
+		const toastId = showToast(
+			message,
+			"info",
+			UNDO_TOAST_MS,
+			{
+				label: "Undo",
+				run: () => {
+					removalToastIds.delete(toastId);
+					restoreSlides(removed);
+				},
+			},
+			() => {
+				removalToastIds.delete(toastId);
+				discardSlides(removed.map((r) => r.slide.id));
+			},
+		);
+		removalToastIds.add(toastId);
+	}
+
 	function removeSlide(id: string, undoable = true) {
 		const i = slides.findIndex((s) => s.id === id);
 		if (i === -1) return;
 		const [slide] = slides.splice(i, 1);
-		proxyJobs.get(id)?.cancel();
-		proxyJobs.delete(id);
 		if (!undoable) {
+			proxyJobs.get(id)?.cancel();
+			proxyJobs.delete(id);
 			disposeSlide(slide);
+			if (slides.length === 0 && previewPlaying) stopPreview();
 			return;
 		}
-		const timer = setTimeout(() => {
-			pendingRemovals.delete(id);
-			disposeSlide(slide);
-		}, UNDO_WINDOW_MS);
-		pendingRemovals.set(id, { slide, index: i, timer });
-		showToast(`Removed "${slide.file.name}"`, "info", UNDO_WINDOW_MS, {
-			label: "Undo",
-			run: () => restoreSlide(id),
-		});
+		stageSlideRemoval([{ slide, index: i }], `Removed "${slide.file.name}"`);
 	}
 
-	function restoreSlide(id: string) {
-		const pending = pendingRemovals.get(id);
-		if (!pending) return;
-		clearTimeout(pending.timer);
-		pendingRemovals.delete(id);
-		slides.splice(Math.min(pending.index, slides.length), 0, pending.slide);
-		// The removal stopped its preview copy mid-transcode; start it again.
-		const slide = pending.slide;
-		if (slide.kind === "video" && slide.proxyPending && !slide.proxyFile) {
-			void makeSlideProxy(slide.id, slide.file);
+	function restoreSlides(removed: { slide: SlideshowSlide; index: number }[]) {
+		for (const { slide, index } of removed) {
+			if (!pendingRemovals.has(slide.id)) continue;
+			pendingRemovals.delete(slide.id);
+			slides.splice(Math.min(index, slides.length), 0, slide);
+			// The removal stopped its preview copy mid-transcode; start it again.
+			if (slide.kind === "video" && slide.proxyPending && !slide.proxyFile) {
+				void makeSlideProxy(slide.id, slide.file);
+			}
+		}
+	}
+
+	function discardSlides(ids: string[]) {
+		for (const id of ids) {
+			const slide = pendingRemovals.get(id);
+			if (!slide) continue;
+			pendingRemovals.delete(id);
+			disposeSlide(slide);
 		}
 	}
 
@@ -523,7 +553,10 @@
 
 	function clearSlides() {
 		showClearSlidesConfirm = false;
-		for (const slide of [...slides]) removeSlide(slide.id, false);
+		if (slides.length === 0) return;
+		const removed = slides.map((slide, index) => ({ slide, index }));
+		slides = [];
+		stageSlideRemoval(removed, "Removed all media");
 	}
 
 	function reorderSlides(from: number, to: number) {
@@ -534,7 +567,7 @@
 	function shuffleSlides() {
 		const previousOrder = slides.map((s) => s.id);
 		shuffleInPlace(slides);
-		showToast("Slides shuffled", "info", UNDO_WINDOW_MS, {
+		showToast("Slides shuffled", "info", UNDO_TOAST_MS, {
 			label: "Undo",
 			run: () => restoreOrder(previousOrder),
 		});
@@ -682,13 +715,9 @@
 				if (s.thumbUrl && s.thumbUrl !== s.objectUrl)
 					URL.revokeObjectURL(s.thumbUrl);
 			}
-			// Slides still inside their undo window own live object URLs too
-			for (const { slide, timer } of pendingRemovals.values()) {
-				clearTimeout(timer);
-				URL.revokeObjectURL(slide.objectUrl);
-				if (slide.thumbUrl && slide.thumbUrl !== slide.objectUrl)
-					URL.revokeObjectURL(slide.thumbUrl);
-			}
+			for (const id of [...removalToastIds]) dismissToast(id);
+			removalToastIds.clear();
+			for (const slide of pendingRemovals.values()) disposeSlide(slide);
 			pendingRemovals.clear();
 			sizeSync.dispose();
 			for (const job of proxyJobs.values()) job.cancel();
@@ -774,7 +803,11 @@
 
 	let currentTrackId = $state<string | null>(null);
 
-	let sessionKept = $derived(slides.length > 0);
+	// Latches once the slideshow has been saved or had slides so clearing them all still saves.
+	let sessionKept = $state(untrack(() => Boolean(initialConfig)));
+	$effect(() => {
+		if (slides.length > 0) sessionKept = true;
+	});
 
 	/** A slideshow's work on one song. */
 	interface SegmentsEntry {
