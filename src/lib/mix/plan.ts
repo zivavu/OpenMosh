@@ -10,6 +10,7 @@ import {
 } from "../media/source-edit";
 import { clipBounceWalk } from "../media/types";
 import { clipFadeWeight } from "../timeline/clips";
+import type { FadeCurve } from "../timeline/fade-curve";
 import { trackIdOf } from "./types";
 
 export interface MixInput {
@@ -30,6 +31,7 @@ export interface MixFade {
 	end: number;
 	fadeIn: number;
 	fadeOut: number;
+	curve?: FadeCurve;
 }
 
 export interface MixSegment {
@@ -179,6 +181,7 @@ export function planMix(input: MixInput): MixSegment[] {
 			end: number;
 			fadeInSec?: number;
 			fadeOutSec?: number;
+			fadeCurve?: FadeCurve;
 		},
 		sourceId: string,
 		drives: boolean,
@@ -192,6 +195,7 @@ export function planMix(input: MixInput): MixSegment[] {
 			end: clip.end,
 			fadeIn: clip.fadeInSec ?? 0,
 			fadeOut: clip.fadeOutSec ?? 0,
+			curve: clip.fadeCurve,
 		};
 		for (const piece of walkClip(walk)) {
 			out.push({
@@ -365,21 +369,35 @@ function fadeLengths(fade: MixFade): [number, number] {
 	return [fadeIn, fadeOut];
 }
 
+/** Breakpoints per ramp when the curve bends; linear ramps between them trace it. */
+const CURVE_STEPS = 24;
+
 /** Gain breakpoints across a segment; linear ramps between them reproduce the fade. */
 export function segmentEnvelope(
 	seg: MixSegment,
 ): { t: number; gain: number }[] {
 	const [fadeIn, fadeOut] = fadeLengths(seg.fade);
+	const steps = (seg.fade.curve ?? "linear") === "linear" ? 1 : CURVE_STEPS;
 	const times = [seg.start, seg.end];
-	if (fadeIn > 0) times.push(seg.fade.start + fadeIn);
-	if (fadeOut > 0) times.push(seg.fade.end - fadeOut);
+	for (let i = 1; i <= steps; i++) {
+		if (fadeIn > 0) times.push(seg.fade.start + (fadeIn * i) / steps);
+		if (fadeOut > 0) times.push(seg.fade.end - (fadeOut * i) / steps);
+	}
 	const inside = [...new Set(times)]
 		.filter((t) => t >= seg.start && t <= seg.end)
 		.sort((a, b) => a - b);
 	const span = { id: seg.clipId, start: seg.fade.start, end: seg.fade.end };
 	return inside.map((t) => ({
 		t,
-		gain: seg.gain * clipFadeWeight(span, seg.fade.fadeIn, seg.fade.fadeOut, t),
+		gain:
+			seg.gain *
+			clipFadeWeight(
+				span,
+				seg.fade.fadeIn,
+				seg.fade.fadeOut,
+				t,
+				seg.fade.curve,
+			),
 	}));
 }
 

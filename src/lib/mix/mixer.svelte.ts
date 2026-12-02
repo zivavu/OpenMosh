@@ -444,7 +444,8 @@ function sameButGain(a: MixSegment[], b: MixSegment[]): boolean {
 			x.fade.start === y.fade.start &&
 			x.fade.end === y.fade.end &&
 			x.fade.fadeIn === y.fade.fadeIn &&
-			x.fade.fadeOut === y.fade.fadeOut
+			x.fade.fadeOut === y.fade.fadeOut &&
+			x.fade.curve === y.fade.curve
 		);
 	});
 }

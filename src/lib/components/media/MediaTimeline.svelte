@@ -2,6 +2,7 @@
 	import KeyRows from "../timeline/KeyRows.svelte";
 	import KeyRowsToggle from "../timeline/KeyRowsToggle.svelte";
 	import { clipAt, type FadeEdge } from "../../timeline/clips";
+	import type { FadeCurve } from "../../timeline/fade-curve";
 	import { effectFocus } from "../../effects/effect-focus.svelte";
 	import {
 		chainKeyRows,
@@ -459,6 +460,23 @@
 	function commonFade(edge: FadeEdge): number | undefined {
 		const fades = selectedClips.map((c) => (c as MediaClip)[edge] ?? 0);
 		return fades.every((f) => f === fades[0]) ? fades[0] : undefined;
+	}
+
+	let commonCurve = $derived.by(() => {
+		const curves = selectedClips.map(
+			(c): FadeCurve => (c as MediaClip).fadeCurve ?? "linear",
+		);
+		return curves.every((v) => v === curves[0]) ? curves[0] : undefined;
+	});
+
+	function setFadeCurve(curve: FadeCurve) {
+		onBeforeEdit?.();
+		onChange(
+			updateMediaClips(timeline, new Set(selectedClipIds), (c) => ({
+				...c,
+				fadeCurve: curve === "linear" ? undefined : curve,
+			})),
+		);
 	}
 
 	function setFade(edge: FadeEdge, sec: number) {
@@ -1137,7 +1155,9 @@
 			<ClipFades
 				fadeInSec={commonFade("fadeInSec")}
 				fadeOutSec={commonFade("fadeOutSec")}
+				fadeCurve={commonCurve}
 				onFade={setFade}
+				onCurve={setFadeCurve}
 			/>
 		{/snippet}
 	</ChainClipBar>

@@ -80,6 +80,7 @@
 				seg.fade.fadeIn,
 				seg.fade.fadeOut,
 				t,
+				seg.fade.curve,
 			);
 			const amp = Math.min(1, peak * seg.gain * weight);
 			if (amp <= 0) continue;

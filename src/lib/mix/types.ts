@@ -1,4 +1,5 @@
 import { finiteOr, records } from "../records";
+import { normalizeFadeCurve, type FadeCurve } from "../timeline/fade-curve";
 import {
 	fitClipsToDuration,
 	MIN_CLIP_LENGTH,
@@ -59,6 +60,8 @@ export interface AudioClip extends TimelineClip {
 	gain?: number;
 	fadeInSec?: number;
 	fadeOutSec?: number;
+	/** Absent means linear. */
+	fadeCurve?: FadeCurve;
 	/** Starts the file over when it runs out, for as long as the clip lasts. */
 	loop?: boolean;
 	/** A video's sound detached from a bouncing clip: it bounces with the picture. */
@@ -206,6 +209,7 @@ export function normalizeAudioLanes(raw: unknown): AudioLane[] {
 			gain: finiteOr(c.gain, undefined),
 			fadeInSec: finiteOr(c.fadeInSec, undefined),
 			fadeOutSec: finiteOr(c.fadeOutSec, undefined),
+			fadeCurve: normalizeFadeCurve(c.fadeCurve),
 			loop: c.loop || undefined,
 			bounce: c.bounce || undefined,
 			bounceBack: (c.bounce && c.bounceBack) || undefined,

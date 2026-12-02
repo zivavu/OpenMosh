@@ -69,6 +69,7 @@
 		"Animate this on the whole layer, whichever clip is playing. A key goes here with the value it has now; move the playhead and the value to add more. Hold it while the song plays to record your moves.";
 	import ClipPanel from "../timeline/ClipPanel.svelte";
 	import FadeRows from "../timeline/FadeRows.svelte";
+	import type { FadeCurve } from "../../timeline/fade-curve";
 	import TransitionRows from "./TransitionRows.svelte";
 	import LayerCompositeRows from "../timeline/LayerCompositeRows.svelte";
 	import { lazy } from "../../lazy";
@@ -347,6 +348,15 @@
 		if (!clip) return;
 		onBeforeEdit?.(`mc-${edge}-${clip.id}`);
 		onClipChange({ ...clip, [edge]: sec > 0 ? sec : undefined });
+	}
+
+	function setFadeCurve(curve: FadeCurve) {
+		if (!clip) return;
+		onBeforeEdit?.();
+		onClipChange({
+			...clip,
+			fadeCurve: curve === "linear" ? undefined : curve,
+		});
 	}
 
 	/** Whether a clip on the lane ends right where this one starts. */
@@ -687,7 +697,13 @@
 				</div>
 			{/if}
 
-			<FadeRows {clip} noun="this media" idPrefix="mc" onFade={setFade} />
+			<FadeRows
+				{clip}
+				noun="this media"
+				idPrefix="mc"
+				onFade={setFade}
+				onCurve={setFadeCurve}
+			/>
 
 			<TransitionRows
 				transitions={[clip.transition]}

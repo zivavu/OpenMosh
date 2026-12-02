@@ -1510,6 +1510,7 @@
 				c.text;
 				c.fadeInSec;
 				c.fadeOutSec;
+				c.fadeCurve;
 				c.mode;
 				c.seed;
 				c.intervalSec;

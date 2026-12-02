@@ -154,10 +154,12 @@
 				clip={{
 					fadeInSec: selection.fadeInSec ?? primary.fadeInSec,
 					fadeOutSec: selection.fadeOutSec ?? primary.fadeOutSec,
+					fadeCurve: selection.fadeCurve ?? primary.fadeCurve,
 				}}
 				noun="this sound"
 				idPrefix="ac"
 				onFade={(edge, sec) => selection.setFade(edge, sec, true)}
+				onCurve={(curve) => selection.setFadeCurve(curve)}
 			/>
 		{/if}
 	{/snippet}

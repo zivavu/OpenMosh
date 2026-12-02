@@ -2,17 +2,20 @@
 	import RangeSlider from "../ui/RangeSlider.svelte";
 	import { seconds } from "../../value-field";
 	import type { FadeEdge } from "../../timeline/clips";
+	import type { FadeCurve } from "../../timeline/fade-curve";
+	import FadeCurveSelect from "./FadeCurveSelect.svelte";
 
-	/** Fade in / fade out for a layer clip, each edge on its own. */
+	/** Fade in / fade out for a layer clip, each edge on its own, and the curve both ramp along. */
 	interface Props {
-		clip: { fadeInSec?: number; fadeOutSec?: number };
+		clip: { fadeInSec?: number; fadeOutSec?: number; fadeCurve?: FadeCurve };
 		/** What ramps: "this layer", "this text". */
 		noun: string;
 		idPrefix: string;
 		onFade: (edge: FadeEdge, sec: number) => void;
+		onCurve: (curve: FadeCurve) => void;
 	}
 
-	let { clip, noun, idPrefix, onFade }: Props = $props();
+	let { clip, noun, idPrefix, onFade, onCurve }: Props = $props();
 </script>
 
 <!-- Curved: the ramps worth reaching for are fractions of a second, and
@@ -60,3 +63,14 @@
 		{#if clip.fadeOutSec}{clip.fadeOutSec.toFixed(2)}s{:else}none{/if}
 	</span>
 </div>
+
+{#if clip.fadeInSec || clip.fadeOutSec}
+	<div class="row">
+		<label for="{idPrefix}-fade-curve">Fade curve</label>
+		<FadeCurveSelect
+			id="{idPrefix}-fade-curve"
+			value={clip.fadeCurve ?? "linear"}
+			onChange={onCurve}
+		/>
+	</div>
+{/if}
