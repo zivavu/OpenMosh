@@ -40,6 +40,8 @@ test("the service worker lists only files the build serves", async ({
 test("the about page and the not-found page are plain HTML", async ({
 	request,
 }) => {
+	const home = await (await request.get("/")).text();
+	expect(home).toContain('href="/about"');
 	const about = await (await request.get("/about/")).text();
 	expect(about).toContain("<title>About OpenMosh");
 	const missing = await (
