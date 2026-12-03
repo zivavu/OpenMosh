@@ -67,6 +67,8 @@
 	import { maskFromImage } from "../../brush/mask-image";
 	import { showToast } from "./toast.svelte";
 	import { SYNC_KEY } from "../../effects/clock-params";
+	import { unlinkedValues } from "../../effects/visibility";
+	import { linkedValue } from "../../audio/link-display.svelte";
 	import {
 		adjacentKeyTime,
 		isKeyed,
@@ -219,7 +221,7 @@
 		}
 		const asFree = {
 			...effect,
-			values: { ...effect.values, [SYNC_KEY]: "free" },
+			values: { ...unlinkedValues(effect), [SYNC_KEY]: "free" },
 		};
 		return def.params.filter(
 			(p) => p.key !== SYNC_KEY && isParamVisible(p, asFree),
@@ -660,7 +662,9 @@
 								{@const keyLink = effect.keyLinks?.[param.key]}
 								{@const keyed = isKeyed(effect, param.key) || !!keyLink}
 								{@const linked = hasTrack && !!effect.volumeLinks?.[param.key]}
-								{@const shown = paramValueAt(effect, param.key, keyTime)}
+								{@const shown = linked
+									? linkedValue(effect, param.key)
+									: paramValueAt(effect, param.key, keyTime)}
 								{@const waiting = keyOutside && keyed}
 								{@const resettable =
 									!keyed && !linked && +shown !== param.defaultValue}
