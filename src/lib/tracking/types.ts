@@ -92,6 +92,8 @@ export interface TrackingState {
 	lastTick: number;
 	/** Animation-time of the last display ease step (for dt-independent smoothing). */
 	lastEase?: number;
+	/** Animation-time of the last render; the same again means time is standing still. */
+	lastRender?: number;
 	/** Signature of placement-affecting params; change forces re-acquire. */
 	signature: string;
 	/** Signature of HUD detection params last run on prevLum (enables live paused tweaks). */
