@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { quietScroll } from "../../actions/quiet-scroll";
 	import type { Snippet } from "svelte";
 
 	interface Props {
@@ -178,7 +179,7 @@
 				onclick={() => (preferredTab = "settings")}>{settingsLabel}</button
 			>
 		</div>
-		<div class="tab-content">
+		<div class="tab-content" {@attach quietScroll()}>
 			{#if activeTab === "settings"}
 				{@render settings!()}
 			{:else if topPanel && (activeTab === "clip" || topPanelChain)}
@@ -265,6 +266,10 @@
 		flex: 1;
 		min-height: 0;
 		overflow-y: auto;
+	}
+
+	.tab-content:global([data-scrolling]) > :global(*) {
+		pointer-events: none;
 	}
 
 	.tab-content > :global(*) {
