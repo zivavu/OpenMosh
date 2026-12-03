@@ -255,6 +255,10 @@ what Vercel serves. `main` itself only deploys as a Vercel preview.
 - Stage files by name, never `git commit -a` or `git add .`, and check
   `git diff --cached --name-only` before every commit: the tree often holds my own unrelated work
   in progress, and it may already be staged.
+- Other agents often work in the same checkout at once. Never run anything that rewrites the
+  working tree (`git reset --hard`, `git checkout -- <path>`, `git stash`, `git clean`) there:
+  it throws away their uncommitted work. Do long or risky work in a `git worktree`, and drop a
+  commit with `git rebase --onto` or a fixup instead.
 - Commit messages are conventional commits, ultra short, with the subject capitalized:
   `feat: Lock effects through moshes`. No body and no "Co-Authored-By" trailer. `feat`, `fix`
   and `perf` subjects are changelog lines, so write them for users. CI checks every subject.
