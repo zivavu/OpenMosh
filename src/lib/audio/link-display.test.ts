@@ -42,4 +42,25 @@ describe("linkedValue", () => {
 		expect(seen).toEqual([0.4, 0]);
 		dispose();
 	});
+
+	test("stops following the music while its row is off screen", () => {
+		const effect = liveState({
+			instanceId: "b",
+			defId: "glow",
+			enabled: true,
+			values: { amount: 0 },
+			volumeLinks: { amount: { min: 0, max: 1 } },
+		} as unknown as EffectInstance);
+		let runs = 0;
+		const dispose = watchEffect(() => {
+			linkedValue(effect, "amount", false);
+			runs++;
+		});
+		flushSync();
+		effect.values.amount = 0.5;
+		showLinkedValues(2e6, true);
+		flushSync();
+		expect(runs).toBe(1);
+		dispose();
+	});
 });

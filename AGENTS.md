@@ -131,8 +131,9 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
 - Editor sound goes through the `lib/mix/` mixer; single mode and slideshow stay on
   `AudioManager`.
 - The audio-link tick writes linked params every frame. The panel reads them through
-  `linkedValue` (`audio/link-display.svelte.ts`) at 60 fps, and nothing else reactive
-  (visibility, preset keys) reads a linked value, or it reruns at the display's refresh rate.
+  `linkedValue` (`audio/link-display.svelte.ts`) at 60 fps, and not at all while the row is
+  off screen (`actions/on-screen.ts`). Nothing else reactive (visibility, preset keys) reads
+  a linked value, or it reruns at the display's refresh rate.
 - Anything that reads a media layer's texture goes through `mediaLayerSides()`: transitions give
   each lane two textures.
 - 3D models (`lib/mesh/`) are editor-only and stay live meshes, drawn every frame by

@@ -9,6 +9,7 @@
 	import { bandKey, bandRideLevel } from "../../audio/audio-utils";
 	import { FREQ_PRESETS, generateId } from "../../effects/types";
 	import { onFrame } from "../../frame-loop";
+	import { onScreen } from "../../actions/on-screen";
 
 	interface Props {
 		data: Uint8Array;
@@ -35,6 +36,7 @@
 	}: Props = $props();
 
 	let canvasEl = $state<HTMLCanvasElement | undefined>(undefined);
+	let seen = true;
 
 	const DRAW_INTERVAL_MS = 1000 / 60;
 
@@ -106,7 +108,7 @@
 		let lastFrame = performance.now();
 
 		function draw() {
-			if (!canvas || !ctx) return;
+			if (!canvas || !ctx || !seen) return;
 			const now = performance.now();
 			// Slack so a 60 Hz display, whose frames jitter around the interval, skips none.
 			if (now - lastFrame < DRAW_INTERVAL_MS - 2) return;
@@ -165,6 +167,7 @@
 
 <canvas
 	bind:this={canvasEl}
+	{@attach onScreen((inView) => (seen = inView))}
 	class="spectrum-canvas"
 	{width}
 	{height}

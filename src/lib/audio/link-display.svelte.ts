@@ -19,11 +19,13 @@ export function showLinkedValues(now: number, force = false) {
 	display.frame++;
 }
 
-/** A linked param's value, read reactively only at the display rate. */
+/** A linked param's value, read reactively only at the display rate, and not at all
+ * while its row is off screen: coming back into view reads it again. */
 export function linkedValue(
 	effect: EffectInstance,
 	key: string,
+	seen = true,
 ): number | string {
-	display.frame;
+	if (seen) display.frame;
 	return untrack(() => effect.values[key]);
 }

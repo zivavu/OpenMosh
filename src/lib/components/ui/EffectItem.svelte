@@ -69,6 +69,8 @@
 	import { SYNC_KEY } from "../../effects/clock-params";
 	import { unlinkedValues } from "../../effects/visibility";
 	import { linkedValue } from "../../audio/link-display.svelte";
+	import { onScreen } from "../../actions/on-screen";
+	import { SvelteSet } from "svelte/reactivity";
 	import {
 		adjacentKeyTime,
 		isKeyed,
@@ -212,6 +214,8 @@
 	}: Props = $props();
 
 	const def = $derived(getDefinition(effect.defId));
+	/** Rows scrolled out of view, whose linked sliders stop following the music. */
+	const offScreen = new SvelteSet<string>();
 
 	// The renderer runs a beat-synced clock free when there's no grid, so the panel shows it that way.
 	const visibleParams = $derived.by(() => {
@@ -653,8 +657,13 @@
 							{/if}
 						</div>
 					{/if}
-					{#each visibleParams as param}
-						<div class="param-row">
+					{#each visibleParams as param (param.key)}
+						<div
+							class="param-row"
+							{@attach onScreen((seen) =>
+								seen ? offScreen.delete(param.key) : offScreen.add(param.key),
+							)}
+						>
 							<label class="param-label" for="{effect.instanceId}-{param.key}"
 								>{param.label}</label
 							>
@@ -663,7 +672,7 @@
 								{@const keyed = isKeyed(effect, param.key) || !!keyLink}
 								{@const linked = hasTrack && !!effect.volumeLinks?.[param.key]}
 								{@const shown = linked
-									? linkedValue(effect, param.key)
+									? linkedValue(effect, param.key, !offScreen.has(param.key))
 									: paramValueAt(effect, param.key, keyTime)}
 								{@const waiting = keyOutside && keyed}
 								{@const resettable =
