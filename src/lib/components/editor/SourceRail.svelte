@@ -373,17 +373,19 @@
 	}
 
 	.rail-items {
+		--rail-thumb-h: 34px;
 		display: flex;
 		align-items: center;
 		gap: 0.3rem;
 		min-width: 0;
 		/* A little under the chips, or the strip's clip eats the selected one's bottom edge. */
 		padding: 0.3rem 0 2px;
+		/* A chip's height (borders, thumb, name row), held while the pool is empty. */
+		min-height: calc(0.3rem + 2px + 4px + var(--rail-thumb-h) + 0.52rem * 1.3);
 		overflow-x: auto;
 	}
 
 	.rail-slot {
-		--rail-thumb-h: 34px;
 		position: relative;
 		flex-shrink: 0;
 		line-height: 0;

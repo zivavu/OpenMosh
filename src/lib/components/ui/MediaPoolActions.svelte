@@ -97,7 +97,8 @@
 		</button>
 	{/if}
 </div>
-<span class="pool-count readout">
+<!-- Room for "99 sources", so the pool filling in doesn't push the buttons along. -->
+<span class="pool-count readout" style:--chars={noun.length + 4}>
 	{count}
 	{noun}{count === 1 ? "" : "s"}
 </span>
@@ -150,6 +151,8 @@
 	}
 
 	.pool-count {
+		min-width: calc(var(--chars) * (1ch + 0.1em));
+		text-align: right;
 		font-size: 0.62rem;
 		letter-spacing: 0.1em;
 		text-transform: uppercase;
