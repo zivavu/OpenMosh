@@ -38,6 +38,8 @@ export interface EditorSettings {
 	sourceFit: "stretch" | "contain" | "cover";
 	/** Videos over 1080p preview from a smaller copy unless a file says otherwise. */
 	previewProxies: boolean;
+	/** Live generators preview lighter; export always draws them in full. */
+	optimizeGenerators: boolean;
 	/** Whether the upload screen's demo keeps moshing behind the UI. */
 	demoBackground: boolean;
 	projectSong: ProjectSongChoice;
@@ -72,6 +74,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
 	// Only bites when source and output aspects differ; "contain" never crops.
 	sourceFit: "contain",
 	previewProxies: true,
+	optimizeGenerators: true,
 	demoBackground: true,
 	projectSong: "ask",
 	numberInputs: false,

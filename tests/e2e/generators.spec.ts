@@ -12,18 +12,26 @@ interface KindReport {
 	restDistance: number;
 	/** Distinct frames among the live source's samples with its Speed up. */
 	movingFrames: number;
+	/** The lighter preview: drawn at all, and how far from a full one of the same moment. */
+	lightBlank: boolean;
+	lightDistance: number;
+	/** With the preview's cap, frames closer than a 60th of a second apart hold. */
+	cappedHolds: boolean;
+	cappedMoves: boolean;
 	errors: string[];
 }
 
 const W = 128;
 /** The live layers' supersampling, so the still compares like for like. */
 const LIVE_AA = 2;
+const BIG_W = 960;
+const BIG_H = 540;
 const H = 72;
 
 test("generators draw as stills and as live sources", async ({ page }) => {
 	await page.goto("/");
 	const reports: KindReport[] = await page.evaluate(
-		async ([w, h, LIVE_AA]) => {
+		async ([w, h, LIVE_AA, BIG_W, BIG_H]) => {
 			const load = (path: string) => import(/* @vite-ignore */ path);
 			const { GlRenderer } = await load("/src/lib/gl/renderer.ts");
 			const { planBatch, renderSpec } = await load(
@@ -102,14 +110,18 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 				renderer.render([own], 0);
 				const rest = read();
 				// The canvas reads bottom-up.
-				let distance = 0;
-				for (let y = 0; y < h; y++)
-					for (let x = 0; x < w; x++)
-						for (let c = 0; c < 3; c++)
-							distance += Math.abs(
-								rest[((h - 1 - y) * w + x) * 4 + c] -
-									still.data[(y * w + x) * 4 + c],
-							);
+				const fromStill = (frame: Uint8Array) => {
+					let sum = 0;
+					for (let y = 0; y < h; y++)
+						for (let x = 0; x < w; x++)
+							for (let c = 0; c < 3; c++)
+								sum += Math.abs(
+									frame[((h - 1 - y) * w + x) * 4 + c] -
+										still.data[(y * w + x) * 4 + c],
+								);
+					return sum / (w * h * 3);
+				};
+				const distance = fromStill(rest);
 				const liveBlank = blank(rest);
 
 				const moving = {
@@ -122,13 +134,62 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 					renderer.render([moving], t);
 					frames.add(hashOf(read()));
 				}
+
+				// At a real preview's size: a tiny frame puts the relief at pixel scale,
+				// where any drop in resolution shows.
+				const big = document.createElement("canvas");
+				big.width = BIG_W;
+				big.height = BIG_H;
+				const bigRenderer = new GlRenderer(big);
+				bigRenderer.loadImage(
+					await createImageBitmap(new ImageData(BIG_W, BIG_H)),
+				);
+				bigRenderer.setLiveSource(spec);
+				const bigGl = big.getContext("webgl2") as WebGL2RenderingContext;
+				const readBig = () => {
+					const out = new Uint8Array(BIG_W * BIG_H * 4);
+					bigGl.bindFramebuffer(bigGl.FRAMEBUFFER, null);
+					bigGl.readPixels(
+						0,
+						0,
+						BIG_W,
+						BIG_H,
+						bigGl.RGBA,
+						bigGl.UNSIGNED_BYTE,
+						out,
+					);
+					return out;
+				};
+				bigRenderer.render([own], 0);
+				const full = readBig();
+				bigRenderer.generatorQuality = "light";
+				bigRenderer.render([own], 0);
+				const light = readBig();
+				bigRenderer.destroy();
+				const lightBlank = blank(light);
+				let lightDistance = 0;
+				for (let i = 0; i < light.length; i++)
+					if (i % 4 !== 3) lightDistance += Math.abs(light[i] - full[i]);
+				lightDistance /= BIG_W * BIG_H * 3;
+
+				renderer.capGeneratorRate = true;
+				renderer.render([moving], 0.45);
+				const capped = hashOf(read());
+				renderer.render([moving], 0.455);
+				const cappedHolds = hashOf(read()) === capped;
+				renderer.render([moving], 0.48);
+				const cappedMoves = hashOf(read()) !== capped;
 				renderer.destroy();
 				out.push({
 					kind,
 					stillBlank: blank(still.data),
 					liveBlank,
-					restDistance: distance / (w * h * 3),
+					restDistance: distance,
 					movingFrames: frames.size,
+					lightBlank,
+					lightDistance,
+					cappedHolds,
+					cappedMoves,
 					errors: [...errors],
 				});
 			}
@@ -136,7 +197,7 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 			console.warn = realWarn;
 			return out;
 		},
-		[W, H, LIVE_AA] as const,
+		[W, H, LIVE_AA, BIG_W, BIG_H] as const,
 	);
 
 	for (const r of reports) {
@@ -145,5 +206,10 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 		expect(r.liveBlank, r.kind).toBe(false);
 		expect(r.restDistance, r.kind).toBeLessThan(2);
 		expect(r.movingFrames, r.kind).toBe(4);
+		expect(r.lightBlank, r.kind).toBe(false);
+		// Coarser, not a different picture.
+		expect(r.lightDistance, r.kind).toBeLessThan(8);
+		expect(r.cappedHolds, r.kind).toBe(true);
+		expect(r.cappedMoves, r.kind).toBe(true);
 	}
 });

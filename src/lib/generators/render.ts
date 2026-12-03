@@ -77,9 +77,10 @@ export class ShaderSpecPass {
 		const maxHi = Math.min(MAX_HI, this.#maxTex);
 		let ss = aa;
 		const maxSide = Math.max(w, h);
-		if (maxSide * ss > maxHi) ss = Math.max(maxHi / maxSide, 1);
-		const hw = Math.round(w * ss);
-		const hh = Math.round(h * ss);
+		if (ss > 1 && maxSide * ss > maxHi) ss = Math.max(maxHi / maxSide, 1);
+		// Under 1× is a lighter live preview: drawn small, then scaled up below.
+		const hw = Math.max(1, Math.round(w * ss));
+		const hh = Math.max(1, Math.round(h * ss));
 		this.#ensureHi(hw, hh);
 
 		// pass 1: field to hi-res buffer
@@ -114,9 +115,14 @@ export class ShaderSpecPass {
 		}
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-		// mip chain = successive box downsamples
+		// mip chain = successive box downsamples; nothing to shrink at 1× or under.
 		gl.bindTexture(gl.TEXTURE_2D, this.#hiTex);
-		gl.generateMipmap(gl.TEXTURE_2D);
+		if (ss > 1) gl.generateMipmap(gl.TEXTURE_2D);
+		gl.texParameteri(
+			gl.TEXTURE_2D,
+			gl.TEXTURE_MIN_FILTER,
+			ss > 1 ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR,
+		);
 
 		// pass 2: resolve + grain to the target
 		const { prog, u } = this.#blit;
@@ -124,7 +130,7 @@ export class ShaderSpecPass {
 		gl.bindFramebuffer(gl.FRAMEBUFFER, target);
 		gl.viewport(0, 0, w, h);
 		gl.uniform1i(u.uTex, 0);
-		gl.uniform1f(u.uLod, Math.log2(hw / w));
+		gl.uniform1f(u.uLod, Math.max(0, Math.log2(hw / w)));
 		gl.uniform1f(u.uGrain, spec.grain);
 		// A live layer lands in a texture read top row first, like an upload.
 		gl.uniform1f(u.uFlip, motion ? 1 : 0);

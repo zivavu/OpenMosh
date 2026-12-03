@@ -1455,6 +1455,7 @@
 		// canvas.
 		sourceKey;
 		liveSource;
+		uiPrefs.optimizeGenerators;
 		drawFrame(0);
 	});
 
@@ -1464,6 +1465,15 @@
 	// Set again on a rebuilt renderer, which starts without it.
 	$effect.pre(() => {
 		renderer?.setLiveSource(liveSource);
+	});
+
+	// The preview's shortcuts for live generators; an export turns them off while it runs.
+	$effect.pre(() => {
+		if (!renderer) return;
+		renderer.generatorQuality = uiPrefs.optimizeGenerators
+			? "light"
+			: "preview";
+		renderer.capGeneratorRate = true;
 	});
 
 	/** A switched-off effect draws nothing, so only its switch is worth a redraw: a

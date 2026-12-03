@@ -76,9 +76,6 @@ vec2 flowR(vec2 p, vec2 q){
   return vec2(fbm(p+uWarp*q+vec2(1.7,9.2)+uPhase*0.3),fbm(p+uWarp*q+vec2(8.3,2.8)-uPhase*0.25));
 }
 
-float modeFlow(vec2 p){
-  return fbm(p+uWarp*flowR(p,flowQ(p)));
-}
 
 vec3 palette(float t){
   t=clamp(t,0.,1.);
@@ -92,7 +89,9 @@ void main(){
   vec2 c=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
   vec2 p=c*uScale+uOffset;
 
-  float h = uMode==0 ? modeFlow(p) : modeScatter(p);
+  // The flow's warp, which the blob mask below reads too: worked out once.
+  vec2 r=flowR(p,flowQ(p));
+  float h = uMode==0 ? fbm(p+uWarp*r) : modeScatter(p);
 
   vec2 g=vec2(dFdx(h),dFdy(h))*uRes.y;
   vec3 n=normalize(vec3(-g*uLight,1.));
@@ -103,10 +102,9 @@ void main(){
   v=(v-0.5)*uContrast+0.5;
   v=pow(clamp(v,0.,1.),1./uGamma);
 
-  vec2 r2=flowR(p,flowQ(p));
   float spine=1.-smoothstep(0.,uSpread,abs(c.x));
   float vfade=1.-smoothstep(0.40,0.52,abs(c.y));
-  float blob=fbm(p*0.45+r2*0.5+uSeed*1.7)*0.6+spine*0.7;
+  float blob=fbm(p*0.45+r*0.5+uSeed*1.7)*0.6+spine*0.7;
   blob*=mix(0.55,1.,vfade);
   float mask=smoothstep(uThresh-uSoft,uThresh+uSoft,blob);
 
