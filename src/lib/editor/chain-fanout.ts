@@ -11,16 +11,18 @@ import type { KeyLink } from "../key-groups";
 import { hasVolumeLinks, setAllLinkBands } from "../effects/link-bands";
 import type { ChainClip } from "./chain-clip";
 import { handBuiltLabel, isHandBuiltLabel, isHeld } from "./sequence";
+import { isGeneratorEffect } from "../generators/live";
 
 export type ChainFields = Pick<
 	ChainClip,
 	"effects" | "label" | "presetName" | "modified"
 >;
 
-/** The effects a chain switches on, in order. */
+/** The effects a chain switches on, in order. A live generator's settings are its
+ * picture's, so two clips differing only there still match. */
 function liveSignature(effects: EffectInstance[]): string {
 	return effects
-		.filter((e) => e.enabled)
+		.filter((e) => e.enabled && !isGeneratorEffect(e.defId))
 		.map((e) => e.defId)
 		.join(",");
 }
@@ -116,17 +118,19 @@ export function fanOutChainEdit(
 	);
 	const targetKeys = slotKeys(target);
 	const targetBySlot = new Map(target.map((e, i) => [targetKeys[i], e]));
-	const edited = after.map((a) => {
+	const edited = after.flatMap((a) => {
 		const was = beforeById.get(a.instanceId);
 		const own = was && targetBySlot.get(was.key);
-		if (own) return applyChanges(was.effect, a, own);
+		if (own) return [applyChanges(was.effect, a, own)];
 		// A fresh copy, as a preset load makes: the target's own held effect stays as
 		// it is, and an unused one keeps its values.
 		const mine = target.find((e) => e.defId === a.defId);
-		if (mine && isHeld(mine)) return cloneEffectInstance(mine);
+		if (mine && isHeld(mine)) return [cloneEffectInstance(mine)];
 		if (mine && !a.enabled)
-			return { ...cloneEffectInstance(mine), enabled: false };
-		return cloneEffectInstance(a);
+			return [{ ...cloneEffectInstance(mine), enabled: false }];
+		// Another picture's generator settings would only overwrite the target's own.
+		if (isGeneratorEffect(a.defId)) return [];
+		return [cloneEffectInstance(a)];
 	});
 	const known = new Set(beforeKeys);
 	const extra = target.filter((_, i) => !known.has(targetKeys[i]));

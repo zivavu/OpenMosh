@@ -58,6 +58,13 @@ import {
 } from "./effect-shaders";
 import { KeyReachPass, ReachFill, setKeyPointUniforms } from "./key-pass";
 import { MeshPass } from "./mesh-pass";
+import { ShaderSpecPass } from "../generators/render";
+import {
+	isGeneratorEffect,
+	LiveMotion,
+	liveValues,
+	type LiveSpec,
+} from "../generators/live";
 import { fitTextureSize } from "./preview-size";
 import type { Mesh } from "../mesh";
 import {
@@ -112,6 +119,16 @@ interface OverlayTexture {
 	h: number;
 	sig: string;
 }
+
+interface LiveLayer {
+	spec: LiveSpec;
+	fbo: WebGLFramebuffer | null;
+	sig: string;
+	motion: LiveMotion;
+}
+
+/** Supersampling for a live generator, under the 3× a still gets: it redraws per frame. */
+const LIVE_GENERATOR_AA = 2;
 
 /** Framebuffer statuses already reported, so a broken target logs once. */
 const reportedFBOStatuses = new Set<number>();
@@ -186,7 +203,9 @@ function buildChainOps(
 ): ChainOp[] {
 	const ops: ChainOp[] = [];
 	for (const eff of effects) {
-		if (eff.enabled) ops.push({ kind: "effect", eff });
+		// A live generator's settings feed its layer's picture, not a pass.
+		if (eff.enabled && !isGeneratorEffect(eff.defId))
+			ops.push({ kind: "effect", eff });
 	}
 	for (const layer of layers) ops.push({ kind: "layer", layer });
 	return ops;
@@ -495,6 +514,9 @@ export class GlRenderer {
 		{ w: number; h: number; dx: number; dy: number }
 	>();
 	private meshPass: MeshPass;
+	/** Lanes showing a live generator, redrawn whenever its settings or motion move. */
+	private generatorLayers = new Map<string, LiveLayer>();
+	private specPass: ShaderSpecPass | null = null;
 	/** Per-source edits, keyed by source id. See setSourceEdits. */
 	private sourceEdits = new Map<string, SourceEdit>();
 	/** Per-source media length, keyed by source id. See setSourceDurations. */
@@ -1244,6 +1266,7 @@ export class GlRenderer {
 
 	/** Show a 3D model on this lane; the mesh uploads once per source. */
 	updateLayerModel(key: string, sourceId: string, mesh: Mesh) {
+		this.leaveGenerator(key);
 		const prev = this.modelLayers.get(key);
 		this.modelLayers.set(key, sourceId);
 		if (prev && prev !== sourceId) this.releaseMesh(prev);
@@ -1252,9 +1275,28 @@ export class GlRenderer {
 		this.layerEntry(key);
 	}
 
+	/** Show a live generator on this lane; it draws on the frame, at the output's size. */
+	updateLayerGenerator(key: string, spec: LiveSpec) {
+		this.leaveModel(key);
+		const live = this.generatorLayers.get(key);
+		if (live) {
+			if (live.spec !== spec) live.sig = "";
+			live.spec = spec;
+		} else {
+			this.generatorLayers.set(key, {
+				spec,
+				fbo: null,
+				sig: "",
+				motion: new LiveMotion(),
+			});
+		}
+		this.layerEntry(key);
+	}
+
 	/** Release a lane's frame: its source was cleared, or the lane is gone. */
 	dropLayerTexture(key: string) {
 		this.leaveModel(key);
+		this.leaveGenerator(key);
 		const fbo = this.framedLayerFBOs.get(key);
 		if (fbo) {
 			this.gl.deleteFramebuffer(fbo);
@@ -1270,6 +1312,14 @@ export class GlRenderer {
 	private releaseMesh(sourceId: string) {
 		for (const id of this.modelLayers.values()) if (id === sourceId) return;
 		this.meshPass.drop(sourceId);
+	}
+
+	/** The lane moved on from a generator to something uploaded. */
+	private leaveGenerator(key: string) {
+		const live = this.generatorLayers.get(key);
+		if (!live) return;
+		if (live.fbo) this.gl.deleteFramebuffer(live.fbo);
+		this.generatorLayers.delete(key);
 	}
 
 	/** The lane moved on from a model to a picture. */
@@ -1347,6 +1397,7 @@ export class GlRenderer {
 	) {
 		if (w <= 0 || h <= 0) return;
 		this.leaveModel(key);
+		this.leaveGenerator(key);
 		const entry = this.layerEntry(key);
 		this.uploadInto(entry, source, w, h);
 		this.mipmapLayer(entry.tex);
@@ -1376,6 +1427,7 @@ export class GlRenderer {
 	) {
 		if (w <= 0 || h <= 0) return;
 		this.leaveModel(key);
+		this.leaveGenerator(key);
 		const gl = this.gl;
 		const stage = (this.frameStage ??= {
 			tex: this.createLayerTexture(),
@@ -2883,6 +2935,12 @@ export class GlRenderer {
 			if (!this.drawModel(side, turns, time, safeDt)) return false;
 			if (turns.length > 0) effects = effects.filter((e) => !turns.includes(e));
 		}
+		const live = this.generatorLayers.get(side.key);
+		if (live) {
+			if (!this.drawGenerator(side.key, live, effects, safeDt)) return false;
+			if (effects.some((e) => isGeneratorEffect(e.defId)))
+				effects = effects.filter((e) => !isGeneratorEffect(e.defId));
+		}
 		const entry = this.mediaLayerTextures.get(side.key);
 		if (!entry || entry.w <= 0) return false;
 		// Sampled per lane, not once for the source: two lanes can hold the same media
@@ -3158,6 +3216,38 @@ export class GlRenderer {
 		);
 		this.gl.bindVertexArray(this.quadVAO);
 		return drawn;
+	}
+
+	/** Redraws a live generator into its lane's texture when what it shows changed. */
+	private drawGenerator(
+		key: string,
+		live: LiveLayer,
+		effects: EffectInstance[],
+		safeDt: number,
+	): boolean {
+		const w = this.imgW;
+		const h = this.imgH;
+		if (w <= 0 || h <= 0) return false;
+		const values = liveValues(live.spec, effects);
+		const { spec, motion } = live.motion.step(live.spec, values, safeDt);
+		const sig = `${w}x${h} ${JSON.stringify(motion)} ${JSON.stringify(spec)}`;
+		const held = this.mediaLayerTextures.get(key);
+		if (sig === live.sig && held?.w === w && held.h === h) return true;
+		const entry = this.sizedLayer(key, w, h);
+		if (!entry) return false;
+		live.fbo ??= this.createRenderTarget(entry.tex);
+		if (!live.fbo) return false;
+		try {
+			this.specPass ??= new ShaderSpecPass(this.gl);
+		} catch (err) {
+			console.warn("Live generator shaders failed to link", err);
+			return false;
+		}
+		this.specPass.draw(spec, w, h, live.fbo, LIVE_GENERATOR_AA, motion);
+		this.gl.bindVertexArray(this.quadVAO);
+		this.mipmapLayer(entry.tex);
+		live.sig = sig;
+		return true;
 	}
 
 	/** A generated lane's texture, reallocated when its size changed. */
@@ -3551,6 +3641,11 @@ export class GlRenderer {
 		this.modelLayers.clear();
 		this.modelBoxes.clear();
 		this.meshPass.dispose();
+		for (const live of this.generatorLayers.values())
+			if (live.fbo) this.gl.deleteFramebuffer(live.fbo);
+		this.generatorLayers.clear();
+		this.specPass?.dispose();
+		this.specPass = null;
 	}
 
 	private renderCaption(
@@ -4276,6 +4371,8 @@ export class GlRenderer {
 
 		this.deleteLazyBuffers();
 		this.meshPass.releaseTarget();
+		this.specPass?.releaseTarget();
+		for (const live of this.generatorLayers.values()) live.sig = "";
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		for (const pair of this.fxFeedback.values()) {
 			this.deleteTexturePair(pair.textures);

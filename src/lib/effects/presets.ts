@@ -10,6 +10,7 @@ import { generateId } from "./types";
 import { getDefinition, hydrateLinks, hydrateValues } from "./hydrate";
 import { reportRemovedEffect } from "./load-report";
 import { STARTER_PRESETS } from "./starter-presets";
+import { isGeneratorEffect } from "../generators/live";
 import { readJson, readRaw, writeJson, writeRaw } from "../storage";
 import { records } from "../records";
 
@@ -103,18 +104,21 @@ export function presetChainKey(effects: EffectInstance[]): string {
 }
 
 /** What a preset keeps of a live chain: no instance ids, no UI state. */
+/** A live generator's settings belong to its clip's picture, not to the look. */
 function serializeEffects(effects: EffectInstance[]): Preset["effects"] {
-	return effects.map((e) => ({
-		defId: e.defId,
-		enabled: e.enabled,
-		values: { ...e.values },
-		...(e.volumeLinks &&
-			Object.keys(e.volumeLinks).length > 0 && {
-				volumeLinks: copyLinks(e.volumeLinks),
-			}),
-		...(e.keys && { keys: copyParamKeys(e.keys) }),
-		...(e.keyLinks && { keyLinks: copyKeyLinks(e.keyLinks) }),
-	}));
+	return effects
+		.filter((e) => !isGeneratorEffect(e.defId))
+		.map((e) => ({
+			defId: e.defId,
+			enabled: e.enabled,
+			values: { ...e.values },
+			...(e.volumeLinks &&
+				Object.keys(e.volumeLinks).length > 0 && {
+					volumeLinks: copyLinks(e.volumeLinks),
+				}),
+			...(e.keys && { keys: copyParamKeys(e.keys) }),
+			...(e.keyLinks && { keyLinks: copyKeyLinks(e.keyLinks) }),
+		}));
 }
 
 export function savePreset(name: string, effects: EffectInstance[]): Preset[] {
@@ -180,7 +184,7 @@ export function isPresetsChange(key: string | null): boolean {
 
 export function applyPreset(preset: Preset): EffectInstance[] {
 	return preset.effects
-		.filter((pe) => getDefinition(pe.defId))
+		.filter((pe) => getDefinition(pe.defId) && !isGeneratorEffect(pe.defId))
 		.map((pe) => {
 			const links = pe.volumeLinks && hydrateLinks(pe.defId, pe.volumeLinks);
 			const keys = hydrateParamKeys(pe.defId, pe.keys);

@@ -5,6 +5,7 @@ import {
 	type SourceEdit,
 } from "../media";
 import { GeneratedSizeSync, readGenerated, specRender } from "../generators";
+import { isLiveSpec, type LiveSpec } from "../generators/live";
 import { isSvgFile, rasterizeSvg } from "../media/svg";
 import { gifsToVideo } from "../media/gif";
 import {
@@ -67,6 +68,9 @@ export interface SequenceSource {
 	duration: number;
 	/** Models only: the animations a clip can pick from, in the file's order. */
 	animations?: MeshAnimation[];
+	/** A generated gradient, plasma or rings image: drawn live on a media lane, from
+	 * this spec, with the clip's settings. Elsewhere it's the image. */
+	live?: LiveSpec;
 	/** Cut lists only: the slideshow it froze, whose slides are pool sources too. */
 	cutList?: CutList;
 	/** <=1080p stand-in the preview decodes; exports still read `file`. */
@@ -268,7 +272,12 @@ export class SequenceSourceRegistry {
 						continue;
 					}
 					void readGenerated(s.file).then((info) => {
-						if (info && !this.#disposed && this.get(s.id))
+						const live = info && !this.#disposed && this.get(s.id);
+						if (live && isLiveSpec(info.spec)) {
+							live.live = info.spec;
+							this.#onReady?.();
+						}
+						if (live)
 							this.#sizeSync.track(
 								s.id,
 								specRender(info.spec),

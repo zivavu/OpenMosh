@@ -75,6 +75,7 @@
 	import { lazy } from "../../lazy";
 	import { onDestroy, setContext } from "svelte";
 	import { MASK_LANE_CONTEXT } from "../../effects/mask-paint.svelte";
+	import { withGeneratorEffect } from "../../generators/live";
 
 	// Same chunk the source rail opens; only fetched when an edit starts.
 	const loadSourceEditor = lazy(() => import("../editor/SourceEditor.svelte"));
@@ -202,6 +203,13 @@
 		lane ? sources.find((s) => s.id === clipSourceId(lane, clip)) : undefined,
 	);
 	let laneSource = $derived(sources.find((s) => s.id === lane?.sourceId));
+
+	/** The clip as its chain shows: a live generator's settings up front. */
+	let chainClip = $derived.by(() => {
+		if (!clip) return null;
+		const effects = withGeneratorEffect(clip.effects, source?.live, clip.id);
+		return effects === clip.effects ? clip : { ...clip, effects };
+	});
 
 	/** The placement as the playhead sees it, keys sampled. */
 	let shown = $derived(lane ? laneStyleAt(lane, time) : DEFAULT_MEDIA_STYLE);
@@ -1016,9 +1024,9 @@
 	{/snippet}
 
 	{#snippet chain()}
-		{#if clip}
+		{#if chainClip}
 			<ClipChainSection
-				{clip}
+				clip={chainClip}
 				{onClipChange}
 				{onBeforeEdit}
 				{hasTrack}

@@ -1,5 +1,7 @@
 import type { GlRenderer } from "../gl/renderer";
 import { parseMesh, type Mesh } from "../mesh";
+import { readGenerated } from "../generators";
+import { isLiveSpec, type LiveSpec } from "../generators/live";
 import { mediaLayerSides, type ResolvedMediaLayer } from "../media";
 import { shownAs, throughCuts } from "../media/cut-list";
 import { SlideVideoSampler } from "../slideshow/video-sampler";
@@ -31,6 +33,7 @@ export async function createMediaExportLayers(
 
 	const images = new Map<string, HTMLImageElement>();
 	const meshes = new Map<string, Mesh>();
+	const lives = new Map<string, LiveSpec>();
 	/** One decoder per (lane, video source); a sampler decodes from its own position. */
 	const samplers = new Map<string, SlideVideoSampler>();
 	/** Source whose frame is on each lane's texture, keyed by lane. */
@@ -55,6 +58,12 @@ export async function createMediaExportLayers(
 					const mesh = await parseMesh(src.file);
 					if (mesh) meshes.set(src.id, mesh);
 					return;
+				}
+				// Read here too: the pool fills `live` in a beat after adding. The picture
+				// is still decoded, for a cut list showing it as a slide.
+				if (sourceIds.includes(src.id) && !lives.has(src.id)) {
+					const spec = src.live ?? (await readGenerated(src.file))?.spec;
+					if (isLiveSpec(spec)) lives.set(src.id, spec);
 				}
 				if (images.has(src.id)) return;
 				const img = await decodeImage(src.objectUrl);
@@ -97,6 +106,13 @@ export async function createMediaExportLayers(
 						const mesh = meshes.get(src.id);
 						if (!mesh) return;
 						renderer.updateLayerModel(layer.key, src.id, mesh);
+						uploaded.set(layer.key, src.id);
+						return;
+					}
+
+					const live = lives.get(src.id);
+					if (live && src.id === layer.sourceId) {
+						renderer.updateLayerGenerator(layer.key, live);
 						uploaded.set(layer.key, src.id);
 						return;
 					}

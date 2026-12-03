@@ -54,6 +54,7 @@
 	import { linkBand } from "../../editor/link-band.svelte";
 	import { canReroll, isMoshable, rerollEffect } from "../../editor/mosh";
 	import { keepLockedInPreset } from "../../editor/sequence";
+	import { isGeneratorEffect } from "../../generators/live";
 	import EffectItem from "./EffectItem.svelte";
 	import { showToast, UNDO_TOAST_MS } from "./toast.svelte";
 	import { ParamTakes } from "../../effects/param-take";
@@ -213,7 +214,9 @@
 		return rolledScope === "all" || isMoshable(effect);
 	}
 
-	let liveCount = $derived(effects.filter((e) => e.enabled).length);
+	let liveCount = $derived(
+		effects.filter((e) => e.enabled && !isGeneratorEffect(e.defId)).length,
+	);
 
 	let presets: Preset[] = $state(loadPresets());
 	let saving = $state(false);

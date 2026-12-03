@@ -1,4 +1,5 @@
 import { EFFECT_DEFINITIONS } from "./definitions";
+import { GENERATOR_DEFINITIONS } from "../generators/live";
 import { hydrateKeyLinks, hydrateParamKeys } from "./param-keys";
 import { hueToHex } from "../color";
 import { parseKeys, serializeKeys } from "./mask-keys";
@@ -11,9 +12,10 @@ import {
 	type VolumeLink,
 } from "./types";
 
-/** Lookup table, not a scan: hydration runs over every restored instance. */
+/** Lookup table, not a scan: hydration runs over every restored instance. A live
+ * generator's settings are an effect too, though no panel lists them. */
 const DEFINITIONS_BY_ID = new Map<string, EffectDefinition>(
-	EFFECT_DEFINITIONS.map((d) => [d.id, d]),
+	[...EFFECT_DEFINITIONS, ...GENERATOR_DEFINITIONS].map((d) => [d.id, d]),
 );
 
 export function getDefinition(defId: string): EffectDefinition | undefined {
