@@ -5,38 +5,9 @@ export const VERT = `#version 300 es
 const vec2 v[3] = vec2[3](vec2(-1.,-1.),vec2(3.,-1.),vec2(-1.,3.));
 void main(){ gl_Position = vec4(v[gl_VertexID],0.,1.); }`;
 
-export const FRAG = `#version 300 es
-precision highp float;
-out vec4 outColor;
-
-uniform vec2  uRes;
-uniform vec2  uOffset;
-uniform float uSeed;
-uniform float uScale;
-uniform float uWarp;
-uniform float uAngle;
-uniform float uLight;
-uniform float uContrast;
-uniform float uGamma;
-uniform float uSpread;
-uniform float uThresh;
-uniform float uSoft;
-uniform vec3  uC0,uC1,uC2,uC3,uC4;
-uniform int   uMode;
-/** Live layers only: 0 draws the still. */
-uniform float uPhase;
-
-float hash21(vec2 p){
+/** The vortex field scatter mode walks through, shared with the pass that bakes it. */
+const SCATTER_FIELD = `float hash21(vec2 p){
   p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y);
-}
-float vnoise(vec2 p){
-  vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);
-  float a=hash21(i),b=hash21(i+vec2(1,0)),c=hash21(i+vec2(0,1)),d=hash21(i+vec2(1,1));
-  return mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
-}
-float fbm(vec2 p){
-  float v=0.,a=0.6; mat2 m=mat2(1.4,1.,-1.,1.4);
-  for(int i=0;i<3;i++){v+=a*vnoise(p);p=m*p;a*=0.5;} return v;
 }
 
 // Sum the swirl velocity of every nearby vortex at grid-space point g. Each
@@ -57,6 +28,44 @@ vec2 scatterVel(vec2 g, float sd){
     vel+=vec2(-d.y,d.x)*sgn*str*w/(r2+0.35);
   }
   return vel;
+}`;
+
+export const FRAG = `#version 300 es
+precision highp float;
+out vec4 outColor;
+
+uniform vec2  uRes;
+uniform vec2  uOffset;
+uniform float uSeed;
+uniform float uScale;
+uniform float uWarp;
+uniform float uAngle;
+uniform float uLight;
+uniform float uContrast;
+uniform float uGamma;
+uniform float uSpread;
+uniform float uThresh;
+uniform float uSoft;
+uniform vec3  uC0,uC1,uC2,uC3,uC4;
+uniform int   uMode;
+/** Live layers only: 0 draws the still. */
+uniform float uPhase;
+/* Live layers only: scatter reads its vortex field from a texture baked for the
+   frame (uVelBaked 1) instead of summing it at every step of every pixel. */
+uniform int   uVelBaked;
+uniform sampler2D uVel;
+uniform vec2  uVelOrigin;
+uniform vec2  uVelSpan;
+
+${SCATTER_FIELD}
+float vnoise(vec2 p){
+  vec2 i=floor(p),f=fract(p),u=f*f*(3.-2.*f);
+  float a=hash21(i),b=hash21(i+vec2(1,0)),c=hash21(i+vec2(0,1)),d=hash21(i+vec2(1,1));
+  return mix(mix(a,b,u.x),mix(c,d,u.x),u.y);
+}
+float fbm(vec2 p){
+  float v=0.,a=0.6; mat2 m=mat2(1.4,1.,-1.,1.4);
+  for(int i=0;i<3;i++){v+=a*vnoise(p);p=m*p;a*=0.5;} return v;
 }
 
 float modeScatter(vec2 p){
@@ -65,7 +74,10 @@ float modeScatter(vec2 p){
   vec2 bend=vec2(fbm(p*0.5+sd+uPhase*0.3),fbm(p*0.5+vec2(5.7,1.9)+sd-uPhase*0.2))-0.5;
   vec2 g=(p+bend*1.4)*gs;
   float step=uWarp*0.017;
-  for(int it=0;it<7;it++){ g+=scatterVel(g,sd)*step; }
+  for(int it=0;it<7;it++){
+    vec2 vel=uVelBaked==1 ? texture(uVel,(g-uVelOrigin)/uVelSpan).xy : scatterVel(g,sd);
+    g+=vel*step;
+  }
   return fbm((g/gs)*0.8 + uSeed*0.1 + uPhase*0.15);
 }
 
@@ -109,6 +121,22 @@ void main(){
   float mask=smoothstep(uThresh-uSoft,uThresh+uSoft,blob);
 
   outColor=vec4(max(palette(v)*mask,0.),1.);
+}`;
+
+/** Bakes scatter's vortex field over a window of grid space, for a live layer. */
+export const FRAG_SCATTER_VEL = `#version 300 es
+precision highp float;
+out vec4 outColor;
+uniform float uSeed;
+uniform vec2  uOrigin;
+uniform vec2  uSpan;
+uniform vec2  uSize;
+
+${SCATTER_FIELD}
+
+void main(){
+  vec2 g=uOrigin+gl_FragCoord.xy/uSize*uSpan;
+  outColor=vec4(scatterVel(g,uSeed*0.07+1.3),0.0,1.0);
 }`;
 
 /** Supersample resolve via mip LOD, with grain added at output resolution. */
