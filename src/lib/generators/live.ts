@@ -13,7 +13,7 @@ import type { GradientSpec } from "./gradient/spec";
 import type { Colors } from "./palette";
 import type { ShaderMotion } from "./render";
 import { planBatch } from "./plan";
-import { randomSeed } from "../rng";
+import { mulberry32, randIn, randomSeed } from "../rng";
 import type { GeneratedSpec } from "./types";
 
 export type LiveSpec = GradientSpec | FieldSpec;
@@ -73,9 +73,13 @@ const MOTION: EffectParam[] = [
 	range("driftAngle", "Drift direction", 0, 360, 1),
 ];
 
+/** Frame heights from where the picture was generated, at its own scale: the same
+ * distance on screen whatever the kind or Scale, so a link moves it a sane amount. */
+const PAN_REACH = 2;
+
 const PLACEMENT: EffectParam[] = [
-	range("panX", "Pan X", -10, 10, 0.01, 0),
-	range("panY", "Pan Y", -10, 10, 0.01, 0),
+	range("panX", "Pan X", -PAN_REACH, PAN_REACH, 0.001, 0),
+	range("panY", "Pan Y", -PAN_REACH, PAN_REACH, 0.001, 0),
 ];
 
 const FINISH: EffectParam[] = [
@@ -188,8 +192,6 @@ const TAU = Math.PI * 2;
 export function specValues(spec: LiveSpec): Record<string, number | string> {
 	const def = DEFINITIONS.get(generatorEffectId(spec))!;
 	const raw: Record<string, number | string> = {
-		panX: spec.offset[0],
-		panY: spec.offset[1],
 		scale: spec.scale,
 		light: spec.light,
 		lightAngle: (((spec.angle % TAU) + TAU) % TAU) * DEG,
@@ -324,8 +326,8 @@ export class LiveMotion {
 		const turn = num(values, "evolve") * t;
 		this.#phase += turn;
 		const offset: [number, number] = [
-			num(values, "panX") + this.#drift[0],
-			num(values, "panY") + this.#drift[1],
+			base.offset[0] + num(values, "panX") * base.scale + this.#drift[0],
+			base.offset[1] + num(values, "panY") * base.scale + this.#drift[1],
 		];
 		const spec = liveSpec(base, values, offset);
 		const motion: ShaderMotion = {
@@ -523,6 +525,15 @@ export function randomizeGenerator(
 	if (!isLiveSpec(rest) || !isLiveSpec(far)) return;
 	const look = specValues(rest);
 	const reach = specValues(far);
+	// A rolled look has no pan of its own; it lands somewhere new, and a linked pan
+	// gets a stretch of travel from there.
+	const rng = mulberry32(seed ^ 0x5bd1e995);
+	for (const key of ["panX", "panY"]) {
+		const at = randIn(rng, -1, 1);
+		const toward = (rng() < 0.5 ? -1 : 1) * randIn(rng, 0.25, 1);
+		look[key] = at;
+		reach[key] = Math.max(-PAN_REACH, Math.min(PAN_REACH, at + toward));
+	}
 	const values = { ...look };
 	const def = DEFINITIONS.get(effect.defId)!;
 	for (const param of def.params) {
