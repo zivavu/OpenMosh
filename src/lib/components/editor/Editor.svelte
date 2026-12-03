@@ -267,6 +267,11 @@
 		readGenerated,
 		specRender,
 	} from "../../generators";
+	import {
+		isLiveSpec,
+		withGeneratorEffect,
+		type LiveSpec,
+	} from "../../generators/live";
 	import { isSvgFile, rasterizeSvg } from "../../media/svg";
 	import { withMediaType } from "../../media/file-type";
 	import { SourceEditSession } from "../../editor/source-edit-session";
@@ -404,6 +409,11 @@
 
 	// A generated file re-renders at output size; the preview reads that, `file` stays put.
 	let generatedSrc = $state<string | null>(null);
+	/** A generated gradient, plasma or rings source, drawn live from the chain's settings. */
+	let singleLive = $state<LiveSpec | null>(null);
+	/** The file `singleLive` was read from; until it's this one, a saved generator
+	 * effect in the chain may still be wanted. */
+	let singleLiveChecked = $state<File | null>(null);
 	const primarySync = new GeneratedSizeSync((_, url) => {
 		if (generatedSrc) URL.revokeObjectURL(generatedSrc);
 		generatedSrc = url;
@@ -416,6 +426,8 @@
 		untrack(() => {
 			if (generatedSrc) URL.revokeObjectURL(generatedSrc);
 			generatedSrc = null;
+			singleLive = null;
+			singleLiveChecked = null;
 		});
 		// An SVG is redrawn crisp at the output size; it has no pixels of its own yet.
 		if (f && isSvgFile(f)) {
@@ -428,7 +440,10 @@
 			return () => primarySync.untrack("primary");
 		}
 		void readGenerated(f).then((info) => {
-			if (info && f === file)
+			if (f !== file) return;
+			if (info && isLiveSpec(info.spec)) singleLive = info.spec;
+			singleLiveChecked = f;
+			if (info)
 				primarySync.track(
 					"primary",
 					specRender(info.spec),
@@ -558,6 +573,17 @@
 	let effects: EffectInstance[] = $state(
 		restoredEffects() ?? loadInitialEffects(),
 	);
+
+	// A live generator's settings lead the chain while the source is one.
+	$effect(() => {
+		if (isSequenceMode || !file || singleLiveChecked !== file) return;
+		const list = effects;
+		const spec = singleLive;
+		untrack(() => {
+			const next = withGeneratorEffect(list, spec, "single");
+			if (next !== list) effects = next;
+		});
+	});
 
 	// The feedback modal is at the app root and has no other way to see the live chain.
 	$effect(() => {
@@ -3229,6 +3255,7 @@
 						: null}
 				frameSource={singleVideo.player}
 				sourceKey={String(sourceTick)}
+				liveSource={isSequenceMode ? null : singleLive}
 				freezeAnimation={isImageFormat}
 				suspended={recordingState.recording ||
 					noSequenceMedia ||

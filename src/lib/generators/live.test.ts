@@ -436,3 +436,16 @@ describe("randomizeGenerator", () => {
 		expect(b.volumeLinks.frequency.min).toBe(a.volumeLinks.frequency.max);
 	});
 });
+
+describe("isAnimatedEffect", () => {
+	it("counts a generator as moving only while its Speed is up", async () => {
+		const { isAnimatedEffect } = await import("../gl/effect-shaders");
+		const [spec] = specsOf("gradient");
+		const own = generatorEffect(spec, "g");
+		expect(isAnimatedEffect(own)).toBe(false);
+		own.values = { ...own.values, speed: 0.5 };
+		expect(isAnimatedEffect(own)).toBe(true);
+		own.enabled = false;
+		expect(isAnimatedEffect(own)).toBe(false);
+	});
+});
