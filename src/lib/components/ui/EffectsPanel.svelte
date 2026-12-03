@@ -54,7 +54,7 @@
 	import { linkBand } from "../../editor/link-band.svelte";
 	import { canReroll, isMoshable, rerollEffect } from "../../editor/mosh";
 	import { keepLockedInPreset } from "../../editor/sequence";
-	import { isGeneratorEffect } from "../../generators/live";
+	import { isGeneratorEffect, randomizeGenerator } from "../../generators/live";
 	import EffectItem from "./EffectItem.svelte";
 	import { showToast, UNDO_TOAST_MS } from "./toast.svelte";
 	import { ParamTakes } from "../../effects/param-take";
@@ -449,7 +449,8 @@
 		onBeforeUserEdit?.();
 		const effect = effects[index];
 		hold(effect);
-		rerollEffect(effect);
+		if (isGeneratorEffect(effect.defId)) randomizeGenerator(effect);
+		else rerollEffect(effect);
 		appliedIndex = null;
 		onUserEdit?.();
 	}
