@@ -1,7 +1,8 @@
 import { KEYS_MATCH_GLSL } from "../color-key";
 import { CATALOG } from "../effects/catalog";
 import { H, type EffectShaderDef } from "./shader-lib";
-import { GENERATOR_EFFECT_IDS } from "../generators/live";
+import { isGeneratorEffect } from "../generators/live";
+import type { EffectInstance } from "../effects/types";
 
 export type { EffectShaderDef, PrePassDef } from "./shader-lib";
 
@@ -321,8 +322,14 @@ export const ANIMATED_EFFECTS = new Set(
 // Tracking is a 2D-canvas overlay (no shader) but animates every frame, so the
 // render loop must keep running.
 ANIMATED_EFFECTS.add("tracking");
-// A live generator's picture moves on its own once its Speed is up.
-for (const id of Object.values(GENERATOR_EFFECT_IDS)) ANIMATED_EFFECTS.add(id);
+
+/** Whether a switched-on effect changes from frame to frame on its own. A live
+ * generator does once its Speed is up. */
+export function isAnimatedEffect(e: EffectInstance): boolean {
+	if (!e.enabled) return false;
+	if (isGeneratorEffect(e.defId)) return Number(e.values.speed) > 0;
+	return ANIMATED_EFFECTS.has(e.defId);
+}
 
 /** Effects that paint their own background, so they can't sit on a text layer
  * without filling the frame. */

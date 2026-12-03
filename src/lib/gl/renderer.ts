@@ -517,6 +517,16 @@ export class GlRenderer {
 	/** Lanes showing a live generator, redrawn whenever its settings or motion move. */
 	private generatorLayers = new Map<string, LiveLayer>();
 	private specPass: ShaderSpecPass | null = null;
+	/** Single mode's source when it's a live generator: drawn onto the source texture
+	 * before the chain runs, from the chain's own generator settings. */
+	private liveSource: {
+		spec: LiveSpec;
+		fbo: WebGLFramebuffer | null;
+		/** The source texture `fbo` draws into; a new one needs a new target. */
+		tex: WebGLTexture | null;
+		sig: string;
+		motion: LiveMotion;
+	} | null = null;
 	/** Per-source edits, keyed by source id. See setSourceEdits. */
 	private sourceEdits = new Map<string, SourceEdit>();
 	/** Per-source media length, keyed by source id. See setSourceDurations. */
@@ -751,6 +761,7 @@ export class GlRenderer {
 
 		if (this.sourceTexture) gl.deleteTexture(this.sourceTexture);
 		this.sourceTexture = this.createTexture(w, h);
+		if (this.liveSource) this.liveSource.sig = "";
 		this.srcTexW = w;
 		this.srcTexH = h;
 
@@ -834,6 +845,7 @@ export class GlRenderer {
 
 	updateSourceImage(original: SourceImage) {
 		if (!this.sourceTexture) return;
+		if (this.liveSource) this.liveSource.sig = "";
 		const gl = this.gl;
 		const image = this.fitImage(original);
 		const { width: w, height: h } = fitTextureSize(
@@ -1293,6 +1305,45 @@ export class GlRenderer {
 		this.layerEntry(key);
 	}
 
+	/** Draw the source as a live generator, or null to show what was uploaded. */
+	setLiveSource(spec: LiveSpec | null) {
+		if (this.liveSource?.spec === spec) return;
+		if (this.liveSource?.fbo) this.gl.deleteFramebuffer(this.liveSource.fbo);
+		this.liveSource = spec
+			? { spec, fbo: null, tex: null, sig: "", motion: new LiveMotion() }
+			: null;
+	}
+
+	/** Redraws the live source onto the source texture when what it shows changed. */
+	private drawLiveSource(effects: EffectInstance[], safeDt: number) {
+		const live = this.liveSource;
+		const tex = this.sourceTexture;
+		const w = this.srcTexW;
+		const h = this.srcTexH;
+		// A 1×1 source is a cleared one, waiting for the picture.
+		if (!live || !tex || w <= 1 || h <= 1) return;
+		if (live.tex !== tex) {
+			if (live.fbo) this.gl.deleteFramebuffer(live.fbo);
+			live.fbo = this.createRenderTarget(tex);
+			live.tex = tex;
+			live.sig = "";
+		}
+		if (!live.fbo) return;
+		const values = liveValues(live.spec, effects);
+		const { spec, motion } = live.motion.step(live.spec, values, safeDt);
+		const sig = `${w}x${h} ${JSON.stringify(motion)} ${JSON.stringify(spec)}`;
+		if (sig === live.sig) return;
+		try {
+			this.specPass ??= new ShaderSpecPass(this.gl);
+		} catch (err) {
+			console.warn("Live generator shaders failed to link", err);
+			return;
+		}
+		this.specPass.draw(spec, w, h, live.fbo, LIVE_GENERATOR_AA, motion);
+		this.gl.bindVertexArray(this.quadVAO);
+		live.sig = sig;
+	}
+
 	/** Release a lane's frame: its source was cleared, or the lane is gone. */
 	dropLayerTexture(key: string) {
 		this.leaveModel(key);
@@ -1619,6 +1670,7 @@ export class GlRenderer {
 		this.gcTextLayers(textLayers);
 		this.gcMediaLayers(mediaLayers);
 		const safeDt = this.frameDelta(time);
+		this.drawLiveSource(effects, safeDt);
 		this.ensurePresentBuffer();
 		const presentFBO = this.fbFBO;
 		const presentTex = this.fbTexture;
@@ -3951,6 +4003,7 @@ export class GlRenderer {
 		if (this.blankTex) gl.deleteTexture(this.blankTex);
 		this.blankTex = null;
 		if (this.sourceTexture) gl.deleteTexture(this.sourceTexture);
+		this.setLiveSource(null);
 		for (const entry of this.brushTextures.values())
 			gl.deleteTexture(entry.tex);
 		this.brushTextures.clear();

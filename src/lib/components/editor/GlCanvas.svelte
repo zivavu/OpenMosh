@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { laneStyleAt } from "../../media/lane-keys";
 	import { Minimize } from "lucide-svelte";
+	import type { LiveSpec } from "../../generators/live";
 	import type { Snippet } from "svelte";
 	import type { EffectInstance } from "../../effects";
-	import { ANIMATED_EFFECTS } from "../../gl/effect-shaders";
+	import { isAnimatedEffect } from "../../gl/effect-shaders";
 	import {
 		fitPreviewSize,
 		fitTextureSize,
@@ -94,6 +95,8 @@
 		postLayers?: PostChainLayer[];
 		/** Changes whenever a layer's late upload lands, retriggering a paused redraw. */
 		sourceKey?: string | null;
+		/** Single mode's source as a live generator, drawn each frame from the chain. */
+		liveSource?: LiveSpec | null;
 		/** Two-way: set it to enter/leave fullscreen; it follows Esc and browser exits. */
 		fullscreen?: boolean;
 		sourceFit?: SourceFit;
@@ -169,6 +172,7 @@
 		warmRenderer = null,
 		postLayers = EMPTY_POST,
 		sourceKey = null,
+		liveSource = null,
 		spectrum = null,
 		spectrumSampleRate = 0,
 		sourceFit = "contain",
@@ -988,9 +992,7 @@
 	});
 
 	const videoPlaying = $derived(!!videoEl && !videoEl.paused);
-	const hasAnimatedEffects = $derived(
-		effects.some((e) => e.enabled && ANIMATED_EFFECTS.has(e.defId)),
-	);
+	const hasAnimatedEffects = $derived(effects.some(isAnimatedEffect));
 	/** A media clip's own chain can animate with nothing else on screen moving. */
 	const hasAnimatedLayers = $derived(
 		(!!mediaTimeline?.enabled &&
@@ -1000,17 +1002,13 @@
 				sourceEdits,
 				mediaChains ?? undefined,
 				sourceDurations,
-			).some((l) =>
-				l.effects.some((e) => e.enabled && ANIMATED_EFFECTS.has(e.defId)),
-			)) ||
+			).some((l) => l.effects.some(isAnimatedEffect))) ||
 			(!!textTimeline?.enabled &&
 				resolveTextLayersAt(
 					textTimeline,
 					textTime,
 					textChains ?? undefined,
-				).some((l) =>
-					l.effects.some((e) => e.enabled && ANIMATED_EFFECTS.has(e.defId)),
-				)),
+				).some((l) => l.effects.some(isAnimatedEffect))),
 	);
 	const needsAnimation = $derived(
 		!externallyDriven &&
@@ -1456,11 +1454,17 @@
 		// A late layer upload landing while paused is what gets that frame onto the
 		// canvas.
 		sourceKey;
+		liveSource;
 		drawFrame(0);
 	});
 
 	let fontTick = $state(0);
 	$effect(() => onFontsChanged(() => fontTick++));
+
+	// Set again on a rebuilt renderer, which starts without it.
+	$effect.pre(() => {
+		renderer?.setLiveSource(liveSource);
+	});
 
 	/** A switched-off effect draws nothing, so only its switch is worth a redraw: a
 	 * chain lists every effect, and reading all their values cost more than the draw. */
