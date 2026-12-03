@@ -18,6 +18,7 @@
 		LockOpen,
 		Music,
 		RotateCcw,
+		Sparkles,
 		Trash2,
 		X,
 	} from "lucide-svelte";
@@ -62,6 +63,7 @@
 	} from "../editor/mask-shape";
 	import { getContext, onDestroy } from "svelte";
 	import { isMaskEffect, maskAwaitingImage } from "../../effects/catalog/mask";
+	import { isGeneratorEffect } from "../../generators/live";
 	import { maskFromImage } from "../../brush/mask-image";
 	import { showToast } from "./toast.svelte";
 	import { SYNC_KEY } from "../../effects/clock-params";
@@ -383,6 +385,8 @@
 	}
 
 	const isMask = $derived(isMaskEffect(effect));
+	/** A live generator's settings: always there and always locked, one per clip. */
+	const isGenerator = $derived(isGeneratorEffect(effect.defId));
 	const areaShown = $derived(maskPaint.shownId === effect.instanceId);
 
 	function toggleArea() {
@@ -426,6 +430,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="effect-item"
+		class:generator={isGenerator}
 		class:enabled={effect.enabled}
 		class:expanded={effect.expanded && !rolledChain}
 		class:is-dragging={isDragging}
@@ -457,9 +462,13 @@
 			aria-hidden="true"
 			onmousedown={armDrag}
 		>
-			<span class="rail-index readout"
-				>{String((effectIndex ?? 0) + 1).padStart(2, "0")}</span
-			>
+			{#if isGenerator}
+				<span class="rail-index rail-icon"><Sparkles size={12} /></span>
+			{:else}
+				<span class="rail-index readout"
+					>{String((effectIndex ?? 0) + 1).padStart(2, "0")}</span
+				>
+			{/if}
 		</div>
 		<div class="strip">
 			<div class="header" role="group">
@@ -477,47 +486,58 @@
 							<ChevronRight size={12} />
 						</span>
 						<span class="name">{def.name}</span>
+						{#if isGenerator}
+							<span
+								class="source-tag"
+								title="Draws this clip's picture for its effects to work on."
+								>Generator</span
+							>
+						{/if}
 					</button>
 				{/if}
 
 				<div class="controls">
-					{#if onReroll && !rolledChain}
-						<button
-							class="icon-btn"
-							onclick={onReroll}
-							title="Reroll: rolls fresh settings and switches it on"
-							aria-label="Reroll effect"
-						>
-							<Dices size={13} />
-						</button>
-					{/if}
-					<button
-						class="icon-btn"
-						onclick={onDuplicate}
-						title="Duplicate: adds an independent copy below"
-						aria-label="Duplicate effect"
-					>
-						<Copy size={13} />
-					</button>
-
-					{#if isCopy}
-						<button
-							class="icon-btn"
-							onclick={onHide}
-							title="Remove this copy"
-							aria-label="Remove effect copy"
-						>
-							<Trash2 size={14} />
-						</button>
+					{#if isGenerator}
+						<!-- Nothing to reroll, copy, hide or unlock. -->
 					{:else}
+						{#if onReroll && !rolledChain}
+							<button
+								class="icon-btn"
+								onclick={onReroll}
+								title="Reroll: rolls fresh settings and switches it on"
+								aria-label="Reroll effect"
+							>
+								<Dices size={13} />
+							</button>
+						{/if}
 						<button
 							class="icon-btn"
-							onclick={onHide}
-							title="Hide from the list. It stays hidden next session; restore it under Hidden effects."
-							aria-label="Hide effect"
+							onclick={onDuplicate}
+							title="Duplicate: adds an independent copy below"
+							aria-label="Duplicate effect"
 						>
-							<EyeOff size={14} />
+							<Copy size={13} />
 						</button>
+
+						{#if isCopy}
+							<button
+								class="icon-btn"
+								onclick={onHide}
+								title="Remove this copy"
+								aria-label="Remove effect copy"
+							>
+								<Trash2 size={14} />
+							</button>
+						{:else}
+							<button
+								class="icon-btn"
+								onclick={onHide}
+								title="Hide from the list. It stays hidden next session; restore it under Hidden effects."
+								aria-label="Hide effect"
+							>
+								<EyeOff size={14} />
+							</button>
+						{/if}
 					{/if}
 
 					{#if !rolledChain}
@@ -551,7 +571,7 @@
 							<GripVertical size={14} />
 						</span>
 					{/if}
-					{#if onToggleLock}
+					{#if onToggleLock && !isGenerator}
 						<button
 							class="icon-btn lock-btn"
 							class:locked={effect.locked}
@@ -1292,6 +1312,57 @@
 
 	.enabled .name {
 		font-weight: 600;
+	}
+
+	/* A live generator draws the clip's picture rather than changing it: it takes
+	   the generative accent and sits apart from the chain below it. */
+	.effect-item.generator {
+		background: color-mix(in srgb, var(--mosh) 5%, transparent);
+		border-bottom-color: var(--mosh-dim);
+	}
+
+	.generator .rail::after,
+	.generator.enabled .rail::after {
+		background: var(--mosh-dim);
+		box-shadow: none;
+	}
+
+	.generator.enabled .rail::after {
+		background: var(--mosh);
+		box-shadow: 0 0 10px color-mix(in srgb, var(--mosh) 35%, transparent);
+	}
+
+	/* The header's own row: its padding, then the controls' pinned 22px. */
+	.rail-icon {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 22px;
+		margin-top: calc(0.45rem - 0.62rem);
+		color: var(--mosh-dim);
+	}
+
+	.generator.enabled .rail-icon {
+		color: var(--mosh);
+	}
+
+	.generator .name {
+		flex: 0 1 auto;
+	}
+
+	.source-tag {
+		margin-right: auto;
+		flex-shrink: 0;
+		/* Capitals have no descenders, so the top takes a little more room. */
+		padding: 0.17rem 0.4rem 0.11rem;
+		border: 1px solid var(--mosh-dim);
+		border-radius: var(--r-pill);
+		color: var(--mosh);
+		font-size: 0.58rem;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		line-height: 1;
 	}
 
 	.controls {

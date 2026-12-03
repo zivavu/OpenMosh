@@ -140,6 +140,12 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
   The unit-sphere fit is folded into the bone matrices and sampled across the whole clip.
   A model's layer box is its own footprint, not the frame: the front view fits the frame like an
   image, and turning or zooming resizes the box around it at that scale (`modelFootprint`).
+- Generated gradient, plasma and rings images are live in the editor (`generators/live.ts`):
+  the pool keeps the PNG with its spec, and `GlRenderer` redraws it each frame on a media
+  lane. A clip's settings for it are a locked, hidden effect (`gen-*`) in its chain, never
+  run as a pass, so links, keys, groups and undo come for free. Until the first edit the
+  panel shows one made from the spec, and the renderer draws the spec as generated. Presets
+  leave it out. Slides in a cut list and single and slideshow modes stay on the PNG.
 - The upload demo is one layer: a fresh mixed batch from the image generators
   (`lib/demo/demo-sources.ts`), each cut moshed with one rolled chain and blended into the next
   by a transition. They replaced hand-drawn canvas posters. I tried moshed 3D and layered 2D

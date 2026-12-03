@@ -88,6 +88,13 @@ export class MediaLayerDriver {
 				continue;
 			}
 
+			// A slide in a cut list stays its picture.
+			if (src.live && src.id === layer.sourceId) {
+				renderer?.updateLayerGenerator(layer.key, src.live);
+				this.#uploaded.set(layer.key, src.id);
+				continue;
+			}
+
 			if (src.kind === "image") {
 				// Still media only re-uploads when the lane's source changes.
 				const wanted = shownAs(src.id, frame);

@@ -23,6 +23,8 @@ uniform float uThresh;
 uniform float uSoft;
 uniform vec3  uC0,uC1,uC2,uC3,uC4;
 uniform int   uMode;
+/** Live layers only: 0 draws the still. */
+uniform float uPhase;
 
 float hash21(vec2 p){
   p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y);
@@ -60,17 +62,22 @@ vec2 scatterVel(vec2 g, float sd){
 float modeScatter(vec2 p){
   const float gs=0.30;
   float sd=uSeed*0.07+1.3;
-  vec2 bend=vec2(fbm(p*0.5+sd),fbm(p*0.5+vec2(5.7,1.9)+sd))-0.5;
+  vec2 bend=vec2(fbm(p*0.5+sd+uPhase*0.3),fbm(p*0.5+vec2(5.7,1.9)+sd-uPhase*0.2))-0.5;
   vec2 g=(p+bend*1.4)*gs;
   float step=uWarp*0.017;
   for(int it=0;it<7;it++){ g+=scatterVel(g,sd)*step; }
-  return fbm((g/gs)*0.8 + uSeed*0.1);
+  return fbm((g/gs)*0.8 + uSeed*0.1 + uPhase*0.15);
+}
+
+vec2 flowQ(vec2 p){
+  return vec2(fbm(p+uSeed+uPhase*0.1),fbm(p+vec2(5.2,1.3)+uSeed-uPhase*0.08));
+}
+vec2 flowR(vec2 p, vec2 q){
+  return vec2(fbm(p+uWarp*q+vec2(1.7,9.2)+uPhase*0.3),fbm(p+uWarp*q+vec2(8.3,2.8)-uPhase*0.25));
 }
 
 float modeFlow(vec2 p){
-  vec2 q=vec2(fbm(p+uSeed),fbm(p+vec2(5.2,1.3)+uSeed));
-  vec2 r=vec2(fbm(p+uWarp*q+vec2(1.7,9.2)),fbm(p+uWarp*q+vec2(8.3,2.8)));
-  return fbm(p+uWarp*r);
+  return fbm(p+uWarp*flowR(p,flowQ(p)));
 }
 
 vec3 palette(float t){
@@ -96,8 +103,7 @@ void main(){
   v=(v-0.5)*uContrast+0.5;
   v=pow(clamp(v,0.,1.),1./uGamma);
 
-  vec2 q2=vec2(fbm(p+uSeed),fbm(p+vec2(5.2,1.3)+uSeed));
-  vec2 r2=vec2(fbm(p+uWarp*q2+vec2(1.7,9.2)),fbm(p+uWarp*q2+vec2(8.3,2.8)));
+  vec2 r2=flowR(p,flowQ(p));
   float spine=1.-smoothstep(0.,uSpread,abs(c.x));
   float vfade=1.-smoothstep(0.40,0.52,abs(c.y));
   float blob=fbm(p*0.45+r2*0.5+uSeed*1.7)*0.6+spine*0.7;
@@ -119,9 +125,12 @@ in vec2 vUv; out vec4 o;
 uniform sampler2D uTex;
 uniform float uLod;
 uniform float uGrain;
+/** 1 when drawing into a texture that's read like an uploaded image, top row first. */
+uniform float uFlip;
 float hash21(vec2 p){ p=fract(p*vec2(123.34,345.45)); p+=dot(p,p+34.345); return fract(p.x*p.y); }
 void main(){
-  vec3 c=textureLod(uTex,vUv,uLod).rgb;
+  vec2 uv=uFlip>0.5 ? vec2(vUv.x,1.0-vUv.y) : vUv;
+  vec3 c=textureLod(uTex,uv,uLod).rgb;
   c+=(hash21(gl_FragCoord.xy)-0.5)*(uGrain*0.02);
   o=vec4(max(c,0.),1.);
 }`;

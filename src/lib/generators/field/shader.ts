@@ -19,6 +19,14 @@ uniform vec4  uParams;
 uniform int   uField;
 uniform int   uDomain;
 uniform int   uStyle;
+/* Live layers only; all 0 (and uSeedBase = uSeed) draw the still. Frequencies scale
+   about uAnchor, the view's centre, and each wave's phase is built up frame by frame,
+   so a change moves the picture rather than redrawing it. */
+uniform vec2  uAnchor;
+uniform vec4  uPhases;
+uniform vec4  uRadii;
+uniform float uLinPhase;
+uniform float uSeedBase;
 uniform vec3  uC0,uC1,uC2,uC3,uC4;
 
 float hash21(vec2 p){
@@ -165,21 +173,35 @@ float fieldStripes(vec2 p){
 float fieldPlasma(vec2 p){
   float a=uParams.x,b=uParams.y,c=uParams.z,d=uParams.w;
   vec2 c1=vec2(sin(uSeed*0.7),cos(uSeed*1.3))*1.5;
-  float v=sin(p.x*a+uSeed)+sin(p.y*b+uSeed*0.5)+sin((p.x+p.y)*c*0.5)+sin(length(p-c1)*d);
+  vec2 q=p-uAnchor;
+  float v=sin(q.x*a+uSeed+uPhases.x)+sin(q.y*b+uSeed*0.5+uPhases.y)
+    +sin((q.x+q.y)*c*0.5+uPhases.z)+sin((length(p-c1)-uRadii.x)*d+uPhases.w);
   return v*0.125+0.5;
 }
 
+/** Ring centre i. A live seed between whole steps from where it started slides the
+ * centres from one set to the next. */
+vec2 ringCentre(int i){
+  float ds=uSeed-uSeedBase, k=floor(ds), f=ds-k;
+  f=f*f*(3.0-2.0*f);
+  float s0=uSeedBase+k, s1=s0+1.0;
+  vec2 h0=hash22(vec2(float(i)*3.7+s0, s0*0.3));
+  vec2 h1=hash22(vec2(float(i)*3.7+s1, s1*0.3));
+  return (mix(h0,h1,f)-0.5)*4.0;
+}
+
 float fieldRings(vec2 p){
-  int count=int(uParams.x+0.5); float freq=uParams.y, decay=uParams.z, lin=uParams.w;
+  // A fractional count fades the last centre in, so the count can glide.
+  float count=uParams.x, freq=uParams.y, decay=uParams.z, lin=uParams.w;
   float v=0.;
   for(int i=0;i<4;i++){
-    if(i>=count) break;
-    vec2 c=(hash22(vec2(float(i)*3.7+uSeed, uSeed*0.3))-0.5)*4.0;
-    float r=length(p-c);
-    v+=sin(r*freq*TAU)*exp(-decay*r);
+    float w=clamp(count-float(i),0.,1.);
+    if(w<=0.) break;
+    float r=length(p-ringCentre(i));
+    v+=w*sin(((r-uRadii[i])*freq+uPhases[i])*TAU)*exp(-decay*r);
   }
-  v+=lin*sin(p.x*freq*TAU);
-  return clamp(v/(float(count)+lin)*0.5+0.5,0.,1.);
+  v+=lin*sin(((p.x-uAnchor.x)*freq+uLinPhase)*TAU);
+  return clamp(v/(count+lin)*0.5+0.5,0.,1.);
 }
 
 vec3 palette(float t){
