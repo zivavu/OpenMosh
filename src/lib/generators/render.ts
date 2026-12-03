@@ -3,13 +3,30 @@ import { drawAttractor } from "./attractor/render";
 import { drawCutout } from "./cutout/render";
 import { FRAG_FIELD } from "./field/shader";
 import { FIELD_INDEX, type FieldSpec } from "./field/spec";
-import { FRAG, FRAG_BLIT, VERT, VERT_BLIT } from "./gradient/shader";
+import {
+	FRAG,
+	FRAG_BLIT,
+	FRAG_SCATTER_VEL,
+	VERT,
+	VERT_BLIT,
+} from "./gradient/shader";
 import type { GradientSpec } from "./gradient/spec";
 import { drawInk } from "./ink/render";
 import type { GeneratedSpec } from "./types";
 
 /** Longest side the supersampled buffer may reach. */
 const MAX_HI = 6144;
+
+/** Texels per vortex cell in a live scatter's baked field: plenty for a field that
+ * smooth, read back bilinearly. */
+const VEL_DENSITY = 16;
+/** Room baked past what a frame needs, so a drifting view reuses one bake a while. */
+const VEL_SLACK = 0.25;
+const VEL_MAX_SIDE = 1024;
+/** Scatter's grid against pattern space, as in the shader. */
+const SCATTER_GRID = 0.3;
+/** How far its walk can carry a point, per unit of step, past the view it starts in. */
+const VEL_REACH = 7 * 5;
 
 type Uniforms = Record<string, WebGLUniformLocation>;
 
@@ -47,6 +64,19 @@ export class ShaderSpecPass {
 	#hiW = 0;
 	#hiH = 0;
 	#maxTex: number;
+	/** Scatter's baked vortex field, for live layers on a GPU that renders to half floats. */
+	#canBake: boolean;
+	#velProg: { prog: WebGLProgram; u: Uniforms } | null = null;
+	#velTex: WebGLTexture | null = null;
+	#velFbo: WebGLFramebuffer | null = null;
+	#velW = 0;
+	#velH = 0;
+	/** What the baked field holds, so a frame inside it reuses it. */
+	#velHeld: {
+		seed: number;
+		origin: [number, number];
+		span: [number, number];
+	} | null = null;
 
 	constructor(gl: WebGL2RenderingContext) {
 		this.#gl = gl;
@@ -59,6 +89,7 @@ export class ShaderSpecPass {
 		this.#field = link(FRAG_FIELD);
 		this.#blit = link(FRAG_BLIT, VERT_BLIT);
 		this.#maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
+		this.#canBake = !!gl.getExtension("EXT_color_buffer_float");
 	}
 
 	/** Draw into `target` (null: the canvas) at w×h, supersampled `aa`× as far as
@@ -82,15 +113,29 @@ export class ShaderSpecPass {
 		const hw = Math.max(1, Math.round(w * ss));
 		const hh = Math.max(1, Math.round(h * ss));
 		this.#ensureHi(hw, hh);
+		const blend = gl.isEnabled(gl.BLEND);
+		gl.disable(gl.BLEND);
+		// A live scatter walks a field baked once for the frame; a still sums it exactly.
+		const baked =
+			motion && spec.gen === "gradient" && spec.mode === 1
+				? this.#bakeVelocity(spec, w, h)
+				: null;
 
 		// pass 1: field to hi-res buffer
 		gl.bindFramebuffer(gl.FRAMEBUFFER, this.#hiFbo);
 		gl.viewport(0, 0, hw, hh);
-		const blend = gl.isEnabled(gl.BLEND);
-		gl.disable(gl.BLEND);
 		if (spec.gen === "gradient") {
 			const { prog, u } = this.#gradient;
 			gl.useProgram(prog);
+			gl.uniform1i(u.uVelBaked, baked ? 1 : 0);
+			gl.uniform1i(u.uVel, 1);
+			gl.activeTexture(gl.TEXTURE1);
+			gl.bindTexture(gl.TEXTURE_2D, baked ? this.#velTex : null);
+			gl.activeTexture(gl.TEXTURE0);
+			if (baked) {
+				gl.uniform2fv(u.uVelOrigin, baked.origin);
+				gl.uniform2fv(u.uVelSpan, baked.span);
+			}
 			setCommon(gl, u, spec, hw, hh);
 			gl.uniform1f(u.uPhase, motion?.phase ?? 0);
 			gl.uniform1f(u.uWarp, spec.warp);
@@ -114,6 +159,11 @@ export class ShaderSpecPass {
 			gl.uniform1i(u.uStyle, spec.style ?? 0);
 		}
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
+		if (baked) {
+			gl.activeTexture(gl.TEXTURE1);
+			gl.bindTexture(gl.TEXTURE_2D, null);
+			gl.activeTexture(gl.TEXTURE0);
+		}
 
 		// mip chain = successive box downsamples; nothing to shrink at 1× or under.
 		gl.bindTexture(gl.TEXTURE_2D, this.#hiTex);
@@ -139,7 +189,7 @@ export class ShaderSpecPass {
 		if (blend) gl.enable(gl.BLEND);
 	}
 
-	/** Frees the supersampled buffer; the programs stay for the next draw. */
+	/** Frees the supersampled buffer and the baked field; the programs stay. */
 	releaseTarget() {
 		const gl = this.#gl;
 		if (this.#hiTex) gl.deleteTexture(this.#hiTex);
@@ -148,14 +198,125 @@ export class ShaderSpecPass {
 		this.#hiFbo = null;
 		this.#hiW = 0;
 		this.#hiH = 0;
+		if (this.#velTex) gl.deleteTexture(this.#velTex);
+		if (this.#velFbo) gl.deleteFramebuffer(this.#velFbo);
+		this.#velTex = null;
+		this.#velFbo = null;
+		this.#velW = 0;
+		this.#velH = 0;
+		this.#velHeld = null;
 	}
 
 	dispose() {
 		const gl = this.#gl;
 		this.releaseTarget();
 		gl.deleteVertexArray(this.#vao);
-		for (const { prog } of [this.#gradient, this.#field, this.#blit])
-			gl.deleteProgram(prog);
+		for (const p of [this.#gradient, this.#field, this.#blit, this.#velProg])
+			if (p) gl.deleteProgram(p.prog);
+	}
+
+	/** Scatter's vortex field over the part of grid space this frame can reach: the
+	 * view, the bend, and as far as the walk can carry a point. Null where the GPU
+	 * can't render half floats, and the shader sums it exactly instead. */
+	#bakeVelocity(
+		spec: GradientSpec,
+		w: number,
+		h: number,
+	): { origin: [number, number]; span: [number, number] } | null {
+		if (!this.#canBake) return null;
+		const gl = this.#gl;
+		try {
+			this.#velProg ??= (() => {
+				const prog = createProgram(gl, VERT, FRAG_SCATTER_VEL);
+				return { prog, u: getUniformLocations(gl, prog) };
+			})();
+		} catch {
+			this.#canBake = false;
+			return null;
+		}
+		// The shader's bend moves a point up to 0.7 before the walk starts.
+		const halfX = 0.5 * (w / h) * spec.scale + 0.7;
+		const halfY = 0.5 * spec.scale + 0.7;
+		const margin = 0.75 + spec.warp * 0.017 * VEL_REACH;
+		const need = {
+			x0: (spec.offset[0] - halfX) * SCATTER_GRID - margin,
+			y0: (spec.offset[1] - halfY) * SCATTER_GRID - margin,
+			x1: (spec.offset[0] + halfX) * SCATTER_GRID + margin,
+			y1: (spec.offset[1] + halfY) * SCATTER_GRID + margin,
+		};
+		const held = this.#velHeld;
+		if (
+			held &&
+			held.seed === spec.seed &&
+			need.x0 >= held.origin[0] &&
+			need.y0 >= held.origin[1] &&
+			need.x1 <= held.origin[0] + held.span[0] &&
+			need.y1 <= held.origin[1] + held.span[1]
+		) {
+			return held;
+		}
+		const padX = (need.x1 - need.x0) * VEL_SLACK;
+		const padY = (need.y1 - need.y0) * VEL_SLACK;
+		const origin: [number, number] = [need.x0 - padX, need.y0 - padY];
+		const span: [number, number] = [
+			need.x1 - need.x0 + 2 * padX,
+			need.y1 - need.y0 + 2 * padY,
+		];
+		const side = (n: number) =>
+			Math.max(8, Math.min(VEL_MAX_SIDE, Math.ceil(n * VEL_DENSITY)));
+		this.#velHeld = null;
+		if (!this.#ensureVel(side(span[0]), side(span[1]))) return null;
+		const { prog, u } = this.#velProg;
+		gl.bindFramebuffer(gl.FRAMEBUFFER, this.#velFbo);
+		gl.viewport(0, 0, this.#velW, this.#velH);
+		gl.useProgram(prog);
+		gl.uniform1f(u.uSeed, spec.seed);
+		gl.uniform2fv(u.uOrigin, origin);
+		gl.uniform2fv(u.uSpan, span);
+		gl.uniform2f(u.uSize, this.#velW, this.#velH);
+		gl.drawArrays(gl.TRIANGLES, 0, 3);
+		this.#velHeld = { seed: spec.seed, origin, span };
+		return this.#velHeld;
+	}
+
+	#ensureVel(w: number, h: number): boolean {
+		if (this.#velTex && w === this.#velW && h === this.#velH) return true;
+		const gl = this.#gl;
+		if (this.#velTex) gl.deleteTexture(this.#velTex);
+		if (this.#velFbo) gl.deleteFramebuffer(this.#velFbo);
+		this.#velTex = gl.createTexture();
+		gl.bindTexture(gl.TEXTURE_2D, this.#velTex);
+		gl.texImage2D(
+			gl.TEXTURE_2D,
+			0,
+			gl.RGBA16F,
+			w,
+			h,
+			0,
+			gl.RGBA,
+			gl.HALF_FLOAT,
+			null,
+		);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		this.#velFbo = gl.createFramebuffer();
+		gl.bindFramebuffer(gl.FRAMEBUFFER, this.#velFbo);
+		gl.framebufferTexture2D(
+			gl.FRAMEBUFFER,
+			gl.COLOR_ATTACHMENT0,
+			gl.TEXTURE_2D,
+			this.#velTex,
+			0,
+		);
+		this.#velW = w;
+		this.#velH = h;
+		if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+			this.#canBake = false;
+			return false;
+		}
+		return true;
 	}
 
 	#ensureHi(w: number, h: number) {

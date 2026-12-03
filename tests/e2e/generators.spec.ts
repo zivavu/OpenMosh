@@ -78,14 +78,20 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 			};
 
 			const out: KindReport[] = [];
-			for (const kind of ["gradient", "plasma", "rings"]) {
+			for (const kind of ["flow", "scatter", "plasma", "rings"]) {
 				errors.length = 0;
+				const gradient = kind === "flow" || kind === "scatter";
 				const [spec] = planBatch(11, {
 					count: 1,
 					variety: "wild",
-					kind: [kind],
+					kind: [gradient ? "gradient" : kind],
 					palette: null,
 				});
+				// Each of the gradient's modes, at a look it plans for that mode.
+				if (kind === "flow")
+					Object.assign(spec, { mode: 0, scale: 1.5, warp: 4 });
+				if (kind === "scatter")
+					Object.assign(spec, { mode: 1, scale: 4.5, warp: 5 });
 				// Grain is noise at fixed pixels, which this comparison would only measure.
 				spec.grain = 0;
 				const still = await pixelsOf(
@@ -200,6 +206,11 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 		[W, H, LIVE_AA, BIG_W, BIG_H] as const,
 	);
 
+	console.log(
+		JSON.stringify(
+			reports.map((r) => [r.kind, r.restDistance, r.lightDistance]),
+		),
+	);
 	for (const r of reports) {
 		expect(r.errors, r.kind).toEqual([]);
 		expect(r.stillBlank, r.kind).toBe(false);
