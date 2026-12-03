@@ -498,7 +498,17 @@
 
 				<div class="controls">
 					{#if isGenerator}
-						<!-- Nothing to reroll, copy, hide or unlock. -->
+						<!-- Nothing to copy, hide or unlock. -->
+						{#if onReroll}
+							<button
+								class="icon-btn"
+								onclick={onReroll}
+								title="Randomize: rolls a new pattern and colors and keeps the motion settings"
+								aria-label="Randomize the generator"
+							>
+								<Dices size={13} />
+							</button>
+						{/if}
 					{:else}
 						{#if onReroll && !rolledChain}
 							<button

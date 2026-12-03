@@ -346,3 +346,93 @@ describe("live generators", () => {
 		expect(out[0].values.amount).toBe(1);
 	});
 });
+
+describe("randomizeGenerator", () => {
+	it("rolls a new look of the same kind and keeps its motion", async () => {
+		const { randomizeGenerator } = await import("./live");
+		const [spec] = specsOf("rings");
+		const own = generatorEffect(spec, "g");
+		own.values = { ...own.values, speed: 1.5, drift: 2 };
+		own.keys = {
+			speed: [{ t: 0, v: 1 }],
+			scale: [{ t: 0, v: 4 }],
+		} as unknown as EffectInstance["keys"];
+		own.enabled = false;
+		const before = { ...own.values };
+		randomizeGenerator(own, 12345);
+		expect(own.defId).toBe("gen-rings");
+		expect(own.enabled).toBe(true);
+		expect(own.values.speed).toBe(1.5);
+		expect(own.values.drift).toBe(2);
+		expect(own.values.color1).not.toBe(before.color1);
+		expect(Object.keys(own.keys ?? {})).toEqual(["speed"]);
+		const def = getDefinition("gen-rings")!;
+		expect(Object.keys(own.values).sort()).toEqual(
+			def.params.map((p) => p.key).sort(),
+		);
+	});
+
+	it("rolls a linked or grouped slider's range, not its value", async () => {
+		const { randomizeGenerator } = await import("./live");
+		const [spec] = specsOf("plasma");
+		const own = generatorEffect(spec, "g");
+		own.values = { ...own.values, scale: 7, light: 1, waveX: 3 };
+		own.volumeLinks = {
+			scale: { min: 1, max: 2, freqMin: 20, freqMax: 500 },
+			light: { min: 5.5, max: 5, inverted: true },
+			speed: { min: 0, max: 3 },
+		};
+		own.keyLinks = {
+			waveX: { group: "A", min: 1, max: 3, keys: [] },
+		};
+		const unlinked = own.values.waveY;
+		randomizeGenerator(own, 777);
+		const v = own.values;
+		expect(v.scale).toBe(7);
+		expect(v.light).toBe(1);
+		expect(v.waveX).toBe(3);
+		expect(v.waveY).not.toBe(unlinked);
+
+		const scale = own.volumeLinks.scale;
+		expect(scale).not.toMatchObject({ min: 1, max: 2 });
+		expect(scale.freqMax).toBe(500);
+		const light = own.volumeLinks.light;
+		expect(light.inverted).toBe(true);
+		expect(light).not.toMatchObject({ min: 5.5, max: 5 });
+		expect(own.volumeLinks.speed).toEqual({ min: 0, max: 3 });
+		const wave = own.keyLinks.waveX;
+		expect(wave).not.toMatchObject({ min: 1, max: 3 });
+		expect(wave.group).toBe("A");
+
+		const def = getDefinition("gen-plasma")!;
+		for (const [key, range] of [
+			["scale", scale],
+			["light", light],
+			["waveX", wave],
+		] as const) {
+			const p = def.params.find((x) => x.key === key)!;
+			if (p.type !== "range") throw new Error(key);
+			for (const end of [range.min, range.max]) {
+				expect(end).toBeGreaterThanOrEqual(p.min);
+				expect(end).toBeLessThanOrEqual(p.max);
+			}
+		}
+	});
+
+	it("rests a rolled range on the look it rolled", async () => {
+		const { randomizeGenerator } = await import("./live");
+		const [spec] = specsOf("rings");
+		const a = generatorEffect(spec, "a");
+		const b = generatorEffect(spec, "b");
+		a.volumeLinks = { frequency: { min: 0.1, max: 8 } };
+		b.volumeLinks = { frequency: { min: 8, max: 0.1, inverted: true } };
+		randomizeGenerator(a, 99);
+		randomizeGenerator(b, 99);
+		// Without the link, the same seed rolls this as the slider's value.
+		const plain = generatorEffect(spec, "c");
+		randomizeGenerator(plain, 99);
+		expect(a.volumeLinks.frequency.min).toBe(plain.values.frequency as number);
+		expect(b.volumeLinks.frequency.max).toBe(plain.values.frequency as number);
+		expect(b.volumeLinks.frequency.min).toBe(a.volumeLinks.frequency.max);
+	});
+});

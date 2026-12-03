@@ -12,6 +12,8 @@ import type { FieldSpec } from "./field/spec";
 import type { GradientSpec } from "./gradient/spec";
 import type { Colors } from "./palette";
 import type { ShaderMotion } from "./render";
+import { planBatch } from "./plan";
+import { randomSeed } from "../rng";
 import type { GeneratedSpec } from "./types";
 
 export type LiveSpec = GradientSpec | FieldSpec;
@@ -61,6 +63,8 @@ function range(
 ): RangeParam {
 	return { key, label, type: "range", min, max, step, defaultValue };
 }
+
+const MOTION_KEYS = ["speed", "evolve", "drift", "driftAngle"];
 
 const MOTION: EffectParam[] = [
 	range("speed", "Speed", 0, 4),
@@ -492,4 +496,68 @@ export function withGeneratorEffect(
 		return [generatorEffect(spec, `gen-${clipId}`), ...kept];
 	}
 	return kept.length === effects.length ? effects : kept;
+}
+
+const KIND_OF_ID = new Map(
+	Object.entries(GENERATOR_EFFECT_IDS).map(([kind, id]) => [
+		id,
+		kind as LiveKind,
+	]),
+);
+
+/** A fresh look of the same kind, in place: new pattern and colors, the same motion.
+ * A linked or grouped slider keeps its value and rolls its range instead: from this
+ * look, where it rests, to a second one. The keys of what it rolled go. */
+export function randomizeGenerator(
+	effect: EffectInstance,
+	seed = randomSeed(),
+) {
+	const kind = KIND_OF_ID.get(effect.defId);
+	if (!kind) return;
+	const [rest, far] = planBatch(seed, {
+		count: 2,
+		variety: "wild",
+		kind: [kind],
+		palette: null,
+	});
+	if (!isLiveSpec(rest) || !isLiveSpec(far)) return;
+	const look = specValues(rest);
+	const reach = specValues(far);
+	const values = { ...look };
+	const def = DEFINITIONS.get(effect.defId)!;
+	for (const param of def.params) {
+		const key = param.key;
+		if (MOTION_KEYS.includes(key)) {
+			if (key in effect.values) values[key] = effect.values[key];
+			continue;
+		}
+		const link = effect.volumeLinks?.[key];
+		const group = effect.keyLinks?.[key];
+		if (!link && !group) continue;
+		if (key in effect.values) values[key] = effect.values[key];
+		const from = look[key] as number;
+		const to = reach[key] as number;
+		if (link)
+			effect.volumeLinks![key] = { ...link, ...rangeBetween(from, to, link) };
+		if (group)
+			effect.keyLinks![key] = { ...group, ...rangeBetween(from, to, group) };
+	}
+	effect.values = values;
+	effect.enabled = true;
+	if (effect.keys) {
+		const kept = Object.fromEntries(
+			Object.entries(effect.keys).filter(([key]) => MOTION_KEYS.includes(key)),
+		);
+		if (Object.keys(kept).length > 0) effect.keys = kept;
+		else delete effect.keys;
+	}
+}
+
+/** A range resting on `from` (its min, or its max when inverted) and reaching `to`. */
+function rangeBetween(
+	from: number,
+	to: number,
+	range: { inverted?: boolean },
+): { min: number; max: number } {
+	return range.inverted ? { min: to, max: from } : { min: from, max: to };
 }
