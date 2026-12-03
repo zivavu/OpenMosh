@@ -3818,10 +3818,14 @@ export class GlRenderer {
 			// Steady state: collect the previous async readback once its fence signals, then
 			// start the next on cadence.
 			this.pollSaliency();
+			// A moving clock picks up edited params on the next analysis; refitting every
+			// frame for music-linked ones would cost a detection pass a frame.
+			const stillFrame = state.lastRender === time;
 			if (time - state.lastAnalyze >= interval && !this.salFence) {
 				this.startSaliencyRead(state, params, inputTex, time);
 				state.lastAnalyze = time;
 			} else if (
+				stillFrame &&
 				bState &&
 				bState.lastGrid &&
 				bState.lastSig !== blocksParamSignature(params)
@@ -3829,6 +3833,7 @@ export class GlRenderer {
 				// Paused or still-image slider edit: re-fit on the cached grid immediately.
 				reanalyzeBlocks(bState, params, time);
 			} else if (
+				stillFrame &&
 				!blocks &&
 				state.prevLum &&
 				state.gridW > 0 &&
@@ -3845,6 +3850,7 @@ export class GlRenderer {
 				state.hudParamSig = hudParamSignature(params);
 			}
 		}
+		state.lastRender = time;
 		if (blocks) {
 			this.drawTrackingBlocks(bState!, params, inputTex, targetFBO, time);
 			return;
