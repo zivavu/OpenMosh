@@ -214,7 +214,12 @@ describe("live generators", () => {
 			const [spec] = specsOf(kind).filter(
 				(s) => s.gen === "field" && s.domain === 0,
 			);
-			const values = { ...specValues(spec), speed: 1, drift: 3, panX: 9 };
+			const values: Record<string, number | string> = {
+				...specValues(spec),
+				speed: 1,
+				drift: 3,
+				panX: 9,
+			};
 			const motion = new LiveMotion();
 			let frame = motion.step(spec, values, 0);
 			for (let i = 0; i < 600; i++) frame = motion.step(spec, values, 1 / 30);
@@ -257,6 +262,22 @@ describe("live generators", () => {
 					6,
 				);
 			}
+		}
+	});
+
+	it("pans in frame heights at the picture's own scale", () => {
+		for (const kind of KINDS) {
+			const [spec] = specsOf(kind);
+			const values = specValues(spec);
+			expect(values.panX).toBe(0);
+			expect(values.panY).toBe(0);
+			const at = (panX: number, scale = spec.scale) =>
+				new LiveMotion().step(spec, { ...values, panX, scale }, 0).spec
+					.offset[0];
+			// One frame height across, whatever the kind or its Scale.
+			expect(at(1) - at(0)).toBeCloseTo(spec.scale, 9);
+			// Zooming doesn't move what the pan points at.
+			expect(at(1, spec.scale * 3) - at(0)).toBeCloseTo(spec.scale, 9);
 		}
 	});
 
@@ -447,5 +468,24 @@ describe("isAnimatedEffect", () => {
 		expect(isAnimatedEffect(own)).toBe(true);
 		own.enabled = false;
 		expect(isAnimatedEffect(own)).toBe(false);
+	});
+});
+
+describe("randomizeGenerator and pan", () => {
+	it("gives a linked pan a stretch of travel inside its slider", async () => {
+		const { randomizeGenerator } = await import("./live");
+		for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+			const [spec] = specsOf("gradient");
+			const own = generatorEffect(spec, "g");
+			own.volumeLinks = { panX: { min: -2, max: 2 } };
+			randomizeGenerator(own, seed);
+			const { min, max } = own.volumeLinks.panX;
+			expect(Math.abs(max - min)).toBeGreaterThan(0.1);
+			for (const end of [min, max]) {
+				expect(end).toBeGreaterThanOrEqual(-2);
+				expect(end).toBeLessThanOrEqual(2);
+			}
+			expect(Math.abs(own.values.panY as number)).toBeLessThanOrEqual(1);
+		}
 	});
 });
