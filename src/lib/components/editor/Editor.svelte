@@ -192,6 +192,7 @@
 	import { PoolPersistence } from "../../editor/pool-persistence.svelte";
 	import { ProjectOpener } from "../../editor/project-opener.svelte";
 	import { LayoutSettle } from "../../editor/layout-settle.svelte";
+	import { holdBootScreen } from "../../boot-screen";
 	import { SingleSong } from "../../editor/single-song.svelte";
 	import { ProjectSongs } from "../../editor/project-songs";
 	import {
@@ -3161,7 +3162,9 @@
 		{/snippet}
 
 		{#if opening}
-			<div class="opening-veil">{@render loadingOverlay()}</div>
+			<div class="opening-veil" use:holdBootScreen>
+				{@render loadingOverlay()}
+			</div>
 		{/if}
 
 		{#snippet noMediaOverlay()}

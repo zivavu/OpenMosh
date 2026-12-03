@@ -33,23 +33,358 @@
 			html {
 				background: #0a0a0c;
 			}
-			/* Padding, not margin: a margin collapses through body, which then jumps to the top once the app replaces this. */
 			body {
 				margin: 0;
 			}
+			/* For crawlers and screen readers; the loader is what shows. */
 			.boot {
+				position: absolute;
+				width: 1px;
+				height: 1px;
 				margin: 0;
-				padding-top: 40vh;
-				text-align: center;
-				font:
-					14px system-ui,
-					sans-serif;
-				color: #6e6e7a;
+				overflow: hidden;
+				clip-path: inset(50%);
+				white-space: nowrap;
 			}
-			.boot a {
-				color: inherit;
+
+			/* The loader: a sliced broadcast test card up from the first paint until
+			   the editor settles (lib/boot-screen.ts). The SVG paints once; only
+			   transform and opacity move so it stays compositor-only on slow CPUs. */
+			#boot {
+				position: fixed;
+				inset: 0;
+				z-index: 400;
+				display: none;
+				place-content: center;
+				overflow: hidden;
+				background: #0a0a0c;
+				transition: opacity 0.14s ease-out;
+			}
+			html.booting #boot {
+				display: grid;
+			}
+			#boot.gone {
+				opacity: 0;
+				pointer-events: none;
+			}
+
+			.boot-defs {
+				position: absolute;
+				width: 0;
+				height: 0;
+				overflow: hidden;
+				pointer-events: none;
+			}
+
+			.boot-card {
+				position: relative;
+				width: 240px;
+				height: 144px;
+				transition:
+					transform 0.14s cubic-bezier(0.6, 0, 0.9, 0.4),
+					opacity 0.12s ease-out;
+			}
+			#boot.gone .boot-card {
+				transform: scaleX(1.55) scaleY(0.02);
+				opacity: 0;
+			}
+			/* Static scanlines over the card only; never animated. */
+			.boot-card::after {
+				content: "";
+				position: absolute;
+				inset: 8px;
+				pointer-events: none;
+				background: repeating-linear-gradient(
+					0deg,
+					rgba(0, 0, 0, 0.28) 0 1px,
+					transparent 1px 3px
+				);
+			}
+
+			.boot-band {
+				display: block;
+				width: 240px;
+			}
+			.boot-band:nth-child(1) {
+				height: 28px;
+				animation:
+					boot-in-1 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+					boot-rip-1 0.64s steps(1, end) 0.15s infinite;
+			}
+			.boot-band:nth-child(2) {
+				height: 28px;
+				animation:
+					boot-in-2 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+					boot-rip-2 0.74s steps(1, end) 0.15s infinite;
+			}
+			.boot-band:nth-child(3) {
+				height: 30px;
+				animation:
+					boot-in-3 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+					boot-rip-3 0.52s steps(1, end) 0.15s infinite;
+			}
+			.boot-band:nth-child(4) {
+				height: 28px;
+				animation:
+					boot-in-4 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+					boot-rip-4 0.86s steps(1, end) 0.15s infinite;
+			}
+			.boot-band:nth-child(5) {
+				height: 30px;
+				animation:
+					boot-in-5 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+					boot-rip-5 0.68s steps(1, end) 0.15s infinite;
+			}
+
+			/* Chromatic ghosts that slam in with the bands and pop on tear beats. */
+			.boot-echo {
+				position: absolute;
+				inset: 0;
+				width: 240px;
+				height: 144px;
+				pointer-events: none;
+				opacity: 0;
+			}
+			.boot-echo-c {
+				color: #05d9e8;
+				animation:
+					boot-echo-in-c 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+					boot-echo-c 0.58s steps(1, end) 0.15s infinite;
+			}
+			.boot-echo-m {
+				color: #ff2a6d;
+				animation:
+					boot-echo-in-m 0.15s cubic-bezier(0.16, 1, 0.3, 1),
+					boot-echo-m 0.72s steps(1, end) 0.15s infinite;
+			}
+
+			@keyframes boot-in-1 {
+				from {
+					transform: translateX(-34px) scaleX(0.86);
+					opacity: 0.35;
+				}
+				to {
+					transform: none;
+					opacity: 1;
+				}
+			}
+			@keyframes boot-in-2 {
+				from {
+					transform: translateX(40px) scaleX(1.14);
+					opacity: 0.35;
+				}
+				to {
+					transform: none;
+					opacity: 1;
+				}
+			}
+			@keyframes boot-in-3 {
+				from {
+					transform: translateX(-22px) scaleX(1.24);
+					opacity: 0.45;
+				}
+				to {
+					transform: none;
+					opacity: 1;
+				}
+			}
+			@keyframes boot-in-4 {
+				from {
+					transform: translateX(30px) scaleX(0.84);
+					opacity: 0.35;
+				}
+				to {
+					transform: none;
+					opacity: 1;
+				}
+			}
+			@keyframes boot-in-5 {
+				from {
+					transform: translateX(-26px) scaleX(1.1);
+					opacity: 0.35;
+				}
+				to {
+					transform: none;
+					opacity: 1;
+				}
+			}
+
+			@keyframes boot-echo-in-c {
+				from {
+					transform: translate(-16px, -2px);
+					opacity: 0.65;
+				}
+				to {
+					transform: none;
+					opacity: 0;
+				}
+			}
+			@keyframes boot-echo-in-m {
+				from {
+					transform: translate(16px, 2px);
+					opacity: 0.65;
+				}
+				to {
+					transform: none;
+					opacity: 0;
+				}
+			}
+
+			@keyframes boot-rip-1 {
+				0%,
+				34%,
+				82% {
+					transform: none;
+				}
+				23% {
+					transform: translateX(11px) scaleX(1.06);
+				}
+				29% {
+					transform: translateX(-6px);
+				}
+				76% {
+					transform: translateX(-14px) scaleX(1.08);
+				}
+			}
+			@keyframes boot-rip-2 {
+				0%,
+				26%,
+				78% {
+					transform: none;
+					opacity: 1;
+				}
+				14% {
+					transform: translateX(-16px) scaleX(1.1);
+				}
+				21% {
+					transform: translateX(9px) scaleX(0.92);
+					opacity: 0.8;
+				}
+				71% {
+					transform: translateX(18px) scaleX(1.14);
+				}
+			}
+			@keyframes boot-rip-3 {
+				0%,
+				28%,
+				76% {
+					transform: none;
+				}
+				10% {
+					transform: translateX(18px) scaleX(1.16);
+				}
+				19% {
+					transform: translateX(-12px) scaleX(0.9);
+				}
+				68% {
+					transform: translateX(-20px) scaleX(1.18);
+				}
+			}
+			@keyframes boot-rip-4 {
+				0%,
+				24%,
+				72% {
+					transform: none;
+					opacity: 1;
+				}
+				12% {
+					transform: translateX(20px) scaleX(0.88);
+					opacity: 0.82;
+				}
+				19% {
+					transform: translateX(-9px) scaleX(1.08);
+				}
+				65% {
+					transform: translateX(-15px) scaleX(1.12);
+				}
+			}
+			@keyframes boot-rip-5 {
+				0%,
+				32%,
+				84% {
+					transform: none;
+				}
+				21% {
+					transform: translateX(-12px) scaleX(1.06);
+				}
+				27% {
+					transform: translateX(7px);
+				}
+				78% {
+					transform: translateX(14px) scaleX(0.94);
+				}
+			}
+
+			@keyframes boot-echo-c {
+				0%,
+				25%,
+				74% {
+					transform: none;
+					opacity: 0;
+				}
+				11% {
+					transform: translate(-11px, -2px);
+					opacity: 0.55;
+				}
+				18% {
+					transform: translate(8px, 1px);
+					opacity: 0.45;
+				}
+				67% {
+					transform: translate(-14px, 2px);
+					opacity: 0.5;
+				}
+			}
+			@keyframes boot-echo-m {
+				0%,
+				27%,
+				77% {
+					transform: none;
+					opacity: 0;
+				}
+				13% {
+					transform: translate(12px, 2px);
+					opacity: 0.55;
+				}
+				21% {
+					transform: translate(-9px, -1px);
+					opacity: 0.42;
+				}
+				70% {
+					transform: translate(15px, -2px);
+					opacity: 0.5;
+				}
 			}
 		</style>
+		<noscript>
+			<style>
+				#boot {
+					display: none;
+				}
+				.boot {
+					position: static;
+					width: auto;
+					height: auto;
+					padding-top: 40vh;
+					clip-path: none;
+					text-align: center;
+					font:
+						14px system-ui,
+						sans-serif;
+					color: #6e6e7a;
+				}
+				.boot a {
+					color: inherit;
+				}
+			</style>
+		</noscript>
+		<!-- Only a reload on an editor route waits on stored media; the home screen draws
+		     at once. The routes are lib/route.ts's. -->
+		<script>
+			if (/^#(editor|sequence|single|slideshow)(\/|$)/.test(location.hash)) {
+				document.documentElement.classList.add("booting");
+			}
+		</script>
 		<script type="application/ld+json">
 			{
 				"@context": "https://schema.org",
@@ -69,6 +404,234 @@
 		</script>
 	</head>
 	<body>
+		<div id="boot" aria-hidden="true">
+			<svg class="boot-defs" width="0" height="0" focusable="false">
+				<defs>
+					<g id="bm">
+						<rect
+							x="8"
+							y="8"
+							width="224"
+							height="128"
+							rx="2"
+							fill="#111116"
+							stroke="#2b2b36"
+							stroke-width="1"
+						/>
+						<line
+							x1="16"
+							y1="72"
+							x2="224"
+							y2="72"
+							stroke="#ffffff"
+							stroke-opacity="0.1"
+							stroke-width="1"
+						/>
+						<line
+							x1="120"
+							y1="16"
+							x2="120"
+							y2="128"
+							stroke="#ffffff"
+							stroke-opacity="0.1"
+							stroke-width="1"
+						/>
+						<line
+							x1="52"
+							y1="16"
+							x2="52"
+							y2="128"
+							stroke="#ffffff"
+							stroke-opacity="0.06"
+							stroke-width="1"
+						/>
+						<line
+							x1="188"
+							y1="16"
+							x2="188"
+							y2="128"
+							stroke="#ffffff"
+							stroke-opacity="0.06"
+							stroke-width="1"
+						/>
+						<line
+							x1="34"
+							y1="15"
+							x2="206"
+							y2="15"
+							stroke="#ececf0"
+							stroke-opacity="0.22"
+							stroke-width="1"
+							stroke-dasharray="1 7"
+						/>
+						<line
+							x1="34"
+							y1="129"
+							x2="206"
+							y2="129"
+							stroke="#ececf0"
+							stroke-opacity="0.22"
+							stroke-width="1"
+							stroke-dasharray="1 7"
+						/>
+						<path
+							d="M16 26 V16 H26 M214 16 H224 V26 M16 118 V128 H26 M214 128 H224 V118"
+							fill="none"
+							stroke="#ececf0"
+							stroke-width="2"
+						/>
+						<rect x="24" y="32" width="12" height="14" fill="#6ee7c0" />
+						<rect x="24" y="49" width="12" height="14" fill="#c6a2ea" />
+						<rect x="24" y="66" width="12" height="14" fill="#f0b568" />
+						<rect x="24" y="83" width="12" height="14" fill="#ff5f56" />
+						<rect x="24" y="100" width="12" height="10" fill="#05d9e8" />
+						<rect
+							x="38"
+							y="36"
+							width="18"
+							height="3"
+							fill="#6ee7c0"
+							fill-opacity="0.72"
+						/>
+						<rect
+							x="38"
+							y="88"
+							width="13"
+							height="3"
+							fill="#ff5f56"
+							fill-opacity="0.82"
+						/>
+						<circle
+							cx="117.5"
+							cy="72"
+							r="37"
+							fill="none"
+							stroke="#05d9e8"
+							stroke-width="2"
+							stroke-opacity="0.62"
+							stroke-dasharray="48 14 22 10"
+						/>
+						<circle
+							cx="122.5"
+							cy="72"
+							r="37"
+							fill="none"
+							stroke="#ff2a6d"
+							stroke-width="2"
+							stroke-opacity="0.62"
+							stroke-dasharray="36 18 28 12"
+						/>
+						<circle
+							cx="120"
+							cy="72"
+							r="47"
+							fill="none"
+							stroke="#ececf0"
+							stroke-opacity="0.28"
+							stroke-width="1"
+							stroke-dasharray="2 5"
+						/>
+						<circle
+							cx="120"
+							cy="72"
+							r="37"
+							fill="none"
+							stroke="#ececf0"
+							stroke-width="2.5"
+							stroke-dasharray="56 12 34 10 42 14"
+						/>
+						<circle
+							cx="120"
+							cy="72"
+							r="24"
+							fill="none"
+							stroke="#c6a2ea"
+							stroke-width="2"
+							stroke-dasharray="30 8 44 10"
+						/>
+						<circle
+							cx="120"
+							cy="72"
+							r="11"
+							fill="none"
+							stroke="#6ee7c0"
+							stroke-width="1.5"
+						/>
+						<circle cx="120" cy="72" r="3.5" fill="#ececf0" />
+						<line
+							x1="86"
+							y1="106"
+							x2="154"
+							y2="38"
+							stroke="#ececf0"
+							stroke-opacity="0.22"
+							stroke-width="1"
+						/>
+						<rect x="66" y="60" width="46" height="3.5" fill="#6ee7c0" />
+						<rect x="131" y="79" width="49" height="3.5" fill="#c6a2ea" />
+						<rect x="148" y="53" width="26" height="2.5" fill="#ff5f56" />
+						<rect x="195" y="32" width="20" height="3" fill="#ececf0" />
+						<rect
+							x="195"
+							y="39"
+							width="13"
+							height="3"
+							fill="#ececf0"
+							fill-opacity="0.55"
+						/>
+						<rect x="195" y="46" width="20" height="3" fill="#c6a2ea" />
+						<rect
+							x="195"
+							y="53"
+							width="8"
+							height="3"
+							fill="#ececf0"
+							fill-opacity="0.35"
+						/>
+						<rect x="195" y="86" width="7" height="7" fill="#ececf0" />
+						<rect x="204" y="86" width="7" height="7" fill="#2b2b36" />
+						<rect x="204" y="95" width="7" height="7" fill="#6ee7c0" />
+						<rect x="195" y="103" width="7" height="7" fill="#ff2a6d" />
+						<rect x="204" y="103" width="11" height="7" fill="#c6a2ea" />
+					</g>
+					<g id="bm-echo" fill="none" stroke="currentColor">
+						<path
+							d="M16 26 V16 H26 M214 16 H224 V26 M16 118 V128 H26 M214 128 H224 V118"
+							stroke-width="2"
+						/>
+						<circle
+							cx="120"
+							cy="72"
+							r="37"
+							stroke-width="2.5"
+							stroke-dasharray="56 12 34 10 42 14"
+						/>
+						<circle
+							cx="120"
+							cy="72"
+							r="24"
+							stroke-width="2"
+							stroke-dasharray="30 8 44 10"
+						/>
+						<line x1="66" y1="62" x2="112" y2="62" stroke-width="3.5" />
+						<line x1="131" y1="81" x2="180" y2="81" stroke-width="3.5" />
+					</g>
+				</defs>
+			</svg>
+			<div class="boot-card">
+				<svg class="boot-band" viewBox="0 0 240 28"><use href="#bm" /></svg>
+				<svg class="boot-band" viewBox="0 28 240 28"><use href="#bm" /></svg>
+				<svg class="boot-band" viewBox="0 56 240 30"><use href="#bm" /></svg>
+				<svg class="boot-band" viewBox="0 86 240 28"><use href="#bm" /></svg>
+				<svg class="boot-band" viewBox="0 114 240 30"><use href="#bm" /></svg>
+				<svg class="boot-echo boot-echo-c" viewBox="0 0 240 144">
+					<use href="#bm-echo" />
+				</svg>
+				<svg class="boot-echo boot-echo-m" viewBox="0 0 240 144">
+					<use href="#bm-echo" />
+				</svg>
+			</div>
+		</div>
 		<div id="app">
 			<p class="boot">
 				Glitch art in your browser. <a href="/about">About OpenMosh</a>
