@@ -10,6 +10,7 @@
 	import OpeningCard from "./lib/components/ui/OpeningCard.svelte";
 	import AppError from "./lib/components/ui/AppError.svelte";
 	import { lazy } from "./lib/lazy";
+	import { holdBootScreen, releaseBootScreen } from "./lib/boot-screen";
 
 	import { GlRenderer } from "./lib/gl/renderer";
 	import { openSavedSequence } from "./lib/editor/saved-sequences";
@@ -508,6 +509,8 @@
 		scheduleWarm();
 		prefetchEditors();
 		void probeCapabilities();
+		// Once this mount's holds are in: with none, the loader goes now.
+		queueMicrotask(releaseBootScreen);
 		if (view !== "upload" && !editorOpen()) {
 			// Downloaded alongside the stored media rather than after it.
 			void (view === "slideshow" ? loadSlideshowEditor() : loadEditor()).catch(
@@ -523,6 +526,11 @@
 	});
 </script>
 
+<!-- Keeps index.html's loader up, so a reload isn't a blank screen before the editor. -->
+{#snippet booting()}
+	<div class="restoring" use:holdBootScreen></div>
+{/snippet}
+
 {#snippet loadFailed(err: unknown)}
 	<AppError
 		title="Couldn't load the editor"
@@ -533,7 +541,9 @@
 
 <svelte:boundary onerror={(err) => console.error(err)}>
 	{#if view === "slideshow" && slideshowOpen()}
-		{#await loadSlideshowEditor() then SlideshowEditor}
+		{#await loadSlideshowEditor()}
+			{@render booting()}
+		{:then SlideshowEditor}
 			{#key sessionKey}
 				<SlideshowEditor
 					initialFiles={slideshowFiles}
@@ -557,7 +567,9 @@
 			{@render loadFailed(err)}
 		{/await}
 	{:else if view === "sequence" && sequenceOpen()}
-		{#await loadEditor() then Editor}
+		{#await loadEditor()}
+			{@render booting()}
+		{:then Editor}
 			<!-- Keyed: another project is a fresh editor, not this one's state reseeded. -->
 			{#key sequenceProjectKey}
 				<Editor
@@ -588,7 +600,9 @@
 			{@render loadFailed(err)}
 		{/await}
 	{:else if view === "single" && file}
-		{#await loadEditor() then Editor}
+		{#await loadEditor()}
+			{@render booting()}
+		{:then Editor}
 			{#key sessionKey}
 				<Editor
 					{file}
@@ -614,8 +628,8 @@
 			{@render loadFailed(err)}
 		{/await}
 	{:else if restoring}
-		<!-- Blank rather than the upload screen, which would flash up and go. -->
-		<div class="restoring"></div>
+		<!-- Rather than the upload screen, which would flash up and go. -->
+		{@render booting()}
 	{:else}
 		<UploadScreen
 			onfile={async (f: File) => {
