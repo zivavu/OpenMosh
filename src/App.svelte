@@ -508,7 +508,13 @@
 		scheduleWarm();
 		prefetchEditors();
 		void probeCapabilities();
-		if (view !== "upload" && !editorOpen()) void restoreLastOpened();
+		if (view !== "upload" && !editorOpen()) {
+			// Downloaded alongside the stored media rather than after it.
+			void (view === "slideshow" ? loadSlideshowEditor() : loadEditor()).catch(
+				() => {},
+			);
+			void restoreLastOpened();
+		}
 
 		return () => {
 			cancelWarm();
