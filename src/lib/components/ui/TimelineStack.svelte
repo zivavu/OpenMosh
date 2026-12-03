@@ -11,6 +11,7 @@
 	import { untrack, type Snippet } from "svelte";
 	import DragReadout from "../timeline/DragReadout.svelte";
 	import { formatTime, formatTimeMs } from "../../audio/audio-utils";
+	import { PlayheadMotion } from "../../timeline/playhead-motion";
 	import {
 		setTimelineStack,
 		TimelineStackState,
@@ -202,6 +203,24 @@
 
 	// Owned by the stack rather than the lanes: the playhead is drawn once over the lot.
 	let scrubbing = $state(false);
+
+	let markerWidth = $state(0);
+	const playheadMotion = new PlayheadMotion();
+	$effect(() => {
+		if (!playheadVisible || markerWidth <= 1) return;
+		const span = markerWidth - 1;
+		const toX = (pct: number) => (pct / 100) * span;
+		// Zoomed and following, the view slides under a playhead that stays put.
+		const moving =
+			!scrubbing &&
+			!(stack.followPlayhead && vp.isZoomed) &&
+			vp.viewDuration > 0;
+		playheadMotion.place({
+			x: toX(playheadPct),
+			speed: moving ? span / vp.viewDuration : 0,
+			endX: toX(vp.toPct(trackDuration)),
+		});
+	});
 	let staticDragging = $state(false);
 
 	// Ctrl-click splits or creates a clip, so the grab handles fall through while held.
@@ -493,14 +512,13 @@
 			<!-- A source in the air falls through the grab handles, so a drop doesn't land on nothing. -->
 			<div
 				class="tl-playhead-layer"
+				bind:clientWidth={markerWidth}
 				class:source-drag={draggedSourceId() !== null ||
 					draggedTrackId() !== null}
 				class:fall-through={modifierHeld}
 			>
 				{#if playheadVisible}
-					<!-- Full-width and moved by transform rather than `left`: a percentage
-					     translate is of this element's own width. -->
-					<div class="tl-playhead" style="transform: {markerX(playheadPct)}">
+					<div class="tl-playhead" {@attach playheadMotion.attach}>
 						<div class="tl-playhead-line"></div>
 						{#if onSeek}
 							<!-- The only part of the overlay that takes pointer events, and narrow. -->
@@ -1129,7 +1147,7 @@
 		top: 0;
 		bottom: 0;
 		left: 0;
-		width: 100%;
+		width: 0;
 		will-change: transform;
 	}
 
