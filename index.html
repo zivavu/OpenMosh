@@ -29,6 +29,22 @@
 			content="OpenMosh in glitched chrome lettering"
 		/>
 		<meta name="twitter:card" content="summary_large_image" />
+		<style>
+			html {
+				background: #0a0a0c;
+			}
+			.boot {
+				margin: 40vh 0 0;
+				text-align: center;
+				font:
+					14px system-ui,
+					sans-serif;
+				color: #6e6e7a;
+			}
+			.boot a {
+				color: inherit;
+			}
+		</style>
 		<script type="application/ld+json">
 			{
 				"@context": "https://schema.org",
@@ -48,7 +64,11 @@
 		</script>
 	</head>
 	<body>
-		<div id="app"></div>
+		<div id="app">
+			<p class="boot">
+				Glitch art in your browser. <a href="/about">About OpenMosh</a>
+			</p>
+		</div>
 		<script type="module" src="/src/main.ts"></script>
 	</body>
 </html>

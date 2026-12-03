@@ -65,6 +65,7 @@ if (import.meta.env.PROD && "serviceWorker" in navigator) {
 
 applyUiPrefs();
 
-mount(App, {
-	target: document.getElementById("app")!,
-});
+// The page's static fallback holds a crawlable link to /about.
+const target = document.getElementById("app")!;
+target.replaceChildren();
+mount(App, { target });
