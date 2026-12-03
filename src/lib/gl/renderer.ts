@@ -62,7 +62,9 @@ import { ShaderSpecPass } from "../generators/render";
 import {
 	isGeneratorEffect,
 	LiveMotion,
+	liveKind,
 	liveValues,
+	type LiveKind,
 	type LiveSpec,
 } from "../generators/live";
 import { fitTextureSize } from "./preview-size";
@@ -125,10 +127,23 @@ interface LiveLayer {
 	fbo: WebGLFramebuffer | null;
 	sig: string;
 	motion: LiveMotion;
+	/** Seconds of clock since it last stepped, held while a redraw waits. */
+	pending: number;
 }
 
-/** Supersampling for a live generator, under the 3× a still gets: it redraws per frame. */
+export type GeneratorQuality = "full" | "preview" | "light";
+
+/** Supersampling for a live generator in a file, under the 3× a still gets. */
 const LIVE_GENERATOR_AA = 2;
+/** The lighter preview's resolution, by kind: soft fields hold up at half size; rings'
+ * fine lines don't. */
+const LIGHT_GENERATOR_SCALE: Record<LiveKind, number> = {
+	gradient: 0.5,
+	plasma: 0.5,
+	rings: 1,
+};
+/** A capped preview redraws a live generator at most this often. */
+const GENERATOR_FRAME = 1 / 60;
 
 /** Framebuffer statuses already reported, so a broken target logs once. */
 const reportedFBOStatuses = new Set<number>();
@@ -519,14 +534,18 @@ export class GlRenderer {
 	private specPass: ShaderSpecPass | null = null;
 	/** Single mode's source when it's a live generator: drawn onto the source texture
 	 * before the chain runs, from the chain's own generator settings. */
-	private liveSource: {
-		spec: LiveSpec;
-		fbo: WebGLFramebuffer | null;
-		/** The source texture `fbo` draws into; a new one needs a new target. */
-		tex: WebGLTexture | null;
-		sig: string;
-		motion: LiveMotion;
-	} | null = null;
+	private liveSource:
+		| (LiveLayer & {
+				/** The source texture `fbo` draws into; a new one needs a new target. */
+				tex: WebGLTexture | null;
+		  })
+		| null = null;
+	/** How live generators draw: "full" supersamples them, for a file; the preview
+	 * draws them at 1×, or "light" under that (the "Optimize live generators"
+	 * setting). Export and saved frames set "full". */
+	generatorQuality: GeneratorQuality = "full";
+	/** A preview shortcut: live generators redraw at most 60 times a second. */
+	capGeneratorRate = false;
 	/** Per-source edits, keyed by source id. See setSourceEdits. */
 	private sourceEdits = new Map<string, SourceEdit>();
 	/** Per-source media length, keyed by source id. See setSourceDurations. */
@@ -1300,6 +1319,7 @@ export class GlRenderer {
 				fbo: null,
 				sig: "",
 				motion: new LiveMotion(),
+				pending: 0,
 			});
 		}
 		this.layerEntry(key);
@@ -1310,7 +1330,14 @@ export class GlRenderer {
 		if (this.liveSource?.spec === spec) return;
 		if (this.liveSource?.fbo) this.gl.deleteFramebuffer(this.liveSource.fbo);
 		this.liveSource = spec
-			? { spec, fbo: null, tex: null, sig: "", motion: new LiveMotion() }
+			? {
+					spec,
+					fbo: null,
+					tex: null,
+					sig: "",
+					motion: new LiveMotion(),
+					pending: 0,
+				}
 			: null;
 	}
 
@@ -1329,19 +1356,50 @@ export class GlRenderer {
 			live.sig = "";
 		}
 		if (!live.fbo) return;
+		this.paintLive(live, live.fbo, w, h, effects, safeDt, false);
+	}
+
+	/** Steps a live generator and draws it into `fbo` when what it shows changed.
+	 * `fresh` is a target with nothing of it yet. False when it couldn't draw. */
+	private paintLive(
+		live: LiveLayer,
+		fbo: WebGLFramebuffer,
+		w: number,
+		h: number,
+		effects: EffectInstance[],
+		safeDt: number,
+		fresh: boolean,
+	): "held" | "drawn" | false {
+		live.pending += safeDt;
+		// Only while the clock runs: a paused preview redraws on an edit, at once.
+		const waiting =
+			this.capGeneratorRate &&
+			safeDt > 0 &&
+			!fresh &&
+			live.sig !== "" &&
+			live.pending < GENERATOR_FRAME - 1e-6;
+		if (waiting) return "held";
 		const values = liveValues(live.spec, effects);
-		const { spec, motion } = live.motion.step(live.spec, values, safeDt);
-		const sig = `${w}x${h} ${JSON.stringify(motion)} ${JSON.stringify(spec)}`;
-		if (sig === live.sig) return;
+		const { spec, motion } = live.motion.step(live.spec, values, live.pending);
+		live.pending = 0;
+		const aa =
+			this.generatorQuality === "light"
+				? LIGHT_GENERATOR_SCALE[liveKind(spec)!]
+				: this.generatorQuality === "preview"
+					? 1
+					: LIVE_GENERATOR_AA;
+		const sig = `${w}x${h}@${aa} ${JSON.stringify(motion)} ${JSON.stringify(spec)}`;
+		if (!fresh && sig === live.sig) return "held";
 		try {
 			this.specPass ??= new ShaderSpecPass(this.gl);
 		} catch (err) {
 			console.warn("Live generator shaders failed to link", err);
-			return;
+			return false;
 		}
-		this.specPass.draw(spec, w, h, live.fbo, LIVE_GENERATOR_AA, motion);
+		this.specPass.draw(spec, w, h, fbo, aa, motion);
 		this.gl.bindVertexArray(this.quadVAO);
 		live.sig = sig;
+		return "drawn";
 	}
 
 	/** Release a lane's frame: its source was cleared, or the lane is gone. */
@@ -3280,26 +3338,23 @@ export class GlRenderer {
 		const w = this.imgW;
 		const h = this.imgH;
 		if (w <= 0 || h <= 0) return false;
-		const values = liveValues(live.spec, effects);
-		const { spec, motion } = live.motion.step(live.spec, values, safeDt);
-		const sig = `${w}x${h} ${JSON.stringify(motion)} ${JSON.stringify(spec)}`;
 		const held = this.mediaLayerTextures.get(key);
-		if (sig === live.sig && held?.w === w && held.h === h) return true;
-		const entry = this.sizedLayer(key, w, h);
+		const fresh = !(held?.w === w && held.h === h);
+		const entry = fresh ? this.sizedLayer(key, w, h) : held;
 		if (!entry) return false;
 		live.fbo ??= this.createRenderTarget(entry.tex);
 		if (!live.fbo) return false;
-		try {
-			this.specPass ??= new ShaderSpecPass(this.gl);
-		} catch (err) {
-			console.warn("Live generator shaders failed to link", err);
-			return false;
-		}
-		this.specPass.draw(spec, w, h, live.fbo, LIVE_GENERATOR_AA, motion);
-		this.gl.bindVertexArray(this.quadVAO);
-		this.mipmapLayer(entry.tex);
-		live.sig = sig;
-		return true;
+		const painted = this.paintLive(
+			live,
+			live.fbo,
+			w,
+			h,
+			effects,
+			safeDt,
+			fresh,
+		);
+		if (painted === "drawn") this.mipmapLayer(entry.tex);
+		return painted !== false;
 	}
 
 	/** A generated lane's texture, reallocated when its size changed. */

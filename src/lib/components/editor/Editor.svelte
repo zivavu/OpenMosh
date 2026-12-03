@@ -2070,9 +2070,13 @@
 			if (!glCanvasRef?.drawNow(time, !recordingState.recording))
 				r.render(renderedEffects, time);
 		};
+		// A saved frame gets live generators in full, like an export.
+		const { generatorQuality } = r;
+		r.generatorQuality = "full";
 		if (needsResize) r.resize(resizeWidth, resizeHeight);
 		draw();
 		capture(() => {
+			r.generatorQuality = generatorQuality;
 			if (needsResize) {
 				r.resize(prevW, prevH);
 				draw();

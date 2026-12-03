@@ -15,6 +15,10 @@ let previewProxies = $state<boolean>(
 	loadSettings().previewProxies ?? DEFAULT_SETTINGS.previewProxies,
 );
 
+let optimizeGenerators = $state<boolean>(
+	loadSettings().optimizeGenerators ?? DEFAULT_SETTINGS.optimizeGenerators,
+);
+
 let showSpectrum = $state<boolean>(
 	loadSettings().showSpectrum ?? DEFAULT_SETTINGS.showSpectrum,
 );
@@ -69,6 +73,13 @@ export const uiPrefs = {
 	set previewProxies(on: boolean) {
 		previewProxies = on;
 		updateSettings({ previewProxies: on });
+	},
+	get optimizeGenerators(): boolean {
+		return optimizeGenerators;
+	},
+	set optimizeGenerators(on: boolean) {
+		optimizeGenerators = on;
+		updateSettings({ optimizeGenerators: on });
 	},
 	get showSpectrum(): boolean {
 		return showSpectrum;

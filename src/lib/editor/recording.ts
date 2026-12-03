@@ -331,6 +331,10 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 		) => renderer.render([], time, textLayers, fxLayers, mediaLayers);
 	};
 
+	// A file gets every frame of a live generator, in full.
+	const { generatorQuality, capGeneratorRate } = renderer;
+	renderer.generatorQuality = "full";
+	renderer.capGeneratorRate = false;
 	try {
 		// Keyed by lane, matching how the preview driver holds its decoders.
 		const laneSources = new Map<string, string[]>();
@@ -433,6 +437,8 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 		});
 		downloadBlob(blob, container, ctx.title);
 	} finally {
+		renderer.generatorQuality = generatorQuality;
+		renderer.capGeneratorRate = capGeneratorRate;
 		// Stops mediabunny's pre-decode pipeline and closes its decoder on abort/error.
 		// Not awaited: a cancel can leave a read pending, and return() queues behind it.
 		void videoFrames?.return().catch(() => {});

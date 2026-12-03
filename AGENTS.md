@@ -147,6 +147,9 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
   panel shows one made from the spec, and the renderer draws the spec as generated. Presets
   leave it out. Single mode draws a live source onto the source texture from its main
   chain's `gen-*` effect (`setLiveSource`). Cut-list slides and slideshow mode stay on the PNG.
+  The preview draws them at 1×, or lighter with the "Optimize live generators" setting
+  (half size for soft kinds), and redraws them at most 60 times a second; export and saved
+  frames supersample them 2× and draw every frame (`generatorQuality`, `capGeneratorRate`).
 - The upload demo is one layer: a fresh mixed batch from the image generators
   (`lib/demo/demo-sources.ts`), each cut moshed with one rolled chain and blended into the next
   by a transition. They replaced hand-drawn canvas posters. I tried moshed 3D and layered 2D
