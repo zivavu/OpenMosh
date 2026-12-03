@@ -50,3 +50,16 @@ describe("the Mask's Image shape", () => {
 		}
 	});
 });
+
+describe("isParamVisible's reads", () => {
+	it("never reads a linked value, which the music rewrites every frame", () => {
+		const values = new Proxy({ spin: 0, other: 1 } as Record<string, number>, {
+			get(target, key: string) {
+				if (key === "spin") throw new Error("read the linked value");
+				return target[key];
+			},
+		});
+		const volumeLinks = { spin: { min: 0, max: 70 } };
+		expect(isParamVisible(axis, { values, volumeLinks })).toBe(true);
+	});
+});

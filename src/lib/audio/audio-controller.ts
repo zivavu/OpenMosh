@@ -4,6 +4,7 @@ import {
 	type AudioLinkGroup,
 } from "./audio-utils";
 import { onFrame } from "../frame-loop";
+import { showLinkedValues } from "./link-display.svelte";
 import { FFT_SIZE, SPECTRUM_MAX_DB, SPECTRUM_MIN_DB } from "./offline-audio";
 
 export { applyVolumeLinksToEffects as applyVolumeLinksTick } from "./audio-utils";
@@ -181,7 +182,7 @@ export function startLinkTick({
 	const fftSize = analyser.fftSize;
 	let wasPaused = false;
 	let lastTick = performance.now();
-	const applyAll = (level: number, dt: number) => {
+	const applyAll = (level: number, dt: number, settle = false) => {
 		for (const group of getLinkGroups()) {
 			applyVolumeLinksToEffects(
 				group.effects,
@@ -194,6 +195,7 @@ export function startLinkTick({
 				group.scope,
 			);
 		}
+		showLinkedValues(performance.now(), settle);
 	};
 	const tick = () => {
 		const now = performance.now();
@@ -206,7 +208,7 @@ export function startLinkTick({
 				onLevel(0);
 				frequencyData?.fill(0);
 				// Envelopes survive a pause; re-learning would cost dead seconds.
-				applyAll(0, dt);
+				applyAll(0, dt, true);
 			}
 			return;
 		}
@@ -227,6 +229,6 @@ export function startLinkTick({
 		if (wasPaused) return;
 		onLevel(0);
 		frequencyData?.fill(0);
-		applyAll(0, (performance.now() - lastTick) / 1000);
+		applyAll(0, (performance.now() - lastTick) / 1000, true);
 	};
 }

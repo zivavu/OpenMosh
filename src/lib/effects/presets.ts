@@ -11,6 +11,7 @@ import { getDefinition, hydrateLinks, hydrateValues } from "./hydrate";
 import { reportRemovedEffect } from "./load-report";
 import { STARTER_PRESETS } from "./starter-presets";
 import { isGeneratorEffect } from "../generators/live";
+import { unlinkedValues } from "./visibility";
 import { readJson, readRaw, writeJson, writeRaw } from "../storage";
 import { records } from "../records";
 
@@ -94,8 +95,7 @@ export function presetChainKey(effects: EffectInstance[]): string {
 		effects
 			.filter((e) => e.enabled)
 			.map((e) => {
-				const values = { ...e.values };
-				for (const key of Object.keys(e.volumeLinks ?? {})) delete values[key];
+				const values = unlinkedValues(e);
 				for (const key of Object.keys(e.keys ?? {})) delete values[key];
 				for (const key of Object.keys(e.keyLinks ?? {})) delete values[key];
 				return [e.defId, values, e.volumeLinks, e.keys, e.keyLinks];

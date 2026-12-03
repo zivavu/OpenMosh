@@ -36,6 +36,8 @@
 
 	let canvasEl = $state<HTMLCanvasElement | undefined>(undefined);
 
+	const DRAW_INTERVAL_MS = 1000 / 60;
+
 	// Capped at 16 kHz like the presets; above it is MP3/AAC lowpass dead zone.
 	const AXIS_MIN_HZ = FREQ_PRESETS.full.min;
 	const AXIS_MAX_HZ = FREQ_PRESETS.full.max;
@@ -106,6 +108,8 @@
 		function draw() {
 			if (!canvas || !ctx) return;
 			const now = performance.now();
+			// Slack so a 60 Hz display, whose frames jitter around the interval, skips none.
+			if (now - lastFrame < DRAW_INTERVAL_MS - 2) return;
 			const dt = Math.min((now - lastFrame) / 1000, 0.25);
 			lastFrame = now;
 			const { attack, release } = followerTaus(response.smoothing);
