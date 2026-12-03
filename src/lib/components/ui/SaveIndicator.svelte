@@ -93,6 +93,12 @@
 			<span class="label" in:fade={{ duration: 180 }}>{view.label}</span>
 		{/key}
 	</span>
+{:else if action}
+	<!-- The word's room, so the first save doesn't push the rest of the bar along. -->
+	<span class="save-indicator readout reserved" aria-hidden="true">
+		<SaveGlyph saving={false} />
+		<span class="label"></span>
+	</span>
 {/if}
 {#if view || action}
 	<div class="bar-sep"></div>
@@ -116,6 +122,10 @@
 	/* Wide enough for "Saving…", so the bar doesn't shift on every save. */
 	.label {
 		min-width: 9ch;
+	}
+
+	.save-indicator.reserved {
+		visibility: hidden;
 	}
 
 	.save-indicator.warn {

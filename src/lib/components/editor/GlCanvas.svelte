@@ -879,6 +879,12 @@
 		{ hx: -1, hy: 0, cursor: "ew-resize" },
 	];
 	let imageReady = $state(false);
+	/** Off until the first frame has its real size: the canvas would show at a stand-in
+	 * size first and jump. Hidden under the opaque overlay changes nothing on screen. */
+	let canvasShown = $state(false);
+	$effect(() => {
+		if (imageReady && renderSize && !overlay) canvasShown = true;
+	});
 	let error: string | null = $state(null);
 
 	// Displayed preview size in device pixels; the renderer fits the output aspect into it.
@@ -1565,6 +1571,7 @@
 	class="preview-area"
 	bind:this={previewArea}
 	class:source-over={sourceOver}
+	class:canvas-pending={!canvasShown}
 	style:cursor={hoverCursor || null}
 	ondragover={sourceDragOver}
 	ondragleave={sourceDragLeave}
@@ -1699,6 +1706,10 @@
 	.preview-area.source-over :global(.preview-canvas) {
 		outline: 2px solid var(--live);
 		outline-offset: -2px;
+	}
+
+	.preview-area.canvas-pending :global(.preview-canvas) {
+		visibility: hidden;
 	}
 
 	/* :global: the pre-warmed canvas is moved in via the DOM, so it never gets scoped. */

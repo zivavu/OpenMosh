@@ -191,6 +191,7 @@
 	import { TimelinePersistence } from "../../editor/timeline-persistence.svelte";
 	import { PoolPersistence } from "../../editor/pool-persistence.svelte";
 	import { ProjectOpener } from "../../editor/project-opener.svelte";
+	import { LayoutSettle } from "../../editor/layout-settle.svelte";
 	import { SingleSong } from "../../editor/single-song.svelte";
 	import { ProjectSongs } from "../../editor/project-songs";
 	import {
@@ -2653,10 +2654,19 @@
 		if (!sourceId) sourceInput?.click();
 	}
 
-	/** The rail is the media pool: sequence mode's layers draw from it. */
-	let showSourceRail = $derived(
-		isSequenceMode && !sequenceGridOpen && sequenceSources.length > 0,
+	/** The rail is the media pool: sequence mode's layers draw from it. Shown empty too,
+	 * so the first source to land doesn't push the preview up. */
+	let showSourceRail = $derived(isSequenceMode && !sequenceGridOpen);
+	/** Until the timeline, song and media are in, the stack, bars and preview would pop in
+	 * and resize each other in view; the body waits hidden instead. */
+	const layoutSettle = new LayoutSettle(() =>
+		isSequenceMode
+			? !opener.restored
+			: (!!initialAudioFile && !audio.trackFile) ||
+				(!!audio.trackFile && audio.durationFile !== audio.trackFile) ||
+				(isVideo && singleVideo.duration <= 0),
 	);
+	let opening = $derived(!layoutSettle.settled);
 
 	let selectedAudioClipId = $state<string | null>(null);
 	let selectedAudioClipIds = $state<string[]>([]);
@@ -3066,6 +3076,7 @@
 	/>
 	<div
 		class="main-area"
+		class:opening
 		bind:this={timelineSplit.mainAreaEl}
 		style="--tl-vscroll: {timelineSplit.laneScrollbar}px"
 	>
@@ -3148,6 +3159,10 @@
 				{/if}
 			</div>
 		{/snippet}
+
+		{#if opening}
+			<div class="opening-veil">{@render loadingOverlay()}</div>
+		{/if}
 
 		{#snippet noMediaOverlay()}
 			<EmptyMediaState
@@ -4143,6 +4158,20 @@
 		flex-direction: column;
 		position: relative;
 		min-width: 0;
+	}
+
+	/* Laid out but unpainted, so nothing under the top bar shifts while it settles. */
+	.main-area.opening > :global(:not(.top-bar, .opening-veil)) {
+		visibility: hidden;
+	}
+
+	.opening-veil {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		pointer-events: none;
 	}
 
 	/* The extra pixel up top pays for the bottom border, which sits below the padding. */

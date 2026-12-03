@@ -69,6 +69,8 @@ export class ProjectOpener {
 
 	/** The project knows its length; nothing saves before. */
 	ready = $state(false);
+	/** Its timeline and length are in, so the layout won't move; the song may still load. */
+	restored = $state(false);
 
 	constructor(host: ProjectOpenerHost) {
 		this.#host = host;
@@ -117,6 +119,7 @@ export class ProjectOpener {
 		const stillOpen = () => host.storeKey() === storeKey;
 		timelines.loadedKey = null;
 		this.ready = false;
+		this.restored = false;
 		// Pending from the start, so the bar can't say Saved before the name is stored.
 		const unnamed = key.startsWith("proj-") && !readProjectNames()[key];
 		if (unnamed) saves.schedule("name");
@@ -125,6 +128,7 @@ export class ProjectOpener {
 			saved = await timelines.load(key);
 		} catch (e) {
 			if (unnamed) saves.drop("name");
+			this.restored = true;
 			throw e;
 		}
 		const naming =
@@ -133,7 +137,10 @@ export class ProjectOpener {
 		if (!stillOpen()) return;
 		timelines.loadedKey = storeKey;
 		// Not ready, so nothing of it is seeded or saved over.
-		if (timelines.isHeld(storeKey)) return;
+		if (timelines.isHeld(storeKey)) {
+			this.restored = true;
+			return;
+		}
 		if (saved === null) {
 			// Named after its song, else what it was opened with, until the user names it.
 			if (naming) {
@@ -174,6 +181,7 @@ export class ProjectOpener {
 			mixer.spanStart = saved.span.start;
 			mixer.spanEnd = saved.span.end;
 		}
+		this.restored = true;
 		if (saved.song !== undefined && saved.song !== host.currentTrackId()) {
 			await host.loadSong(saved.song);
 		}
@@ -210,6 +218,7 @@ export class ProjectOpener {
 		});
 		host.resetHistories();
 		host.spanHistory.reset();
+		this.restored = true;
 		this.ready = true;
 	}
 }
