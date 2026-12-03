@@ -204,6 +204,20 @@
 	// Owned by the stack rather than the lanes: the playhead is drawn once over the lot.
 	let scrubbing = $state(false);
 
+	/** The clock's text changes lay the page out again, so playback updates it at a
+	 * readable rate rather than every frame; anything else shows at once. */
+	const CLOCK_INTERVAL_MS = 1000 / 30;
+	let clockTime = $state(untrack(() => currentTime));
+	let clockShownAt = 0;
+	$effect(() => {
+		const t = currentTime;
+		const now = performance.now();
+		if (isPlaying && !scrubbing && now - clockShownAt < CLOCK_INTERVAL_MS)
+			return;
+		clockShownAt = now;
+		clockTime = t;
+	});
+
 	let markerWidth = $state(0);
 	const playheadMotion = new PlayheadMotion();
 	$effect(() => {
@@ -402,8 +416,8 @@
 		{/if}
 		<!-- Split so the milliseconds, which change every frame, read as subordinate. -->
 		<span class="tl-clock">
-			{formatTime(currentTime)}<span class="tl-clock-ms"
-				>{formatTimeMs(currentTime).slice(-4)}</span
+			{formatTime(clockTime)}<span class="tl-clock-ms"
+				>{formatTimeMs(clockTime).slice(-4)}</span
 			>
 		</span>
 
