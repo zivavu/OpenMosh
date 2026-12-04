@@ -25,6 +25,29 @@ export interface StoredSequenceProxy {
 	build?: number;
 }
 
+/** What adding a file worked out about it, so reopening skips the decode. Keyed by
+ * its source's id. */
+export interface StoredMediaProbe {
+	id: string;
+	/** See PROBE_BUILD; another build is ignored. */
+	build: number;
+	addedAt: number;
+	width: number;
+	height: number;
+	/** Videos only; 0 for images. */
+	duration: number;
+	/** The chip's picture. */
+	thumb: Blob | null;
+	/** Videos only, once every frame is decoded. */
+	filmstrip?: Blob[];
+}
+
+/** A probe as the registry hands it over; storage stamps the rest. */
+export type MediaProbe = Omit<StoredMediaProbe, "build" | "addedAt">;
+
+/** Bump when a probe's thumbnail or filmstrip would come out differently. */
+const PROBE_BUILD = 1;
+
 export interface StoredMediaPool {
 	key: string;
 	sourceIds: string[];
@@ -66,7 +89,8 @@ const POOL_STORE = "pools";
 const SESSION_STORE = "sessions";
 const TIMELINE_STORE = "timelines";
 const PROXY_STORE = "proxies";
-const DB_VERSION = 5;
+const PROBE_STORE = "probes";
+const DB_VERSION = 6;
 /** Timelines nothing keeps (a video opened once in single mode) kept up to this many. */
 const MAX_UNREFERENCED_TIMELINES = 8;
 /** Fresh files land here until the pool save catches up, kept up to this many. */
@@ -91,6 +115,7 @@ const REQUIRED_STORES = [
 	SESSION_STORE,
 	TIMELINE_STORE,
 	PROXY_STORE,
+	PROBE_STORE,
 ];
 
 function hasAllStores(db: IDBDatabase): boolean {
@@ -122,6 +147,9 @@ function openAt(version?: number): Promise<IDBDatabase> {
 			}
 			if (!db.objectStoreNames.contains(PROXY_STORE)) {
 				db.createObjectStore(PROXY_STORE, { keyPath: "id" });
+			}
+			if (!db.objectStoreNames.contains(PROBE_STORE)) {
+				db.createObjectStore(PROBE_STORE, { keyPath: "id" });
 			}
 		};
 		req.onsuccess = () => resolve(req.result);
@@ -273,6 +301,55 @@ export function deleteSequenceProxy(id: string): Promise<void> {
 	});
 }
 
+/** The stored probes for these ids; a miss, or storage that won't read, is left out. */
+export async function getMediaProbes(
+	ids: readonly string[],
+): Promise<Map<string, StoredMediaProbe>> {
+	const found = new Map<string, StoredMediaProbe>();
+	if (ids.length === 0) return found;
+	try {
+		const db = await openDb();
+		const entries = await transact(db, PROBE_STORE, "readonly", (tx) => {
+			const store = tx.objectStore(PROBE_STORE);
+			return Promise.all(
+				ids.map((id) =>
+					request(store.get(id) as IDBRequest<StoredMediaProbe | undefined>),
+				),
+			);
+		});
+		for (const e of entries) {
+			if (e?.build === PROBE_BUILD) found.set(e.id, e);
+		}
+	} catch {
+		// Nothing cached; the caller decodes.
+	}
+	return found;
+}
+
+/** One transaction for the batch. */
+export async function putMediaProbes(probes: MediaProbe[]): Promise<void> {
+	if (probes.length === 0) return;
+	const addedAt = Date.now();
+	await write(PROBE_STORE, (store) => {
+		for (const p of probes) store.put({ ...p, build: PROBE_BUILD, addedAt });
+	});
+}
+
+/** Adds a finished filmstrip to the probe already stored for `id`. */
+export async function putMediaProbeFilmstrip(
+	id: string,
+	filmstrip: Blob[],
+): Promise<void> {
+	const db = await openDb();
+	await transact(db, PROBE_STORE, "readwrite", async (tx) => {
+		const store = tx.objectStore(PROBE_STORE);
+		const probe = await request(
+			store.get(id) as IDBRequest<StoredMediaProbe | undefined>,
+		);
+		if (probe?.build === PROBE_BUILD) store.put({ ...probe, filmstrip });
+	});
+}
+
 /** One transaction for the batch; a call per file meant a few hundred database opens. */
 export async function putSequenceMedia(
 	entries: { id: string; file: File }[],
@@ -296,10 +373,14 @@ export async function putSequenceMedia(
 	});
 }
 
-/** Only pruning and the storage manager delete blobs; removing a source just unlinks it. */
-export function deleteSequenceMedia(id: string): Promise<void> {
-	return write(STORE, (store) => {
-		store.delete(id);
+/** Only pruning and the storage manager delete blobs; removing a source just unlinks it.
+ * Its probe goes with it. */
+export async function deleteSequenceMedia(id: string): Promise<void> {
+	const db = await openDb();
+	await transact(db, [STORE, PROBE_STORE], "readwrite", (tx) => {
+		tx.objectStore(STORE).delete(id);
+		tx.objectStore(PROBE_STORE).delete(id);
+		if (typeof tx.commit === "function") tx.commit();
 	});
 }
 
@@ -547,6 +628,21 @@ async function pruneNow(): Promise<void> {
 	for (const entry of staleProxies) {
 		await deleteSequenceProxy(entry.id);
 	}
+
+	await pruneProbes(now);
+}
+
+/** Probes whose media was never stored. A fresh one may still be waiting on its media. */
+async function pruneProbes(now: number) {
+	const mediaIds = await getAllSequenceMediaIds();
+	const probes = await readAll<StoredMediaProbe>(PROBE_STORE);
+	const stale = probes.filter(
+		(p) => !mediaIds.has(p.id) && now - p.addedAt >= FRESH_MEDIA_MS,
+	);
+	if (stale.length === 0) return;
+	await write(PROBE_STORE, (store) => {
+		for (const p of stale) store.delete(p.id);
+	});
 }
 
 /** A song-less slideshow keyed by its media, from before a slideshow carried its own
