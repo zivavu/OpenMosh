@@ -30,6 +30,7 @@ export type {
 	SourceEdit,
 	SourceEditAnim,
 	SourceSpan,
+	StillCut,
 } from "./source-edit";
 export {
 	createChromaKey,
@@ -38,6 +39,7 @@ export {
 	DEFAULT_CHROMA_KEY,
 	DEFAULT_KEY_POINT,
 	DEFAULT_SOURCE_EDIT,
+	DEFAULT_STILL_CUT,
 	FULL_CROP,
 	hasAnimation,
 	hasConnectedPoint,
@@ -64,6 +66,8 @@ export {
 	SPAN_MIN,
 	SPEED_MIN,
 	SPEED_MAX,
+	STILL_RANGE_MAX,
+	STILL_SOFTNESS_MAX,
 } from "./source-edit";
 export type {
 	MediaChainSource,

@@ -57,6 +57,7 @@ import {
 	type EffectShaderDef,
 } from "./effect-shaders";
 import { KeyReachPass, ReachFill, setKeyPointUniforms } from "./key-pass";
+import { PlateMatte } from "./plate-matte";
 import { MeshPass } from "./mesh-pass";
 import { ShaderSpecPass } from "../generators/render";
 import {
@@ -501,6 +502,14 @@ export class GlRenderer {
 	private keyReach: KeyReachPass;
 	/** The Key shape's touching fill, run per Mask over where its scope starts. */
 	private maskReach: ReachFill;
+	/** The still background cut, compared against each source's plate. */
+	private plateMatte: PlateMatte;
+	/** Still background plates, decoded once per plate. */
+	private plateTextures = new Map<
+		string,
+		{ tex: WebGLTexture; w: number; h: number; ready: boolean }
+	>();
+	private static readonly MAX_PLATE_TEXTURES = 8;
 
 	/** Solo: chainSource hands back black rather than the source. Requested for the
 	 * next render and cleared by it, so a caller that never asks can't inherit it. */
@@ -647,6 +656,7 @@ export class GlRenderer {
 		this.gl = gl;
 		this.keyReach = new KeyReachPass(gl);
 		this.maskReach = new ReachFill(gl, KEY_REACH_SEED_FRAG);
+		this.plateMatte = new PlateMatte(gl);
 		this.meshPass = new MeshPass(gl);
 		// Without either, half-float targets are incomplete and the blur and glow
 		// passes would draw nothing; 8-bit keeps them working, with less headroom.
@@ -1014,6 +1024,61 @@ export class GlRenderer {
 		};
 		img.src = url;
 		return null;
+	}
+
+	/** A still background plate, decoding it on first use. Null until it lands. */
+	private plateTexture(url: string) {
+		const held = this.plateTextures.get(url);
+		if (held) return held.ready ? held : null;
+		while (this.plateTextures.size >= GlRenderer.MAX_PLATE_TEXTURES) {
+			const oldest = this.plateTextures.keys().next();
+			if (oldest.done) break;
+			const drop = this.plateTextures.get(oldest.value);
+			if (drop) this.gl.deleteTexture(drop.tex);
+			this.plateTextures.delete(oldest.value);
+		}
+		const gl = this.gl;
+		const tex = gl.createTexture()!;
+		gl.bindTexture(gl.TEXTURE_2D, tex);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+		const entry = { tex, w: 0, h: 0, ready: false };
+		this.plateTextures.set(url, entry);
+		const img = new Image();
+		img.onload = () => {
+			if (this.plateTextures.get(url) !== entry) return;
+			gl.bindTexture(gl.TEXTURE_2D, tex);
+			gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+			entry.w = img.naturalWidth;
+			entry.h = img.naturalHeight;
+			entry.ready = true;
+			this.onMaskReady?.();
+		};
+		img.src = url;
+		return null;
+	}
+
+	/** What of `tex` the still background cut takes out, or null when it's off. */
+	private stillMatte(
+		tex: WebGLTexture,
+		texSize: { w: number; h: number },
+		edit: SourceEdit | undefined,
+	): WebGLTexture | null {
+		const cut = edit?.still;
+		if (!cut?.enabled || !cut.plate) return null;
+		const plate = this.plateTexture(cut.plate);
+		if (!plate) return null;
+		return this.plateMatte.run(
+			tex,
+			texSize.w,
+			texSize.h,
+			plate.tex,
+			plate.w,
+			plate.h,
+			cut,
+		);
 	}
 
 	/** A Mask effect's painting, decoding it on first use. Null until it lands. */
@@ -1921,10 +1986,13 @@ export class GlRenderer {
 		edit: SourceEdit | undefined,
 		/** The connected key's fill for this frame, from KeyReachPass.run. */
 		reach: WebGLTexture | null = null,
+		/** The still background cut for this frame, from stillMatte. */
+		still: WebGLTexture | null = null,
 	) {
 		const gl = this.gl;
 		setKeyPointUniforms(gl, prog, edit?.chromaKey);
 		this.keyReach.bind(prog, reach);
+		this.plateMatte.bind(prog, still);
 		const crop = edit?.crop;
 		if (prog.uniforms["u_crop"]) {
 			gl.uniform4f(
@@ -3568,6 +3636,7 @@ export class GlRenderer {
 		const reach = texSize
 			? this.keyReach.run(tex, texSize.w, texSize.h, edit?.chromaKey)
 			: null;
+		const still = texSize ? this.stillMatte(tex, texSize, edit) : null;
 		gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO);
 		gl.viewport(0, 0, this.imgW, this.imgH);
 		gl.useProgram(prog.program);
@@ -3575,7 +3644,7 @@ export class GlRenderer {
 		if (prog.uniforms["u_edgeFade"]) {
 			gl.uniform1f(prog.uniforms["u_edgeFade"], edgeFade);
 		}
-		this.setSourceEditUniforms(prog, edit, reach);
+		this.setSourceEditUniforms(prog, edit, reach, still);
 		this.setLayerBoxUniforms(prog, box);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -4055,6 +4124,7 @@ export class GlRenderer {
 		// A load that lands finds its entry gone and drops out.
 		this.maskTextures.clear();
 		this.brushTextures.clear();
+		this.plateTextures.clear();
 	}
 
 	destroy() {
@@ -4106,6 +4176,10 @@ export class GlRenderer {
 		this.layerTransformProgram = null;
 		this.keyReach.dispose();
 		this.maskReach.dispose();
+		this.plateMatte.dispose();
+		for (const entry of this.plateTextures.values())
+			gl.deleteTexture(entry.tex);
+		this.plateTextures.clear();
 		if (this.altSourceTexture) gl.deleteTexture(this.altSourceTexture);
 		this.altSourceTexture = null;
 		this.deleteStageBuffer();

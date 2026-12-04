@@ -1,6 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
-import { openEditor, selectClip, waitForRender } from "./app";
-import { RED } from "./fixtures";
+import {
+	canvasStats,
+	openEditor,
+	PREVIEW_CANVAS,
+	selectClip,
+	selectMode,
+	waitForRender,
+} from "./app";
+import { GREEN, movingSquareGif, RED, trackFile } from "./fixtures";
 
 /** Edit media opens from the rail and from a clip's panel, and both report to one
  * flag. A clip panel's editor once fought the rail's "closed" in an endless update loop. */
@@ -52,4 +59,37 @@ test("an image opens in Edit media from the rail", async ({ page }) => {
 	await page.waitForTimeout(500);
 	await expect(editDialog(page)).toBeVisible();
 	await closeAndCheck(page);
+});
+
+test("Motion takes out a GIF's still background", async ({ page }) => {
+	await page.goto("/");
+	await selectMode(page, "Editor");
+	await page
+		.locator('input[type="file"][accept*="audio"]')
+		.setInputFiles(trackFile());
+	await page
+		.locator('input[type="file"][accept*="image/png"]')
+		.setInputFiles(movingSquareGif("walk.gif", GREEN, RED));
+	await expect(page.locator(PREVIEW_CANVAS)).toBeVisible({ timeout: 30_000 });
+	const before = await waitForRender(page);
+	expect(before.mean.g).toBeGreaterThan(100);
+
+	const railEdit = page.locator(".rail-edit").first();
+	await railEdit.hover({ force: true });
+	await railEdit.click({ force: true });
+	const dialog = editDialog(page);
+	await dialog.getByRole("button", { name: "Motion" }).click();
+	await dialog.getByLabel("Keep what moves").check();
+	await expect(dialog.getByRole("button", { name: "Find again" })).toBeVisible({
+		timeout: 20_000,
+	});
+	await closeAndCheck(page);
+
+	// The square stays; the green it crossed is gone.
+	await expect
+		.poll(async () => (await canvasStats(page)).mean.g, { timeout: 10_000 })
+		.toBeLessThan(40);
+	const after = await canvasStats(page);
+	expect(after.mean.r).toBeGreaterThan(after.mean.g);
+	expect(errors.filter((e) => /shader|WebGL|GL_/i.test(e))).toEqual([]);
 });

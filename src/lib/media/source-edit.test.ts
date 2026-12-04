@@ -454,3 +454,54 @@ describe("clampCrop", () => {
 		expect(c.y + c.h).toBeCloseTo(1);
 	});
 });
+
+describe("still cut", () => {
+	const still = {
+		enabled: true,
+		plate: PNG,
+		range: 0.1,
+		softness: 0.02,
+		connected: false,
+	};
+
+	it("is stored only once it has been used", () => {
+		expect(normalizeSourceEdit({}).still).toBeUndefined();
+		expect(isIdleSourceEdit(normalizeSourceEdit({ still }))).toBe(false);
+		expect(
+			isIdleSourceEdit(
+				normalizeSourceEdit({
+					still: { ...still, enabled: false, plate: null },
+				}),
+			),
+		).toBe(true);
+	});
+
+	it("keeps its settings through a save", () => {
+		expect(normalizeSourceEdit({ still }).still).toEqual(still);
+	});
+
+	it("is off without a plate to compare with, and clamps its tolerances", () => {
+		const s = normalizeSourceEdit({
+			still: { enabled: true, plate: "blob:x", range: 9, softness: -1 },
+		}).still!;
+		expect(s.enabled).toBe(false);
+		expect(s.plate).toBeNull();
+		expect(s.range).toBeLessThanOrEqual(0.3);
+		expect(s.softness).toBe(0);
+		expect(s.connected).toBe(true);
+	});
+
+	it("rides through a sampled edit when other tracks are keyed", () => {
+		let edit = { ...createSourceEdit(), still };
+		edit = {
+			...edit,
+			anim: {
+				crop: [
+					{ t: 0, v: { x: 0, y: 0, w: 1, h: 1 } },
+					{ t: 1, v: { x: 0, y: 0, w: 0.5, h: 0.5 } },
+				],
+			},
+		};
+		expect(sampleSourceEdit(edit, 0.5).still).toEqual(still);
+	});
+});

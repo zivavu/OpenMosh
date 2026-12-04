@@ -117,6 +117,11 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
 - Source edits (crop, chroma key, erase) are keyed on the source's own media time, not timeline
   time, and are sampled inside `GlRenderer`. An erase key holds a complete shape, like
   rotoscoping, and doesn't add to earlier keys. I chose that over cumulative erasing.
+- Removing a still background is a source edit (Edit media's Motion tool, `SourceEdit.still`), not
+  an effect: a plate (per pixel, the colour seen most often across ~40 frames,
+  `media/still-plate.ts`) is built once and each frame is cut against it on the GPU
+  (`gl/plate-matte.ts`). A brush repaints the plate from the frame on screen where the
+  automatic plate kept part of the subject. The Motion Mask effect stays the live glitch it is.
 - A slideshow doesn't need a song. Without one it runs on its export duration (render
   settings) as its length and a hand-set BPM; its cuts are kept apart from each song's.
 - A saved slideshow enters the editor frozen into a cut list (`media/cut-list.ts`): a pool
