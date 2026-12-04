@@ -1,4 +1,5 @@
 import { DEFAULT_AUDIO_RESPONSE } from "../audio/auto-range";
+import { isFirefox } from "../capabilities";
 import type { FreqBand } from "../effects";
 import type { MoshStyle } from "./mosh";
 import { readJson, writeJson } from "../storage";
@@ -88,9 +89,16 @@ export function loadSettings(): Partial<EditorSettings> {
 }
 
 /** Whether the upload screen's live demo is on. Read by the demo itself and the
- * wordmark that glitches along with it. */
-export function demoBackgroundEnabled(): boolean {
-	return loadSettings().demoBackground ?? DEFAULT_SETTINGS.demoBackground;
+ * wordmark that glitches along with it. Starts off on Firefox and saves that
+ * default in localStorage until the user turns it on. */
+export function demoBackgroundEnabled(firefox = isFirefox()): boolean {
+	const saved = loadSettings().demoBackground;
+	if (saved !== undefined) return saved;
+	if (firefox) {
+		updateSettings({ demoBackground: false });
+		return false;
+	}
+	return DEFAULT_SETTINGS.demoBackground;
 }
 
 export function updateSettings(patch: Partial<EditorSettings>) {
