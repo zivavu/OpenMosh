@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { expectWorkersMatchPage } from "./generator-pool";
 import { nearestColor, openEditor, openSingle, waitForRender } from "./app";
 import { BLUE, GREEN, RED } from "./fixtures";
 
@@ -24,5 +25,11 @@ test("the editor opens with a source on its layer", async ({ page }) => {
 	await openEditor(page, { sources: [["blue.png", BLUE]] });
 	const stats = await waitForRender(page);
 	expect(nearestColor(stats.mean, { RED, GREEN, BLUE })).toBe("BLUE");
+	expect(errors).toEqual([]);
+});
+
+test("generated batches render in workers", async ({ page }) => {
+	const errors = collectErrors(page);
+	await expectWorkersMatchPage(page);
 	expect(errors).toEqual([]);
 });

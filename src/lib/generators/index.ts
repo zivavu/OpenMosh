@@ -1,5 +1,6 @@
-import { embedSpec, rememberGenerated } from "./png-meta";
-import { renderSpec } from "./render";
+import { rememberGenerated } from "./png-meta";
+import { renderPng } from "./render";
+import { poolSize, renderInPool, spawnRenderWorker } from "./render-pool";
 import type { GeneratedSpec } from "./types";
 
 export { PALETTES } from "./palette";
@@ -41,43 +42,31 @@ export function ratioSize(
 
 export const GENERATED_SHORT_SIDE = 1080;
 
-/** Render to a self-describing PNG the rest of the app treats as an upload. */
-async function specToFile(
-	spec: GeneratedSpec,
-	width: number,
-	height: number,
-	name: string,
-): Promise<File> {
-	const png = await renderSpec(spec, width, height, "image/png");
-	const blob = await embedSpec(png, spec);
-	const file = new File([blob], name, {
-		type: "image/png",
-		lastModified: Date.now(),
-	});
-	rememberGenerated(file, { spec, width, height });
-	return file;
-}
-
-/** Render a whole batch, one after another so the GPU isn't swamped. */
+/** Render a batch to self-describing PNGs the rest of the app treats as uploads.
+ * More than one spreads across workers, so the PNG encodes run side by side. */
 export async function specsToFiles(
 	specs: GeneratedSpec[],
 	width: number,
 	height: number,
 	onProgress?: (done: number, total: number) => void,
 ): Promise<File[]> {
+	const jobs = specs.map((spec) => ({ spec, width, height }));
+	// One image renders here, where the previews already warmed the shaders.
+	const blobs = await renderInPool(jobs, {
+		workers: jobs.length > 1 ? poolSize(jobs.length) : 0,
+		spawn: spawnRenderWorker,
+		fallback: (job) => renderPng(job.spec, job.width, job.height),
+		onDone: onProgress,
+	});
 	const stamp = Date.now().toString(36);
-	const files: File[] = [];
-	for (let i = 0; i < specs.length; i++) {
+	return blobs.map((blob, i) => {
+		const spec = specs[i];
 		const n = String(i + 1).padStart(2, "0");
-		files.push(
-			await specToFile(
-				specs[i],
-				width,
-				height,
-				`${specs[i].gen}-${stamp}-${n}.png`,
-			),
-		);
-		onProgress?.(i + 1, specs.length);
-	}
-	return files;
+		const file = new File([blob], `${spec.gen}-${stamp}-${n}.png`, {
+			type: "image/png",
+			lastModified: Date.now(),
+		});
+		rememberGenerated(file, { spec, width, height });
+		return file;
+	});
 }

@@ -1,0 +1,109 @@
+import type { RenderRequest, RenderResponse } from "./render-worker";
+import type { GeneratedSpec } from "./types";
+
+export interface RenderJob {
+	spec: GeneratedSpec;
+	width: number;
+	height: number;
+}
+
+/** What the pool needs of a worker, so tests can stand one in. */
+export type RenderPort = Pick<
+	Worker,
+	"postMessage" | "addEventListener" | "terminate"
+>;
+
+export interface PoolOptions {
+	workers: number;
+	spawn: () => RenderPort;
+	/** Renders on this thread whatever the workers couldn't. */
+	fallback: (job: RenderJob) => Promise<Blob>;
+	onDone?: (done: number, total: number) => void;
+}
+
+/** Each worker holds a supersampled buffer of ~100 MB at 1080p, so a few at most. */
+const MAX_WORKERS = 3;
+
+export function poolSize(jobs: number): number {
+	const cores =
+		typeof navigator === "undefined" ? 2 : navigator.hardwareConcurrency || 2;
+	return Math.min(jobs, MAX_WORKERS, Math.max(1, cores - 1));
+}
+
+export function spawnRenderWorker(): RenderPort {
+	return new Worker(new URL("./render-worker.ts", import.meta.url), {
+		type: "module",
+	});
+}
+
+function ask(port: RenderPort, req: RenderRequest): Promise<Blob> {
+	const listening = new AbortController();
+	const { signal } = listening;
+	return new Promise<Blob>((resolve, reject) => {
+		port.addEventListener(
+			"message",
+			(e) => {
+				const res = (e as MessageEvent<RenderResponse>).data;
+				if (res.id !== req.id) return;
+				if ("blob" in res) resolve(res.blob);
+				else reject(new Error(res.error));
+			},
+			{ signal },
+		);
+		port.addEventListener(
+			"error",
+			(e) =>
+				reject(new Error((e as ErrorEvent).message || "Render worker failed")),
+			{ signal },
+		);
+		port.postMessage(req);
+	}).finally(() => listening.abort());
+}
+
+/**
+ * Renders every job across the workers, results in job order. A worker that fails
+ * (no WebGL2 in workers, a lost context, a crash) retires; its job and any left
+ * unclaimed render on this thread afterwards.
+ */
+export async function renderInPool(
+	jobs: RenderJob[],
+	opts: PoolOptions,
+): Promise<Blob[]> {
+	const out: Blob[] = new Array(jobs.length);
+	const leftover: number[] = [];
+	let next = 0;
+	let done = 0;
+	const finish = (i: number, blob: Blob) => {
+		out[i] = blob;
+		opts.onDone?.(++done, jobs.length);
+	};
+
+	const lane = async (port: RenderPort) => {
+		try {
+			while (next < jobs.length) {
+				const i = next++;
+				try {
+					finish(i, await ask(port, { id: i, ...jobs[i] }));
+				} catch {
+					leftover.push(i);
+					return;
+				}
+			}
+		} finally {
+			port.terminate();
+		}
+	};
+
+	const ports: RenderPort[] = [];
+	try {
+		for (let k = 0; k < opts.workers; k++) ports.push(opts.spawn());
+	} catch {
+		// Workers unavailable: whatever spawned still runs, the rest falls back.
+	}
+	await Promise.all(ports.map(lane));
+
+	for (let i = next; i < jobs.length; i++) leftover.push(i);
+	for (const i of leftover.sort((a, b) => a - b))
+		finish(i, await opts.fallback(jobs[i]));
+	return out;
+}

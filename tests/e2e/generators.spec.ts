@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectWorkersMatchPage } from "./generator-pool";
 
 /** The generator shaders on a real GPU context: stills through the generator's own
  * context, and live sources through the renderer. A shader that stops compiling throws
@@ -223,4 +224,8 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 		expect(r.cappedHolds, r.kind).toBe(true);
 		expect(r.cappedMoves, r.kind).toBe(true);
 	}
+});
+
+test("a batch renders in workers the same as on the page", async ({ page }) => {
+	await expectWorkersMatchPage(page);
 });
