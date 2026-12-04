@@ -23,6 +23,9 @@ export interface StoredSequenceProxy {
 	addedAt: number;
 	/** Transcoder build that made it (see PROXY_BUILD); absent means rebuild. */
 	build?: number;
+	/** The size it opened at; set once it has, so a reopen needn't open it again. */
+	width?: number;
+	height?: number;
 }
 
 /** What adding a file worked out about it, so reopening skips the decode. Keyed by
@@ -274,12 +277,53 @@ export async function getSequenceMediaProxy(file: File): Promise<File | null> {
 	}
 }
 
-export function putSequenceMediaProxy(file: File, proxy: Blob): Promise<void> {
+/** A stored proxy that has opened before, with the size it opened at. */
+export async function getCheckedSequenceMediaProxy(
+	file: File,
+): Promise<{ proxy: File; width: number; height: number } | null> {
+	try {
+		const entry = await readOne<StoredSequenceProxy>(
+			PROXY_STORE,
+			stableSourceId(file),
+		);
+		if (!entry?.blob || entry.build !== PROXY_BUILD) return null;
+		if (!entry.width || !entry.height) return null;
+		return {
+			proxy: new File([entry.blob], file.name, { type: "video/mp4" }),
+			width: entry.width,
+			height: entry.height,
+		};
+	} catch {
+		return null;
+	}
+}
+
+/** Forget that this file's proxy opened, so the next open checks it again. */
+export async function uncheckSequenceMediaProxy(file: File): Promise<void> {
+	const db = await openDb();
+	await transact(db, PROXY_STORE, "readwrite", async (tx) => {
+		const store = tx.objectStore(PROXY_STORE);
+		const entry = await request(
+			store.get(stableSourceId(file)) as IDBRequest<
+				StoredSequenceProxy | undefined
+			>,
+		);
+		if (entry) store.put({ ...entry, width: undefined, height: undefined });
+	});
+}
+
+export function putSequenceMediaProxy(
+	file: File,
+	proxy: Blob,
+	opened?: { width: number; height: number },
+): Promise<void> {
 	const entry: StoredSequenceProxy = {
 		id: stableSourceId(file),
 		blob: proxy,
 		addedAt: Date.now(),
 		build: PROXY_BUILD,
+		width: opened?.width,
+		height: opened?.height,
 	};
 	return write(PROXY_STORE, (store) => {
 		store.put(entry);

@@ -25,6 +25,7 @@ import { needsProxy, startProxyJob, type ProxyJob } from "../video/proxy";
 import { isProxyDisabled, setProxyDisabled } from "../video/proxy-preference";
 import {
 	deleteSequenceMediaProxy,
+	getCheckedSequenceMediaProxy,
 	getMediaProbes,
 	getSequenceMediaByIds,
 	getSequenceMediaProxy,
@@ -34,6 +35,7 @@ import {
 	putSequenceMediaProxy,
 	stableSourceId,
 	storedMediaToFile,
+	uncheckSequenceMediaProxy,
 	type MediaProbe,
 	type StoredMediaProbe,
 	type StoredSequenceMedia,
@@ -721,6 +723,9 @@ export class SequenceSourceRegistry {
 		// Read here, not when the job starts: the user's choice decides whether there
 		// is a job at all.
 		const optedOut = eligible && isProxyDisabled(file);
+		// In before the preview opens a decoder on the original.
+		const checked =
+			eligible && !optedOut ? await getCheckedSequenceMediaProxy(file) : null;
 		return {
 			id: stableSourceId(file),
 			file,
@@ -734,9 +739,24 @@ export class SequenceSourceRegistry {
 			height: probe.height,
 			duration: probe.duration,
 			// The job starts after the append; see add().
-			proxyPending: eligible && !optedOut,
+			proxyPending: eligible && !optedOut && !checked,
 			proxyDisabled: eligible && optedOut,
+			proxyFile: checked?.proxy,
+			proxyWidth: checked?.width,
+			proxyHeight: checked?.height,
 		};
+	}
+
+	/** The preview couldn't open this source's proxy: it goes back to the original. */
+	proxyUnopenable(id: string, proxy: File) {
+		const live = this.get(id);
+		if (!live || live.proxyFile !== proxy) return;
+		live.proxyFile = undefined;
+		live.proxyWidth = undefined;
+		live.proxyHeight = undefined;
+		live.proxyFailed = true;
+		// A busy decoder can fail too, so the next open checks it on its own first.
+		void uncheckSequenceMediaProxy(live.file).catch(() => {});
 	}
 
 	/** Attach a <=1080p preview proxy; previews use the original until it lands. */
@@ -772,7 +792,8 @@ export class SequenceSourceRegistry {
 			this.#proxyJobs.delete(id);
 		}
 		if (this.#disposed) return;
-		// A proxy that won't open is worse than none, so it gets the same decodability check.
+		// A proxy that won't open is worse than none, so it gets the same decodability
+		// check; the size it opened at is stored, and a reopen trusts that.
 		let opened: { width: number; height: number } | null = null;
 		if (proxy) {
 			const sampler = await SlideVideoSampler.create(proxy);
@@ -787,8 +808,8 @@ export class SequenceSourceRegistry {
 		const live = this.get(id);
 		if (!live) return;
 		// Persisted under the source's own id so the next run skips the transcode.
-		if (proxy && !stored)
-			void putSequenceMediaProxy(file, proxy).catch(() => {});
+		if (proxy && opened)
+			void putSequenceMediaProxy(file, proxy, opened).catch(() => {});
 		// Turned off while the transcode ran: stored above, but the source's state stays put.
 		if (live.proxyDisabled) return;
 		if (proxy) {

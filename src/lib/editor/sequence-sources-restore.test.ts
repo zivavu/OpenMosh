@@ -86,3 +86,32 @@ test("a probe goes with its media", async () => {
 	await store.deleteSequenceMedia(id);
 	expect((await store.getMediaProbes([id])).size).toBe(0);
 });
+
+test("a proxy that opened before is in from the start, and one the preview can't open is checked again next time", async () => {
+	const file = new File(["mp4"], "big.mp4", {
+		type: "video/mp4",
+		lastModified: 1,
+	});
+	const id = store.stableSourceId(file);
+	await stored([file]);
+	await store.putMediaProbes([
+		{ id, width: 3840, height: 2160, duration: 1, thumb: jpeg() },
+	]);
+	await store.putSequenceMediaProxy(file, new Blob(["proxy"]), {
+		width: 1920,
+		height: 1080,
+	});
+	const registry = new SequenceSourceRegistry();
+	await registry.restore([id]);
+	const src = registry.get(id)!;
+	expect(src).toMatchObject({ proxyPending: false, proxyWidth: 1920 });
+	expect(src.proxyFile).toBeInstanceOf(File);
+
+	registry.proxyUnopenable(id, src.proxyFile!);
+	await settle();
+	expect(registry.get(id)).toMatchObject({ proxyFailed: true });
+	expect(registry.get(id)?.proxyFile).toBeUndefined();
+	expect(await store.getCheckedSequenceMediaProxy(file)).toBeNull();
+	expect(await store.getSequenceMediaProxy(file)).not.toBeNull();
+	registry.dispose();
+});
