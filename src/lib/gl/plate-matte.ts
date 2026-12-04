@@ -36,23 +36,36 @@ void main() {
   outColor = vec4(distance(oklab(f), oklab(b)) * ${DIST_SCALE.toFixed(1)}, 0.0, 0.0, 1.0);
 }`;
 
-/** How much of each texel is background: the distance averaged over its 3x3
- * neighbours, so lone grainy pixels neither cut nor survive. */
+/** How much of each texel is background, from the median distance of its 3x3
+ * neighbours: lone grainy pixels neither cut nor survive, and unlike an average it
+ * doesn't spread the subject's edge a texel into the background. */
 const BG_FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D u_texture;
 uniform vec2 u_tune;
 out vec4 outColor;
+#define SORT(a, b) { float t = min(a, b); b = max(a, b); a = t; }
+float at(ivec2 p, ivec2 hi) {
+  return texelFetch(u_texture, clamp(p, ivec2(0), hi), 0).r;
+}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   ivec2 hi = textureSize(u_texture, 0) - 1;
-  float sum = 0.0;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      sum += texelFetch(u_texture, clamp(p + ivec2(x, y), ivec2(0), hi), 0).r;
-    }
-  }
-  float d = sum / (9.0 * ${DIST_SCALE.toFixed(1)});
+  float v0 = at(p + ivec2(-1, -1), hi);
+  float v1 = at(p + ivec2(0, -1), hi);
+  float v2 = at(p + ivec2(1, -1), hi);
+  float v3 = at(p + ivec2(-1, 0), hi);
+  float v4 = at(p, hi);
+  float v5 = at(p + ivec2(1, 0), hi);
+  float v6 = at(p + ivec2(-1, 1), hi);
+  float v7 = at(p + ivec2(0, 1), hi);
+  float v8 = at(p + ivec2(1, 1), hi);
+  // Median of nine (Devillard's network): leaves it in v4.
+  SORT(v1, v2) SORT(v4, v5) SORT(v7, v8) SORT(v0, v1) SORT(v3, v4) SORT(v6, v7)
+  SORT(v1, v2) SORT(v4, v5) SORT(v7, v8) SORT(v0, v3) SORT(v5, v8) SORT(v4, v7)
+  SORT(v3, v6) SORT(v1, v4) SORT(v2, v5) SORT(v4, v7) SORT(v4, v2) SORT(v6, v4)
+  SORT(v4, v2)
+  float d = v4 / ${DIST_SCALE.toFixed(1)};
   float bg = 1.0 - smoothstep(u_tune.x, u_tune.x + max(u_tune.y, 1e-4), d);
   outColor = vec4(bg, 0.0, 0.0, 1.0);
 }`;
