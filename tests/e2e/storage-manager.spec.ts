@@ -18,7 +18,9 @@ async function openStorage(page: Page): Promise<Locator> {
 	const modal = page.getByRole("dialog", { name: "Storage" });
 	await expect(modal).toBeVisible();
 	// The inventory is read asynchronously; wait for it to land.
-	await expect(modal.getByText("Reading…")).toHaveCount(0);
+	await expect(
+		modal.getByRole("status", { name: "Reading storage" }),
+	).toHaveCount(0);
 	return modal;
 }
 

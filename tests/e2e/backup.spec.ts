@@ -105,7 +105,9 @@ async function openStorage(page: Page): Promise<Locator> {
 	await page.getByRole("button", { name: "Manage storage" }).click();
 	const modal = page.getByRole("dialog", { name: "Storage" });
 	await expect(modal).toBeVisible();
-	await expect(modal.getByText("Reading…")).toHaveCount(0);
+	await expect(
+		modal.getByRole("status", { name: "Reading storage" }),
+	).toHaveCount(0);
 	return modal;
 }
 

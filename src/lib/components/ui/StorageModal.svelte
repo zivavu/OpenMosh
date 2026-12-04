@@ -54,6 +54,7 @@
 	} from "../../editor/project-names";
 	import ConfirmDialog from "./ConfirmDialog.svelte";
 	import RenameInput from "./RenameInput.svelte";
+	import StorageLoader from "./StorageLoader.svelte";
 	import { showToast } from "./toast.svelte";
 	import { fmtAgo } from "../../utils";
 	import { downloadProjectFile } from "../../project-file/export";
@@ -402,10 +403,7 @@
 		{#if failed}
 			<p class="note">Couldn't read storage. The browser may be blocking it.</p>
 		{:else if !inventory}
-			<div class="loading">
-				<span class="bar bar--loading"></span>
-				<span class="note">Reading…</span>
-			</div>
+			<StorageLoader />
 		{:else}
 			<section class="usage">
 				<div class="bar" title={`${fmtBytes(storedTotal)} stored by OpenMosh`}>
@@ -1011,12 +1009,6 @@
 		text-align: center;
 	}
 
-	.loading {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-	}
-
 	.usage {
 		display: flex;
 		flex-direction: column;
@@ -1030,26 +1022,6 @@
 		border-radius: var(--r-pill);
 		background: var(--sunken);
 		border: 1px solid var(--line);
-	}
-
-	.bar--loading {
-		background: linear-gradient(
-			90deg,
-			var(--sunken) 0%,
-			var(--raised) 50%,
-			var(--sunken) 100%
-		);
-		background-size: 200% 100%;
-		animation: shimmer 1.2s linear infinite;
-	}
-
-	@keyframes shimmer {
-		from {
-			background-position: 200% 0;
-		}
-		to {
-			background-position: -200% 0;
-		}
 	}
 
 	.seg {
