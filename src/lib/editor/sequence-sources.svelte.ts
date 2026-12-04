@@ -25,7 +25,7 @@ import { needsProxy, startProxyJob, type ProxyJob } from "../video/proxy";
 import { isProxyDisabled, setProxyDisabled } from "../video/proxy-preference";
 import {
 	deleteSequenceMediaProxy,
-	getAllSequenceMedia,
+	getSequenceMediaByIds,
 	getSequenceMediaProxy,
 	putSequenceMedia,
 	putSequenceMediaProxy,
@@ -427,11 +427,11 @@ export class SequenceSourceRegistry {
 		// counters stay open until the add takes over.
 		this.#beginLoad(wanted.size);
 		try {
-			stored = await getAllSequenceMedia();
+			stored = await getSequenceMediaByIds([...wanted]);
 		} finally {
 			this.#handOffLoad(wanted.size);
 		}
-		const files = stored.filter((e) => wanted.has(e.id)).map(storedMediaToFile);
+		const files = stored.map(storedMediaToFile);
 		if (files.length > 0) await this.add(files, { persist: false });
 	}
 
