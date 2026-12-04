@@ -49,6 +49,7 @@ export async function specsToFiles(
 	width: number,
 	height: number,
 	onProgress?: (done: number, total: number) => void,
+	signal?: AbortSignal,
 ): Promise<File[]> {
 	const jobs = specs.map((spec) => ({ spec, width, height }));
 	// One image renders here, where the previews already warmed the shaders.
@@ -57,6 +58,7 @@ export async function specsToFiles(
 		spawn: spawnRenderWorker,
 		fallback: (job) => renderPng(job.spec, job.width, job.height),
 		onDone: onProgress,
+		signal,
 	});
 	const stamp = Date.now().toString(36);
 	return blobs.map((blob, i) => {

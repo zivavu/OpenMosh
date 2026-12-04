@@ -19,6 +19,8 @@ export interface PoolOptions {
 	/** Renders on this thread whatever the workers couldn't. */
 	fallback: (job: RenderJob) => Promise<Blob>;
 	onDone?: (done: number, total: number) => void;
+	/** Aborting stops the workers at once and rejects with its reason, no blobs. */
+	signal?: AbortSignal;
 }
 
 /** Each worker holds a supersampled buffer of ~100 MB at 1080p, so a few at most. */
@@ -36,10 +38,16 @@ export function spawnRenderWorker(): RenderPort {
 	});
 }
 
-function ask(port: RenderPort, req: RenderRequest): Promise<Blob> {
+function ask(
+	port: RenderPort,
+	req: RenderRequest,
+	cancel?: AbortSignal,
+): Promise<Blob> {
 	const listening = new AbortController();
 	const { signal } = listening;
 	return new Promise<Blob>((resolve, reject) => {
+		if (cancel?.aborted) return reject(cancel.reason);
+		cancel?.addEventListener("abort", () => reject(cancel.reason), { signal });
 		port.addEventListener(
 			"message",
 			(e) => {
@@ -60,6 +68,19 @@ function ask(port: RenderPort, req: RenderRequest): Promise<Blob> {
 	}).finally(() => listening.abort());
 }
 
+/** Settles with `work`, or rejects as soon as `cancel` aborts. */
+function unlessAborted<T>(work: Promise<T>, cancel?: AbortSignal): Promise<T> {
+	if (!cancel) return work;
+	return new Promise<T>((resolve, reject) => {
+		const stop = () => reject(cancel.reason);
+		if (cancel.aborted) return stop();
+		cancel.addEventListener("abort", stop, { once: true });
+		work
+			.then(resolve, reject)
+			.finally(() => cancel.removeEventListener("abort", stop));
+	});
+}
+
 /**
  * Renders every job across the workers, results in job order. A worker that fails
  * (no WebGL2 in workers, a lost context, a crash) retires; its job and any left
@@ -69,6 +90,8 @@ export async function renderInPool(
 	jobs: RenderJob[],
 	opts: PoolOptions,
 ): Promise<Blob[]> {
+	const { signal } = opts;
+	signal?.throwIfAborted();
 	const out: Blob[] = new Array(jobs.length);
 	const leftover: number[] = [];
 	let next = 0;
@@ -80,12 +103,12 @@ export async function renderInPool(
 
 	const lane = async (port: RenderPort) => {
 		try {
-			while (next < jobs.length) {
+			while (next < jobs.length && !signal?.aborted) {
 				const i = next++;
 				try {
-					finish(i, await ask(port, { id: i, ...jobs[i] }));
+					finish(i, await ask(port, { id: i, ...jobs[i] }, signal));
 				} catch {
-					leftover.push(i);
+					if (!signal?.aborted) leftover.push(i);
 					return;
 				}
 			}
@@ -101,9 +124,12 @@ export async function renderInPool(
 		// Workers unavailable: whatever spawned still runs, the rest falls back.
 	}
 	await Promise.all(ports.map(lane));
+	signal?.throwIfAborted();
 
 	for (let i = next; i < jobs.length; i++) leftover.push(i);
-	for (const i of leftover.sort((a, b) => a - b))
-		finish(i, await opts.fallback(jobs[i]));
+	for (const i of leftover.sort((a, b) => a - b)) {
+		signal?.throwIfAborted();
+		finish(i, await unlessAborted(opts.fallback(jobs[i]), signal));
+	}
 	return out;
 }
