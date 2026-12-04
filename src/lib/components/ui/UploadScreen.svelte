@@ -1069,7 +1069,7 @@
 		pointer-events: none;
 	}
 
-	.corner-bar > * {
+	.corner-bar > :global(*) {
 		pointer-events: auto;
 	}
 

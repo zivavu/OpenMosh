@@ -15,3 +15,13 @@ test("switching modes moves neither the tabs nor the panel", async ({
 	expect(boxes[1]).toEqual(boxes[0]);
 	expect(boxes[2]).toEqual(boxes[0]);
 });
+
+test("the corner demo toggle is clickable", async ({ page }) => {
+	await page.goto("/");
+	const animate = page.getByRole("button", { name: "ANIMATE" });
+	await animate.click();
+	const stop = page.getByRole("button", { name: "STOP" });
+	await expect(stop).toBeVisible();
+	await stop.click();
+	await expect(animate).toBeVisible();
+});
