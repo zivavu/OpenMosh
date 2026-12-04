@@ -50,6 +50,7 @@
 		sourceSpeed,
 		SPEED_MAX,
 		SPEED_MIN,
+		STILL_CLEAN_MAX,
 		STILL_RANGE_MAX,
 		STILL_SOFTNESS_MAX,
 		type AnimatedKey,
@@ -2035,6 +2036,25 @@
 							<span class="val"
 								>{keyPct(still.softness / STILL_SOFTNESS_MAX)}</span
 							>
+						</div>
+
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div
+							class="row"
+							title="Clears specks of leftover background and small holes in the subject. Higher clears bigger ones, and rounds off fine detail. Double-click to reset."
+							ondblclick={() => setStill({ clean: DEFAULT_STILL_CUT.clean })}
+						>
+							<label for="mo-clean">Clean up</label>
+							<RangeSlider
+								id="mo-clean"
+								value={still.clean}
+								min={0}
+								max={STILL_CLEAN_MAX}
+								step={1}
+								disabled={!still.enabled}
+								oninput={(v) => setStill({ clean: v }, "still-clean")}
+							/>
+							<span class="val">{still.clean}</span>
 						</div>
 
 						<div

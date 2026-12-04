@@ -107,9 +107,13 @@ export interface StillCut {
 	/** Cut only background joined to the frame's edge, so the subject keeps the
 	 * colours it shares with what is behind it. */
 	connected: boolean;
+	/** Specks of leftover background, and holes in the subject, up to about twice
+	 * this many plate pixels across are cleared. 0 leaves the cut as it comes. */
+	clean: number;
 }
 
 export const STILL_RANGE_MAX = 0.3;
+export const STILL_CLEAN_MAX = 4;
 export const STILL_SOFTNESS_MAX = 0.2;
 
 export const DEFAULT_STILL_CUT: StillCut = {
@@ -118,6 +122,7 @@ export const DEFAULT_STILL_CUT: StillCut = {
 	range: 0.05,
 	softness: 0.03,
 	connected: true,
+	clean: 2,
 };
 
 /** A rectangle of the source to keep, normalized to its own frame. */
@@ -423,6 +428,10 @@ function normalizeStill(raw: unknown): { still?: StillCut } {
 				Math.max(0, num(s.softness, d.softness)),
 			),
 			connected: s.connected !== false,
+			clean: Math.min(
+				STILL_CLEAN_MAX,
+				Math.max(0, Math.round(num(s.clean, d.clean))),
+			),
 		},
 	};
 }
