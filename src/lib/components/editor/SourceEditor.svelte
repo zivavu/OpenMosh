@@ -2325,6 +2325,14 @@
 		flex-shrink: 0;
 	}
 
+	/* Sized by their labels, so four fit across the panel. */
+	.tool-bar .tool-btn {
+		flex: 1 1 auto;
+		gap: 0.3rem;
+		padding: 0 0.3rem;
+		white-space: nowrap;
+	}
+
 	.tool-btn {
 		display: inline-flex;
 		align-items: center;
