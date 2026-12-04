@@ -63,8 +63,8 @@ async function dumpStorage(page: Page) {
 			const db = await ask(indexedDB.open(name));
 			const stores: Record<string, unknown[]> = {};
 			for (const store of db.objectStoreNames) {
-				// Rebuilt per video on demand, so a backup leaves them out.
-				if (store === "proxies") continue;
+				// Rebuilt per file on demand, so a backup leaves them out.
+				if (store === "proxies" || store === "probes") continue;
 				const all = await ask(
 					db.transaction(store).objectStore(store).getAll(),
 				);

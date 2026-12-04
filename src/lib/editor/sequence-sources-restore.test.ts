@@ -25,3 +25,64 @@ test("a restore brings back only the media asked for, in the order asked", async
 	expect(added).toEqual(["c.png", "a.png"]);
 	registry.dispose();
 });
+
+const jpeg = () => new Blob(["thumb"], { type: "image/jpeg" });
+
+async function stored(files: File[]) {
+	await store.putSequenceMedia(
+		files.map((file) => ({ id: store.stableSourceId(file), file })),
+	);
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+// Bun can decode neither, so what lands below came from the stored probe.
+test("an image probed before gets its thumbnail without a decode", async () => {
+	const file = image("a.png", 1);
+	const id = store.stableSourceId(file);
+	await stored([file]);
+	await store.putMediaProbes([
+		{ id, width: 640, height: 480, duration: 0, thumb: jpeg() },
+	]);
+	const registry = new SequenceSourceRegistry();
+	await registry.restore([id]);
+	await settle();
+	expect(registry.get(id)).toMatchObject({
+		thumbPending: false,
+		width: 640,
+		height: 480,
+	});
+	registry.dispose();
+});
+
+test("a video probed before comes back with its size, length and filmstrip", async () => {
+	const file = new File(["mp4"], "clip.mp4", {
+		type: "video/mp4",
+		lastModified: 1,
+	});
+	const id = store.stableSourceId(file);
+	await stored([file]);
+	await store.putMediaProbes([
+		{ id, width: 320, height: 240, duration: 1, thumb: jpeg() },
+	]);
+	await store.putMediaProbeFilmstrip(id, [jpeg(), jpeg()]);
+	const registry = new SequenceSourceRegistry();
+	await registry.restore([id]);
+	await settle();
+	const src = registry.get(id);
+	expect(src).toMatchObject({ kind: "video", width: 320, duration: 1 });
+	expect(src?.thumbUrl).toBeString();
+	expect(src?.filmstrip).toHaveLength(2);
+	registry.dispose();
+});
+
+test("a probe goes with its media", async () => {
+	const file = image("a.png", 1);
+	const id = store.stableSourceId(file);
+	await stored([file]);
+	await store.putMediaProbes([
+		{ id, width: 1, height: 1, duration: 0, thumb: jpeg() },
+	]);
+	await store.deleteSequenceMedia(id);
+	expect((await store.getMediaProbes([id])).size).toBe(0);
+});

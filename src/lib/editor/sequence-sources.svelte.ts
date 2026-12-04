@@ -25,12 +25,17 @@ import { needsProxy, startProxyJob, type ProxyJob } from "../video/proxy";
 import { isProxyDisabled, setProxyDisabled } from "../video/proxy-preference";
 import {
 	deleteSequenceMediaProxy,
+	getMediaProbes,
 	getSequenceMediaByIds,
 	getSequenceMediaProxy,
+	putMediaProbeFilmstrip,
+	putMediaProbes,
 	putSequenceMedia,
 	putSequenceMediaProxy,
 	stableSourceId,
 	storedMediaToFile,
+	type MediaProbe,
+	type StoredMediaProbe,
 	type StoredSequenceMedia,
 } from "./sequence-media-store";
 
@@ -298,10 +303,13 @@ export class SequenceSourceRegistry {
 			}
 
 			// Videos still need probing up front: it rejects undecodable files and
-			// supplies the duration.
+			// supplies the duration. One probed before comes back from storage.
+			const probes = await getMediaProbes(videos.map(stableSourceId));
 			for (let i = 0; i < videos.length; i += ADD_BATCH_SIZE) {
 				const slice = videos.slice(i, i + ADD_BATCH_SIZE);
-				const built = await Promise.all(slice.map((f) => this.#buildVideo(f)));
+				const built = await Promise.all(
+					slice.map((f) => this.#buildVideo(f, probes.get(stableSourceId(f)))),
+				);
 				const batch = this.#accept(built);
 				// Counted per file probed, not per source accepted: a failed file is still
 				// one the user stopped waiting on.
@@ -312,7 +320,7 @@ export class SequenceSourceRegistry {
 				// the source by id.
 				for (const s of batch) {
 					if (s.proxyPending) void this.#makeProxy(s.id, s.file);
-					void this.#makeFilmstrip(s);
+					void this.#makeFilmstrip(s, probes.get(s.id)?.filmstrip);
 				}
 			}
 
@@ -530,21 +538,26 @@ export class SequenceSourceRegistry {
 		return batch;
 	}
 
-	/** Fills in image thumbnails once chips are on screen; also the validation pass. */
+	/** Fills in image thumbnails once chips are on screen; also the validation pass,
+	 * which an image decoded on an earlier add has passed. */
 	async #fillThumbnails(list: SequenceSource[]) {
+		const stored = await getMediaProbes(list.map((s) => s.id));
+		const made: MediaProbe[] = [];
 		const failed: SequenceSource[] = [];
 		/** False when the decode failed and the source is still in the pool. */
 		const fill = async (src: SequenceSource): Promise<boolean> => {
-			const thumb = await makeThumbUrl(src.file);
+			let thumb: MediaProbe | null = stored.get(src.id) ?? null;
+			if (!thumb?.thumb) {
+				const fresh = await makeThumb(src.file);
+				thumb = fresh && { id: src.id, ...fresh, duration: 0 };
+				if (thumb) made.push(thumb);
+			}
 			// Removed while we were decoding, or the registry is gone.
 			const live = this.#disposed ? undefined : this.get(src.id);
-			if (!live) {
-				if (thumb) URL.revokeObjectURL(thumb.url);
-				return true;
-			}
-			if (!thumb) return false;
+			if (!live) return true;
+			if (!thumb?.thumb) return false;
 			// `sources` is $state, so assigning through the proxy updates the chip.
-			live.thumbUrl = thumb.url;
+			live.thumbUrl = URL.createObjectURL(thumb.thumb);
 			live.thumbPending = false;
 			live.width = thumb.width;
 			live.height = thumb.height;
@@ -564,32 +577,43 @@ export class SequenceSourceRegistry {
 		// one more try on its own before the image counts as unreadable.
 		const unreadable: SequenceSource[] = [];
 		for (const src of failed) {
-			if (this.#disposed) return;
+			if (this.#disposed) break;
 			if (await fill(src)) continue;
 			const live = this.get(src.id);
 			if (!live) continue;
 			unreadable.push(live);
 			this.remove(src.id);
 		}
+		void putMediaProbes(made).catch(() => {});
 		if (unreadable.length > 0 && !this.#disposed) {
 			this.#onUnreadable?.(unreadable);
 		}
 	}
 
-	async #makeFilmstrip(src: SequenceSource) {
+	async #makeFilmstrip(src: SequenceSource, stored?: Blob[]) {
+		const count = filmstripFrameCount(src.duration);
+		if (stored?.length === count && count > 0) {
+			const live = this.get(src.id);
+			if (live) live.filmstrip = stored.map((f) => URL.createObjectURL(f));
+			return;
+		}
 		const isLive = () => !this.#disposed && this.get(src.id)?.file === src.file;
+		const frames: Blob[] = [];
 		await decodeFilmstrip(
 			src.file,
 			src.duration,
 			(index, frame) => {
 				const live = this.get(src.id)!;
-				live.filmstrip ??= new Array(filmstripFrameCount(src.duration)).fill(
-					null,
-				);
+				live.filmstrip ??= new Array(count).fill(null);
 				live.filmstrip[index] = URL.createObjectURL(frame);
+				frames[index] = frame;
 			},
 			isLive,
 		);
+		const whole = frames.filter(Boolean).length === count;
+		if (count > 0 && whole && isLive()) {
+			void putMediaProbeFilmstrip(src.id, frames).catch(() => {});
+		}
 	}
 
 	#revoke(src: SequenceSource) {
@@ -661,7 +685,8 @@ export class SequenceSourceRegistry {
 		const first = this.get(src.cutList?.slides[0]);
 		let thumb: string | null = null;
 		if (first?.kind === "image") {
-			thumb = (await makeThumbUrl(first.file))?.url ?? null;
+			const made = await makeThumb(first.file);
+			thumb = made && URL.createObjectURL(made.thumb);
 		} else if (first?.thumbUrl) {
 			const blob = await fetch(first.thumbUrl)
 				.then((r) => r.blob())
@@ -677,12 +702,20 @@ export class SequenceSourceRegistry {
 		live.thumbPending = false;
 	}
 
-	async #buildVideo(file: File): Promise<SequenceSource | null> {
+	async #buildVideo(
+		file: File,
+		stored?: StoredMediaProbe,
+	): Promise<SequenceSource | null> {
 		const objectUrl = URL.createObjectURL(file);
-		const probe = await probeSlideVideo(file);
+		const probe = stored ?? (await probeSlideVideo(file));
 		if (!probe) {
 			URL.revokeObjectURL(objectUrl);
 			return null;
+		}
+		if (!stored) {
+			void putMediaProbes([{ id: stableSourceId(file), ...probe }]).catch(
+				() => {},
+			);
 		}
 		const eligible = needsProxy(probe.width, probe.height);
 		// Read here, not when the job starts: the user's choice decides whether there
@@ -776,11 +809,11 @@ const SVG_FIRST_SIDE = 2048;
 /** Big enough for a crisp chip; the size reported is only read for its shape. */
 const SVG_THUMB_SIDE = 512;
 
-/** Cover-cropped square JPEG for a chip, as an object URL. */
-async function makeThumbUrl(
+/** Cover-cropped square JPEG for a chip, and the image's own size. */
+async function makeThumb(
 	file: File,
 	size = THUMB_SIZE,
-): Promise<{ url: string; width: number; height: number } | null> {
+): Promise<{ thumb: Blob; width: number; height: number } | null> {
 	let bitmap: ImageBitmap | undefined;
 	try {
 		bitmap = await createImageBitmap(
@@ -812,7 +845,7 @@ async function makeThumbUrl(
 			type: "image/jpeg",
 			quality: 0.8,
 		});
-		return { url: URL.createObjectURL(blob), width: w, height: h };
+		return { thumb: blob, width: w, height: h };
 	} catch {
 		// Not a decodable image, or no OffscreenCanvas.
 		return null;
