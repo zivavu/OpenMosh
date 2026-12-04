@@ -15,6 +15,7 @@
 	import {
 		Crop,
 		Eraser,
+		Move,
 		Pause,
 		Pipette,
 		Play,
@@ -33,6 +34,7 @@
 		createChromaKey,
 		createKeyPoint,
 		DEFAULT_KEY_POINT,
+		DEFAULT_STILL_CUT,
 		FULL_CROP,
 		IDENTITY_MASK_TRANSFORM,
 		isDefaultKeyPoints,
@@ -48,6 +50,8 @@
 		sourceSpeed,
 		SPEED_MAX,
 		SPEED_MIN,
+		STILL_RANGE_MAX,
+		STILL_SOFTNESS_MAX,
 		type AnimatedKey,
 		type ChromaKey,
 		type CropRect,
@@ -60,7 +64,10 @@
 		type SourceEdit,
 		type SourceEditAnim,
 		type SourceSpan,
+		type StillCut,
 	} from "../../media";
+	import { readPlateFrames } from "../../media/plate-frames";
+	import { buildPlate, plateDab, plateSize } from "../../media/still-plate";
 	import {
 		maskShift,
 		maskToSdf,
@@ -123,14 +130,14 @@
 	}
 
 	/** Which tool the preview's pointer belongs to. Only one can own a drag. */
-	type Tool = "key" | "crop" | "erase";
+	type Tool = "key" | "crop" | "erase" | "motion";
 	let tool = $state<Tool>("key");
 	/** The track each tool animates, for shortcuts that act on "this" track. */
-	const TOOL_TRACK = {
+	const TOOL_TRACK: Partial<Record<Tool, TrackId>> = {
 		key: "key",
 		crop: "crop",
 		erase: "mask",
-	} as const satisfies Record<Tool, TrackId>;
+	};
 
 	const TOOLS: { value: Tool; label: string; hint: string }[] = [
 		{
@@ -148,7 +155,16 @@
 			label: "Erase",
 			hint: "Paint over what should go; Alt paints it back. With the Erase track on, each key holds the shape painted at it — and Shift-drag or Shape X/Y moves that shape",
 		},
+		{
+			value: "motion",
+			label: "Motion",
+			hint: "Keeps what moves and removes the background that stays put, learned from the whole clip. Where some background is left over, go to a frame where that spot is clear and paint over it",
+		},
 	];
+	/** Motion needs a clip to look across; an image has one frame. */
+	let tools = $derived(
+		TOOLS.filter((t) => t.value !== "motion" || duration > 0),
+	);
 
 	/** Brush width as a share of the preview's long edge. */
 	const BRUSH_DEFAULT = 0.12;
@@ -415,6 +431,7 @@
 		return () => {
 			cancelled = true;
 			playing = false;
+			buildAbort?.abort();
 			if (media && "pause" in media) media.pause();
 			media = null;
 			sampler?.dispose();
@@ -464,6 +481,7 @@
 			return;
 		}
 		preview = made;
+		plateUploaded = -1;
 		untrack(() => showFrame(true));
 		return () => {
 			if (preview === made) preview = null;
@@ -701,6 +719,167 @@
 		onChange(withTrack({ ...edit, mask: null }, "mask", []));
 	}
 
+	/** The still cut as stored, or its defaults before its first use. */
+	let still = $derived<StillCut>(edit.still ?? DEFAULT_STILL_CUT);
+	type Plate = { px: Uint8ClampedArray<ArrayBuffer>; w: number; h: number };
+	/** The plate while the dialog is open, so a repair paints straight into it. */
+	let plate: Plate | null = null;
+	/** The data URL `plate` was last built from, so an undo reloads it. */
+	let plateLoaded: string | null = null;
+	/** Bumped on every change to `plate`, so the preview uploads it once. */
+	let plateVersion = 0;
+	let plateUploaded = -1;
+	/** How far a plate being built has got, 0..1; null when none is. */
+	let building = $state<number | null>(null);
+	let buildError = $state<string | null>(null);
+	let buildAbort: AbortController | null = null;
+	/** Show the background the cut compares against, in place of the frame. */
+	let showPlate = $state(false);
+
+	function loadPlate() {
+		const url = still.plate;
+		if (url === plateLoaded) return;
+		plateLoaded = url;
+		plate = null;
+		plateVersion++;
+		if (!url) {
+			paint();
+			return;
+		}
+		const img = new Image();
+		img.onload = () => {
+			if (plateLoaded !== url) return;
+			const c = document.createElement("canvas");
+			c.width = img.naturalWidth;
+			c.height = img.naturalHeight;
+			const ctx = c.getContext("2d", { willReadFrequently: true });
+			if (!ctx) return;
+			ctx.drawImage(img, 0, 0);
+			plate = {
+				px: ctx.getImageData(0, 0, c.width, c.height).data,
+				w: c.width,
+				h: c.height,
+			};
+			plateVersion++;
+			paint();
+		};
+		img.src = url;
+	}
+
+	function plateUrl(p: Plate): string {
+		const c = document.createElement("canvas");
+		c.width = p.w;
+		c.height = p.h;
+		c.getContext("2d")?.putImageData(new ImageData(p.px, p.w, p.h), 0, 0);
+		return c.toDataURL("image/png");
+	}
+
+	function setStill(patch: Partial<StillCut>, coalesceKey?: string) {
+		beforeEdit(coalesceKey);
+		onChange({ ...edit, still: { ...still, ...patch } });
+	}
+
+	/** Builds the plate from frames across the whole clip, and switches the cut on. */
+	async function findBackground() {
+		if (building !== null || !mediaSize) return;
+		const size = plateSize(mediaSize.w, mediaSize.h);
+		const ac = new AbortController();
+		buildAbort = ac;
+		building = 0;
+		buildError = null;
+		try {
+			const frames = await readPlateFrames(
+				source.proxyFile ?? source.file,
+				size.w,
+				size.h,
+				ac.signal,
+				(p) => (building = p * 0.5),
+			);
+			if (frames.length < 2) throw new Error("one frame");
+			const px = await buildPlate(
+				frames,
+				size.w,
+				size.h,
+				ac.signal,
+				(p) => (building = 0.5 + p * 0.5),
+			);
+			const made = { px, ...size };
+			const url = plateUrl(made);
+			plate = made;
+			plateLoaded = url;
+			plateVersion++;
+			setStill({ enabled: true, plate: url });
+		} catch {
+			if (!ac.signal.aborted) {
+				buildError = "Couldn't read enough frames from this video.";
+			}
+		} finally {
+			if (buildAbort === ac) {
+				buildAbort = null;
+				building = null;
+			}
+		}
+	}
+
+	function setStillOn(on: boolean) {
+		if (on && !still.plate) void findBackground();
+		else setStill({ enabled: on });
+	}
+
+	let plateStroke: {
+		base: Uint8ClampedArray;
+		frame: Uint8ClampedArray;
+		cover: Float32Array;
+		dab: ReturnType<typeof createStroke>;
+	} | null = null;
+
+	/** A repair stroke takes the frame on screen, drawn down to the plate's size. */
+	function startPlateStroke(): boolean {
+		const p = plate;
+		const full = preview?.framePixels();
+		if (!p || !full) return false;
+		const src = document.createElement("canvas");
+		src.width = full.width;
+		src.height = full.height;
+		src.getContext("2d")?.putImageData(full, 0, 0);
+		const dst = document.createElement("canvas");
+		dst.width = p.w;
+		dst.height = p.h;
+		const ctx = dst.getContext("2d", { willReadFrequently: true });
+		if (!ctx) return false;
+		ctx.imageSmoothingQuality = "high";
+		ctx.drawImage(src, 0, 0, p.w, p.h);
+		const frame = ctx.getImageData(0, 0, p.w, p.h).data;
+		const base = p.px.slice();
+		const cover = new Float32Array(p.w * p.h);
+		plateStroke = {
+			base,
+			frame,
+			cover,
+			dab: createStroke((x, y, r) =>
+				plateDab(p.px, base, frame, cover, p.w, p.h, x, y, r, softness),
+			),
+		};
+		return true;
+	}
+
+	/** Carry the repair to a point in raw-buffer pixels. */
+	function plateStrokeTo(x: number, y: number) {
+		const p = plate;
+		if (!p || !plateStroke || !raw) return;
+		const r = (brush * Math.max(p.w, p.h)) / 2;
+		plateStroke.dab((x / raw.width) * p.w, (y / raw.height) * p.h, r);
+		plateVersion++;
+	}
+
+	function commitPlate() {
+		plateStroke = null;
+		if (!plate) return;
+		const url = plateUrl(plate);
+		plateLoaded = url;
+		onChange({ ...edit, still: { ...still, plate: url } });
+	}
+
 	/** The frame on the preview, keyed and erased by the renderer's own shader. Drawn
 	 * at the canvas's on-screen pixels, so every pixel shown is one the key judged. */
 	function paint() {
@@ -721,7 +900,16 @@
 		if (canvas.height !== h) canvas.height = h;
 		const maskPx = maskPixels();
 		preview.setMask(maskPx, raw.width, raw.height);
-		preview.draw($state.snapshot(key) as ChromaKey, soloPoint);
+		if (plateUploaded !== plateVersion) {
+			preview.setPlate(plate?.px ?? null, plate?.w ?? 0, plate?.h ?? 0);
+			plateUploaded = plateVersion;
+		}
+		preview.draw(
+			$state.snapshot(key) as ChromaKey,
+			soloPoint,
+			plate && still.enabled ? ($state.snapshot(still) as StillCut) : null,
+			showPlate && !!plate,
+		);
 	}
 
 	// A resized dialog changes how many pixels the canvas holds.
@@ -902,6 +1090,11 @@
 		if (ready) loadMask();
 	});
 
+	$effect(() => {
+		void still.plate;
+		if (ready) untrack(loadPlate);
+	});
+
 	// Repaint when a knob moves; playback repaints every frame on its own.
 	$effect(() => {
 		// Read every knob, so any of them moving re-runs this.
@@ -915,6 +1108,8 @@
 			live.maskNext,
 			live.maskMix,
 			crop,
+			still,
+			showPlate,
 		];
 		if (ready && !playing) paint();
 	});
@@ -1008,6 +1203,7 @@
 
 	type Drag =
 		| { kind: "erase" }
+		| { kind: "plate" }
 		| {
 				kind: "crop";
 				crop: CropDrag;
@@ -1031,6 +1227,15 @@
 		if (!p) return;
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 		gestureTime = currentTime;
+
+		if (tool === "motion") {
+			if (!still.plate || !startPlateStroke()) return;
+			beforeEdit();
+			drag = { kind: "plate" };
+			plateStrokeTo(p.x, p.y);
+			paint();
+			return;
+		}
 
 		if (tool === "erase") {
 			// One entry per stroke, taken before the first dab.
@@ -1093,6 +1298,13 @@
 			paint();
 			return;
 		}
+		if (drag.kind === "plate") {
+			const p = atEvent(e);
+			if (!p) return;
+			plateStrokeTo(p.x, p.y);
+			paint();
+			return;
+		}
 		if (drag.kind === "erase") {
 			const p = atEvent(e);
 			if (!p) return;
@@ -1130,6 +1342,7 @@
 			painting = false;
 			stroke = null;
 		}
+		if (drag?.kind === "plate") commitPlate();
 		drag = null;
 		gestureTime = null;
 	}
@@ -1159,12 +1372,20 @@
 		key: key.enabled || trackOn("key") || !isDefaultKeyPoints(key.points),
 		crop: !isFullCrop(crop) || trackOn("crop"),
 		erase: !!edit.mask || !!live.mask || trackOn("mask"),
+		motion: !!edit.still,
 	});
 
 	/** Put one tool back where it started, its track included. */
 	function resetTool(t: Tool) {
 		if (t === "erase") {
 			clearMask();
+			return;
+		}
+		if (t === "motion") {
+			beforeEdit();
+			showPlate = false;
+			const { still: _, ...rest } = edit;
+			onChange(rest);
 			return;
 		}
 		beforeEdit();
@@ -1279,7 +1500,8 @@
 		// Delete takes out the key under the playhead, on the open tool's track.
 		if (e.key === "Delete" && duration > 0) {
 			if ((e.target as HTMLElement | null)?.closest("input, textarea")) return;
-			const order: TrackId[] = [TOOL_TRACK[tool], "crop", "key", "mask"];
+			const own = TOOL_TRACK[tool];
+			const order: TrackId[] = [...(own ? [own] : []), "crop", "key", "mask"];
 			const id = order.find((t) => keyHere(t));
 			if (!id) return;
 			e.preventDefault();
@@ -1517,7 +1739,7 @@
 
 			<div class="side">
 				<div class="bar-cluster tool-bar">
-					{#each TOOLS as t (t.value)}
+					{#each tools as t (t.value)}
 						<button
 							class="tool-btn"
 							class:open={tool === t.value}
@@ -1526,6 +1748,7 @@
 						>
 							{#if t.value === "key"}<Pipette size={12} />
 							{:else if t.value === "crop"}<Crop size={12} />
+							{:else if t.value === "motion"}<Move size={12} />
 							{:else}<Eraser size={12} />{/if}
 							{t.label}
 						</button>
@@ -1719,6 +1942,141 @@
 							/>
 							<span class="val">{Math.round(crop.h * 100)}%</span>
 						</div>
+					{:else if tool === "motion"}
+						<div class="row">
+							<label for="mo-on">Keep what moves</label>
+							<Checkbox
+								id="mo-on"
+								checked={still.enabled}
+								disabled={building !== null}
+								onchange={(e) => setStillOn(e.currentTarget.checked)}
+							/>
+						</div>
+
+						{#if building !== null}
+							<p class="tool-note">
+								Looking for the background… {Math.round(building * 100)}%
+							</p>
+						{:else if buildError}
+							<p class="tool-note">{buildError}</p>
+						{/if}
+
+						<div class="row stacked">
+							<span class="row-label">Background</span>
+							<div class="bar-cluster reach-toggle">
+								<button
+									class="tool-btn"
+									disabled={building !== null}
+									title="Look across the clip again for the background. Repairs you painted are lost."
+									onclick={findBackground}
+								>
+									{still.plate ? "Find again" : "Find"}
+								</button>
+								<button
+									class="tool-btn"
+									class:open={showPlate}
+									aria-pressed={showPlate}
+									disabled={!still.plate}
+									title="Shows the background each frame is compared with. If something on it isn't background, go to a frame where that spot is clear and paint over it."
+									onclick={() => (showPlate = !showPlate)}
+								>
+									Show
+								</button>
+							</div>
+						</div>
+
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div
+							class="row"
+							title="How different from the background a pixel has to be to stay. Raise it if background is left behind; lower it if parts of the subject go. Double-click to reset."
+							ondblclick={() => setStill({ range: DEFAULT_STILL_CUT.range })}
+						>
+							<label for="mo-range">Range</label>
+							<RangeSlider
+								id="mo-range"
+								value={still.range}
+								min={0}
+								max={STILL_RANGE_MAX}
+								step={0.001}
+								disabled={!still.enabled}
+								oninput={(v) => setStill({ range: v }, "still-range")}
+								display={percentOf(STILL_RANGE_MAX)}
+							/>
+							<span class="val">{keyPct(still.range / STILL_RANGE_MAX)}</span>
+						</div>
+
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div
+							class="row"
+							title="How soft the cut's edge is. Double-click to reset."
+							ondblclick={() =>
+								setStill({ softness: DEFAULT_STILL_CUT.softness })}
+						>
+							<label for="mo-soft">Softness</label>
+							<RangeSlider
+								id="mo-soft"
+								value={still.softness}
+								min={0}
+								max={STILL_SOFTNESS_MAX}
+								step={0.001}
+								disabled={!still.enabled}
+								oninput={(v) => setStill({ softness: v }, "still-softness")}
+								display={percentOf(STILL_SOFTNESS_MAX)}
+							/>
+							<span class="val"
+								>{keyPct(still.softness / STILL_SOFTNESS_MAX)}</span
+							>
+						</div>
+
+						<div
+							class="row stacked"
+							title="Whole frame cuts background wherever it shows. Connected cuts only background joined to the frame's edge, so parts of the subject that match the background stay."
+						>
+							<span class="row-label">Reach</span>
+							<div
+								class="bar-cluster reach-toggle"
+								role="group"
+								aria-label="Reach"
+							>
+								<button
+									class="tool-btn"
+									class:open={!still.connected}
+									aria-pressed={!still.connected}
+									disabled={!still.enabled}
+									onclick={() => setStill({ connected: false })}
+								>
+									Whole frame
+								</button>
+								<button
+									class="tool-btn"
+									class:open={still.connected}
+									aria-pressed={still.connected}
+									disabled={!still.enabled}
+									onclick={() => setStill({ connected: true })}
+								>
+									Connected
+								</button>
+							</div>
+						</div>
+
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div
+							class="row"
+							title="Size of the repair brush, as a share of the frame. Double-click to reset."
+							ondblclick={() => (brush = BRUSH_DEFAULT)}
+						>
+							<label for="mo-brush">Brush</label>
+							<RangeSlider
+								id="mo-brush"
+								value={brush}
+								min={0.02}
+								max={0.5}
+								step={0.01}
+								oninput={(v) => (brush = v)}
+								display={percent}
+							/>
+							<span class="val">{Math.round(brush * 100)}%</span>
+						</div>
 					{:else}
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
@@ -1907,6 +2265,10 @@
 		cursor: copy;
 	}
 
+	.canvas-wrap canvas.tool-motion {
+		cursor: cell;
+	}
+
 	.crop-shade {
 		position: absolute;
 		background: rgba(0, 0, 0, 0.6);
@@ -2007,6 +2369,12 @@
 		gap: 0.6rem;
 		padding-bottom: 0.7rem;
 		border-bottom: 1px solid var(--line);
+	}
+
+	.tool-note {
+		margin: 0;
+		font-size: 0.7rem;
+		color: var(--text-3);
 	}
 
 	.tool-hint {

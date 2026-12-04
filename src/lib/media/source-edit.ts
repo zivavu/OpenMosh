@@ -94,6 +94,32 @@ export function hasConnectedPoint(key: ChromaKey | undefined): boolean {
 	return !!key?.enabled && key.points.some((p) => p.connected && p.on);
 }
 
+/** Takes out what holds still: every pixel close to the clip's own background. */
+export interface StillCut {
+	enabled: boolean;
+	/** The background with what moves taken out, as a PNG data URL in source space,
+	 * at most PLATE_MAX long. Null until it is built. */
+	plate: string | null;
+	/** OKLab distance from the plate that is fully cut. */
+	range: number;
+	/** Width of the fade past `range`. */
+	softness: number;
+	/** Cut only background joined to the frame's edge, so the subject keeps the
+	 * colours it shares with what is behind it. */
+	connected: boolean;
+}
+
+export const STILL_RANGE_MAX = 0.3;
+export const STILL_SOFTNESS_MAX = 0.2;
+
+export const DEFAULT_STILL_CUT: StillCut = {
+	enabled: false,
+	plate: null,
+	range: 0.05,
+	softness: 0.03,
+	connected: true,
+};
+
 /** A rectangle of the source to keep, normalized to its own frame. */
 export interface CropRect {
 	x: number;
@@ -162,6 +188,8 @@ export interface SourceEdit {
 	/** Hand-erased areas, as a PNG data URL: the red channel is coverage, so white
 	 * keeps a pixel and black takes it out. In source space, not crop space. */
 	mask: string | null;
+	/** Absent until the still background cut is first used. */
+	still?: StillCut;
 	/** Playback rate, 1 = as shot. Absent means 1. Keyframes stay on media time. */
 	speed?: number;
 	/** The stretch of the media a clip plays, in the media's own seconds. Absent
@@ -238,6 +266,8 @@ export function isIdleSourceEdit(edit: SourceEdit | undefined): boolean {
 		isDefaultKeyPoints(k.points) &&
 		isFullCrop(edit.crop) &&
 		!edit.mask &&
+		!edit.still?.enabled &&
+		!edit.still?.plate &&
 		sourceSpeed(edit) === 1 &&
 		!edit.span &&
 		!hasAnimation(edit)
@@ -370,9 +400,30 @@ export function normalizeSourceEdit(raw: unknown): SourceEdit {
 			? { speed: Math.min(SPEED_MAX, Math.max(SPEED_MIN, e.speed)) }
 			: {}),
 		...normalizeSpan(e.span),
+		...normalizeStill(e.still),
 		// Only a data URL is any use to the loader; anything else would fail asynchronously.
 		mask:
 			typeof e.mask === "string" && e.mask.startsWith("data:") ? e.mask : null,
+	};
+}
+
+function normalizeStill(raw: unknown): { still?: StillCut } {
+	if (!raw || typeof raw !== "object") return {};
+	const s = raw as Partial<StillCut>;
+	const d = DEFAULT_STILL_CUT;
+	const plate =
+		typeof s.plate === "string" && s.plate.startsWith("data:") ? s.plate : null;
+	return {
+		still: {
+			enabled: !!s.enabled && !!plate,
+			plate,
+			range: Math.min(STILL_RANGE_MAX, Math.max(0, num(s.range, d.range))),
+			softness: Math.min(
+				STILL_SOFTNESS_MAX,
+				Math.max(0, num(s.softness, d.softness)),
+			),
+			connected: s.connected !== false,
+		},
 	};
 }
 
@@ -525,6 +576,7 @@ export function sampleSourceEdit(edit: SourceEdit, time: number): SourceEdit {
 			: edit.chromaKey,
 		crop: crop ?? edit.crop,
 		mask,
+		...(edit.still ? { still: edit.still } : {}),
 		// Only when there is a second shape to reach; with one the renderer takes the
 		// plain path.
 		maskNext: next !== mask ? next : undefined,

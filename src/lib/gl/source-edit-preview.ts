@@ -1,4 +1,4 @@
-import type { ChromaKey, KeyColor } from "../media";
+import type { ChromaKey, KeyColor, StillCut } from "../media";
 import { SOURCE_EDIT_PREVIEW_FRAG } from "./effect-shaders";
 import {
 	compileKeyProgram,
@@ -6,6 +6,7 @@ import {
 	setKeyPointUniforms,
 	type KeyProgram,
 } from "./key-pass";
+import { PlateMatte } from "./plate-matte";
 
 /**
  * The media editor's view of a source: its decoded frame keyed by the same shader
@@ -23,6 +24,10 @@ export class SourceEditPreview {
 	#frameFbo: WebGLFramebuffer;
 	#mask: WebGLTexture;
 	#hasMask = false;
+	#matte: PlateMatte;
+	#plate: WebGLTexture;
+	#plateW = 0;
+	#plateH = 0;
 
 	constructor(canvas: HTMLCanvasElement) {
 		const gl = canvas.getContext("webgl2", {
@@ -37,6 +42,8 @@ export class SourceEditPreview {
 		this.#reach = new KeyReachPass(gl);
 		this.#frame = this.#texture();
 		this.#mask = this.#texture();
+		this.#matte = new PlateMatte(gl);
+		this.#plate = this.#texture();
 		this.#frameFbo = gl.createFramebuffer()!;
 
 		const vao = gl.createVertexArray();
@@ -104,9 +111,36 @@ export class SourceEditPreview {
 		);
 	}
 
+	/** The still background's plate, RGBA; null drops it. */
+	setPlate(px: Uint8ClampedArray | null, w: number, h: number) {
+		const has = !!px && w > 0 && h > 0;
+		this.#plateW = has ? w : 0;
+		this.#plateH = has ? h : 0;
+		if (!px || !has) return;
+		const gl = this.#gl;
+		gl.bindTexture(gl.TEXTURE_2D, this.#plate);
+		gl.texImage2D(
+			gl.TEXTURE_2D,
+			0,
+			gl.RGBA,
+			w,
+			h,
+			0,
+			gl.RGBA,
+			gl.UNSIGNED_BYTE,
+			px,
+		);
+	}
+
 	/** The whole frame, uncropped (the dialog shades the crop itself), into the canvas.
-	 * `solo`: cut with that point alone, or -1 for the whole key. */
-	draw(key: ChromaKey, solo = -1) {
+	 * `solo`: cut with that point alone, or -1 for the whole key. `showPlate` draws
+	 * the still background's plate as it stands, untouched by any cut. */
+	draw(
+		key: ChromaKey,
+		solo = -1,
+		still: StillCut | null = null,
+		showPlate = false,
+	) {
 		const gl = this.#gl;
 		gl.clearColor(0, 0, 0, 0);
 		if (!this.hasFrame) {
@@ -115,7 +149,22 @@ export class SourceEditPreview {
 			gl.clear(gl.COLOR_BUFFER_BIT);
 			return;
 		}
-		const reach = this.#reach.run(this.#frame, this.#frameW, this.#frameH, key);
+		const plate = showPlate && this.#plateW > 0;
+		const reach = plate
+			? null
+			: this.#reach.run(this.#frame, this.#frameW, this.#frameH, key);
+		const matte =
+			plate || !still
+				? null
+				: this.#matte.run(
+						this.#frame,
+						this.#frameW,
+						this.#frameH,
+						this.#plate,
+						this.#plateW,
+						this.#plateH,
+						still,
+					);
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
 		gl.clear(gl.COLOR_BUFFER_BIT);
@@ -124,11 +173,14 @@ export class SourceEditPreview {
 		gl.useProgram(prog.program);
 		// -1: the canvas's first row is the top, as the source texture's is.
 		if (u["u_flipY"]) gl.uniform1f(u["u_flipY"], -1);
-		setKeyPointUniforms(gl, prog, key);
+		setKeyPointUniforms(gl, prog, plate ? { ...key, enabled: false } : key);
 		if (u["u_keySolo"]) gl.uniform1f(u["u_keySolo"], solo + 1);
 		this.#reach.bind(prog, reach);
+		this.#matte.bind(prog, matte);
 		if (u["u_crop"]) gl.uniform4f(u["u_crop"], 0, 0, 1, 1);
-		if (u["u_hasMask"]) gl.uniform1f(u["u_hasMask"], this.#hasMask ? 1 : 0);
+		if (u["u_hasMask"]) {
+			gl.uniform1f(u["u_hasMask"], this.#hasMask && !plate ? 1 : 0);
+		}
 		if (u["u_maskSdf"]) gl.uniform1f(u["u_maskSdf"], 0);
 		if (u["u_maskMix"]) gl.uniform1f(u["u_maskMix"], 0);
 		if (u["u_maskShift"]) gl.uniform2f(u["u_maskShift"], 0, 0);
@@ -141,9 +193,29 @@ export class SourceEditPreview {
 		gl.bindTexture(gl.TEXTURE_2D, this.#mask);
 		if (u["u_maskNext"]) gl.uniform1i(u["u_maskNext"], 4);
 		gl.activeTexture(gl.TEXTURE0);
-		gl.bindTexture(gl.TEXTURE_2D, this.#frame);
+		gl.bindTexture(gl.TEXTURE_2D, plate ? this.#plate : this.#frame);
 		if (u["u_texture"]) gl.uniform1i(u["u_texture"], 0);
 		gl.drawArrays(gl.TRIANGLES, 0, 6);
+	}
+
+	/** The whole decoded frame, RGBA rows from the top. */
+	framePixels(): ImageData | null {
+		if (!this.hasFrame) return null;
+		const gl = this.#gl;
+		const w = this.#frameW;
+		const h = this.#frameH;
+		gl.bindFramebuffer(gl.FRAMEBUFFER, this.#frameFbo);
+		gl.framebufferTexture2D(
+			gl.FRAMEBUFFER,
+			gl.COLOR_ATTACHMENT0,
+			gl.TEXTURE_2D,
+			this.#frame,
+			0,
+		);
+		const px = new Uint8ClampedArray(w * h * 4);
+		gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		return new ImageData(px, w, h);
 	}
 
 	/** The frame's average colour in a small square around (x, y), 0..1 of the frame.
@@ -196,6 +268,8 @@ export class SourceEditPreview {
 	dispose() {
 		const gl = this.#gl;
 		this.#reach.dispose();
+		this.#matte.dispose();
+		gl.deleteTexture(this.#plate);
 		gl.deleteProgram(this.#prog.program);
 		gl.deleteTexture(this.#frame);
 		gl.deleteTexture(this.#mask);

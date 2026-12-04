@@ -134,6 +134,9 @@ uniform vec2 u_maskShift;
 uniform vec3 u_maskXform;
 // The part of the source to keep: xy = origin, zw = size, both normalized.
 uniform vec4 u_crop;
+// How much of the source is still background, in source uv; r = 1 cuts. Off at <= 0.
+uniform sampler2D u_stillMatte;
+uniform float u_hasStill;
 
 // Grown by a texel: the reach is coarse, and its rim would leave a halo of backdrop.
 float keyReach(vec2 srcUv) {
@@ -186,6 +189,7 @@ vec4 editedSource(sampler2D tex, vec2 uv) {
     c.a *= mix(1.0, cover, inside);
   }
   if (u_chromaOn > 0.0) c.a *= keyCoverage(c.rgb, srcUv);
+  if (u_hasStill > 0.0) c.a *= 1.0 - texture(u_stillMatte, srcUv).r;
   return c;
 }
 `;

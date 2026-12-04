@@ -326,15 +326,49 @@ function packGlb(json: object, bin: Buffer): Buffer {
 
 /** An animated GIF: one solid frame per colour, `delayMs` each. */
 export function gifFile(name: string, colors: Rgb[], size = 64, delayMs = 200) {
+	const frames = colors.map((_, index) => new Array(size * size).fill(index));
+	return gifOf(name, colors, frames, size, delayMs);
+}
+
+/** A `fg` square crossing a still `bg`, a step each frame. */
+export function movingSquareGif(
+	name: string,
+	bg: Rgb,
+	fg: Rgb,
+	size = 64,
+	count = 8,
+	delayMs = 100,
+) {
+	const side = size / 4;
+	const frames = Array.from({ length: count }, (_, f) => {
+		const x0 = Math.round(((size - side) * f) / (count - 1));
+		const y0 = (size - side) / 2;
+		return Array.from({ length: size * size }, (_, i) => {
+			const x = i % size;
+			const y = Math.floor(i / size);
+			return x >= x0 && x < x0 + side && y >= y0 && y < y0 + side ? 1 : 0;
+		});
+	});
+	return gifOf(name, [bg, fg], frames, size, delayMs);
+}
+
+/** A GIF from palette indices, one array per frame. */
+function gifOf(
+	name: string,
+	colors: Rgb[],
+	frameIndices: number[][],
+	size: number,
+	delayMs: number,
+) {
 	const palette = colors.flatMap((c) => [c.r, c.g, c.b]);
 	// The global table holds a power of two entries; pad it with black.
 	const bits = Math.max(1, Math.ceil(Math.log2(colors.length)));
 	while (palette.length < 3 << bits) palette.push(0);
-	const frames = colors.flatMap((_, index) => [
+	const frames = frameIndices.flatMap((indices) => [
 		// Graphic control: no disposal, delay in hundredths.
 		...[0x21, 0xf9, 4, 0, (delayMs / 10) & 0xff, (delayMs / 10) >> 8, 0, 0],
 		...[0x2c, 0, 0, 0, 0, size & 0xff, size >> 8, size & 0xff, size >> 8, 0],
-		...lzw(new Array(size * size).fill(index), Math.max(2, bits)),
+		...lzw(indices, Math.max(2, bits)),
 	]);
 	const bytes = [
 		...Buffer.from("GIF89a"),
