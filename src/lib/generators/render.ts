@@ -12,6 +12,7 @@ import {
 } from "./gradient/shader";
 import type { GradientSpec } from "./gradient/spec";
 import { drawInk } from "./ink/render";
+import { embedSpec } from "./png-meta";
 import type { GeneratedSpec } from "./types";
 
 /** Longest side the supersampled buffer may reach. */
@@ -449,4 +450,13 @@ export function renderSpec(
 	return canvas.convertToBlob(
 		type === "image/jpeg" ? { type, quality: 0.95 } : { type },
 	);
+}
+
+/** A PNG carrying its own spec, which the app reads back as a generated image. */
+export async function renderPng(
+	spec: GeneratedSpec,
+	width: number,
+	height: number,
+): Promise<Blob> {
+	return embedSpec(await renderSpec(spec, width, height, "image/png"), spec);
 }
