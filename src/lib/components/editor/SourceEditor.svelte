@@ -1452,7 +1452,7 @@
 		onChange(next === 1 ? rest : { ...rest, speed: next });
 	}
 
-	/** Log₂ slider, as the video bar's: 1× sits at the centre, snapped to. */
+	/** Log₂ slider, as the clip panel's, with 1× snapped to. */
 	function setSpeedFromTrack(v: number) {
 		setSpeed(Math.abs(v) < 0.08 ? 1 : 2 ** v);
 	}
@@ -2682,7 +2682,7 @@
 		color: var(--text-2);
 	}
 
-	/* Wider than the video bar's: 0.25× to 4× on a log track is four octaves. */
+	/* Wider than the video bar's: 0.25× to 8× on a log track is five octaves. */
 	.speed {
 		display: flex;
 		align-items: center;

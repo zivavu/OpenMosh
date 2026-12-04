@@ -150,7 +150,7 @@ export const SPAN_MIN = 0.1;
 
 /** The speed range the edit dialog offers, and what a stored rate is held to. */
 export const SPEED_MIN = 0.25;
-export const SPEED_MAX = 4;
+export const SPEED_MAX = 8;
 
 export {
 	KEY_NEAR,

@@ -72,7 +72,7 @@ describe("resolveMediaLayersAt", () => {
 		const lane = laneWith([[0, 4]]);
 		const raw = JSON.parse(JSON.stringify(timelineOf([lane])));
 		raw.lanes[0].clips[0].speed = 16;
-		expect(normalizeMediaTimeline(raw).lanes[0].clips[0].speed).toBe(4);
+		expect(normalizeMediaTimeline(raw).lanes[0].clips[0].speed).toBe(8);
 		raw.lanes[0].clips[0].speed = 1;
 		expect(normalizeMediaTimeline(raw).lanes[0].clips[0].speed).toBeUndefined();
 	});
