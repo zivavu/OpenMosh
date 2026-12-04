@@ -17,6 +17,12 @@ export interface CapabilityReport {
 	slowBrowser: string | null;
 }
 
+export function isFirefox(
+	userAgent = typeof navigator !== "undefined" ? navigator.userAgent : "",
+): boolean {
+	return userAgent.includes("Firefox");
+}
+
 export function assess(c: Capabilities): CapabilityReport {
 	const report: CapabilityReport = {
 		blocking: null,
@@ -48,7 +54,7 @@ export function assess(c: Capabilities): CapabilityReport {
 
 async function canEncode(): Promise<boolean> {
 	if (typeof VideoEncoder === "undefined") return false;
-	for (const codec of ["vp8", "vp09.00.10.08", "av01.0.04M.08"]) {
+	for (const codec of ["vp8", "vp09.0010.08", "av01.0.04M.08"]) {
 		try {
 			const { supported } = await VideoEncoder.isConfigSupported({
 				codec,
@@ -85,6 +91,6 @@ export async function detectCapabilities(): Promise<CapabilityReport> {
 	return assess({
 		...probeGl(),
 		videoEncode: await canEncode(),
-		firefox: navigator.userAgent.includes("Firefox"),
+		firefox: isFirefox(),
 	});
 }
