@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.0.9](https://github.com/zivavu/OpenMosh/compare/v1.0.8...v1.0.9) (2026-12-04)
+
+Generated gradients, plasma and rings are now live in the editor and single mode. You can edit their settings in place, link them to the music, keyframe them in the editor, or randomize their pattern and colors. Live generators preview lighter by default (Optimize live generators in Settings turns it off; exports and saved frames always use full quality), and live scatter gradients draw faster. During playback, music-linked sliders redraw at most 60 times a second and pause with spectrums when scrolled out of view, and music-linked tracking blocks glide instead of refitting every frame. The playhead moves without redrawing the page, the timeline clock updates 30 times a second, and the sidebar skips hover effects while scrolling. Reopening a project loads the editor alongside it, shows a glitchy loader until it's ready, and no longer jumps around while the layout settles.
+
+
+### Added
+
+* Edit and animate generated gradients, plasma and rings live in the editor and single mode, and randomize their pattern and colors ([eb3fdd5](https://github.com/zivavu/OpenMosh/commit/eb3fdd52e25c1cbc8c421f59a2dbaf8bd5426743), [6c02be5](https://github.com/zivavu/OpenMosh/commit/6c02be525acff1e2143683909cca46be3b520101), [99bf189](https://github.com/zivavu/OpenMosh/commit/99bf189a52587b8a67e2f5c71fbf91076f4cf7c6))
+* Show a glitchy loader while a project reopens ([3aee836](https://github.com/zivavu/OpenMosh/commit/3aee836ce1b9e6a2f79c270a99689c6f7dc57284))
+
+
+### Fixed
+
+* Pan live generators by frame heights so linked pans stay smooth ([3a2af06](https://github.com/zivavu/OpenMosh/commit/3a2af06c25285fe84841e32e1886ba5f04d0ef98))
+* Stop the editor jumping around while a project opens ([67926f6](https://github.com/zivavu/OpenMosh/commit/67926f6c0442d367d3da1ea06543f88d8460250a))
+
+
+### Faster
+
+* Let music-linked tracking blocks glide instead of refitting every frame ([5993bd7](https://github.com/zivavu/OpenMosh/commit/5993bd76f52e1b8964c72f0ef8c0e646b5e64905))
+* Load the editor alongside the project it reopens ([a50a038](https://github.com/zivavu/OpenMosh/commit/a50a0380032b11df6d5b4fe1aade3de83acc00ce))
+* Move the playing playhead without redrawing the page, and update the timeline clock 30 times a second ([35f80e1](https://github.com/zivavu/OpenMosh/commit/35f80e1aa799a5c2e1d82582adfa1d088084d29c), [0df4e80](https://github.com/zivavu/OpenMosh/commit/0df4e8019dc9fceff5400a6f4e4b34d68ed4c7dd))
+* Preview live generators lighter, with a setting to turn it off, and speed up live scatter gradients ([ec460ae](https://github.com/zivavu/OpenMosh/commit/ec460ae695883aa7017b3d38d093698cfa72239b), [6c6e237](https://github.com/zivavu/OpenMosh/commit/6c6e2377c5f70370a5e8fcc01ac62129301d0439))
+* Redraw music-linked sliders at most 60 times a second, pause linked sliders and spectrums scrolled out of view, and skip hover effects while scrolling the sidebar ([cd6464a](https://github.com/zivavu/OpenMosh/commit/cd6464ae3b8a7bf1fad3cfca056f38bb107a0cb5), [5454f2c](https://github.com/zivavu/OpenMosh/commit/5454f2cdb2b409545eab9bafc2c00cbabdaae1b1), [a6f424f](https://github.com/zivavu/OpenMosh/commit/a6f424f0b2cd3fbe60679cf96860b64ce62a8d79))
+
 ## [1.0.8](https://github.com/zivavu/OpenMosh/compare/v1.0.7...v1.0.8) (2026-12-02)
 
 Clip fades in the editor can follow a curve: linear, smooth, fast or slow. Drag a number field sideways to change it or double-click it to reset it, and every effect slider marks its default and goes back to it in one click. Hold B to see the picture without effects. On the timeline, a clip shows its time and length while you drag or trim it, Esc mid-drag puts it back, \ fits the selected clips or the whole project in view, the arrow keys move the start marker between clip edges, and ? lists every shortcut. In a slideshow you can line the beat up by tapping or by typing an offset, halve or double the BPM, and snap cuts and clips to the beat. Its timeline shows the song's waveform and, while paused, the slide under the playhead, and you can paste images and videos into it. Exports take the project's name, show how long they have left (in the tab title too), and can be shared or copied from the toast once saved. A project file opens in its own mode wherever you drop it. Deleting a recent project or clearing every slideshow image can be undone, and a cleared slideshow stays cleared after a reload.
