@@ -1,5 +1,5 @@
 import { OKLAB_GLSL } from "../color-key";
-import type { StillCut } from "../media";
+import { STILL_CLEAN_MAX, type StillCut } from "../media";
 import { compileKeyProgram, ReachFill, type KeyProgram } from "./key-pass";
 
 /** Texture unit CHROMA_KEY_GLSL reads the still cut's matte from. */
@@ -110,6 +110,29 @@ void main() {
   outColor = vec4(bg, 0.0, 0.0, 1.0);
 }`;
 
+/** One texel of a min or max filter, over a cross or a square. Alternating the two
+ * over several passes grows an octagon, close enough to round that a clean-up
+ * leaves no square corners. */
+const MORPH_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_texture;
+uniform float u_square;
+uniform float u_grow;
+out vec4 outColor;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 hi = textureSize(u_texture, 0) - 1;
+  float v = texelFetch(u_texture, p, 0).r;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      if (x != 0 && y != 0 && u_square < 0.5) continue;
+      float a = texelFetch(u_texture, clamp(p + ivec2(x, y), ivec2(0), hi), 0).r;
+      v = u_grow > 0.5 ? max(v, a) : min(v, a);
+    }
+  }
+  outColor = vec4(v, 0.0, 0.0, 1.0);
+}`;
+
 interface Target {
 	tex: WebGLTexture;
 	fbo: WebGLFramebuffer;
@@ -124,7 +147,12 @@ export class PlateMatte {
 	#gl: WebGL2RenderingContext;
 	#fill: ReachFill;
 	#failed = false;
-	#progs: { dist: KeyProgram; bg: KeyProgram; join: KeyProgram } | null = null;
+	#progs: {
+		dist: KeyProgram;
+		bg: KeyProgram;
+		join: KeyProgram;
+		morph: KeyProgram;
+	} | null = null;
 	#targets: [Target, Target] | null = null;
 	#w = 0;
 	#h = 0;
@@ -190,7 +218,44 @@ export class PlateMatte {
 		gl.bindTexture(gl.TEXTURE_2D, targets[1].tex);
 		if (join.uniforms["u_texture"]) gl.uniform1i(join.uniforms["u_texture"], 0);
 		gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+		const r = Math.min(
+			STILL_CLEAN_MAX,
+			Math.max(0, Math.round(cut.clean ?? 0)),
+		);
+		if (r > 0) {
+			// Closing the cut takes out specks the subject left behind; opening it then
+			// fills small holes in the subject. Each ends where it began elsewhere.
+			let at = 0;
+			for (const grow of [true, false, false, true]) {
+				for (let i = 0; i < r; i++) {
+					at = this.#morph(progs.morph, targets, at, i % 2 === 1, grow);
+				}
+			}
+			return targets[at].tex;
+		}
 		return targets[0].tex;
+	}
+
+	/** One morph pass from targets[at] into the other; returns where it landed. */
+	#morph(
+		prog: KeyProgram,
+		targets: [Target, Target],
+		at: number,
+		square: boolean,
+		grow: boolean,
+	): number {
+		const gl = this.#gl;
+		const to = 1 - at;
+		this.#use(prog, targets[to]);
+		gl.activeTexture(gl.TEXTURE0);
+		gl.bindTexture(gl.TEXTURE_2D, targets[at].tex);
+		const u = prog.uniforms;
+		if (u["u_texture"]) gl.uniform1i(u["u_texture"], 0);
+		gl.uniform1f(u["u_square"], square ? 1 : 0);
+		gl.uniform1f(u["u_grow"], grow ? 1 : 0);
+		gl.drawArrays(gl.TRIANGLES, 0, 6);
+		return to;
 	}
 
 	/** Hands `matte` (from run) to a program built on CHROMA_KEY_GLSL. Always binds
@@ -221,6 +286,7 @@ export class PlateMatte {
 				dist: compileKeyProgram(gl, DIST_FRAG),
 				bg: compileKeyProgram(gl, BG_FRAG),
 				join: compileKeyProgram(gl, JOIN_FRAG),
+				morph: compileKeyProgram(gl, MORPH_FRAG),
 			};
 			if (!this.#targets) {
 				this.#targets = [this.#target(w, h), this.#target(w, h)];

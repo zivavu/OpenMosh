@@ -462,6 +462,7 @@ describe("still cut", () => {
 		range: 0.1,
 		softness: 0.02,
 		connected: false,
+		clean: 3,
 	};
 
 	it("is stored only once it has been used", () => {
@@ -489,6 +490,7 @@ describe("still cut", () => {
 		expect(s.range).toBeLessThanOrEqual(0.3);
 		expect(s.softness).toBe(0);
 		expect(s.connected).toBe(true);
+		expect(s.clean).toBe(2);
 	});
 
 	it("rides through a sampled edit when other tracks are keyed", () => {

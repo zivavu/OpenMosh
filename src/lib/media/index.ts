@@ -66,6 +66,7 @@ export {
 	SPAN_MIN,
 	SPEED_MIN,
 	SPEED_MAX,
+	STILL_CLEAN_MAX,
 	STILL_RANGE_MAX,
 	STILL_SOFTNESS_MAX,
 } from "./source-edit";
