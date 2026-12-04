@@ -417,7 +417,7 @@
 				: 1,
 	);
 
-	/** Log₂ track, as the media edit dialog's: 1× sits at the centre, snapped to. */
+	/** Log₂ track, as the media edit dialog's, with 1× snapped to. */
 	function setSpeedFromTrack(v: number) {
 		if (!clip) return;
 		const next = Math.abs(v) < 0.08 ? 1 : 2 ** v;
