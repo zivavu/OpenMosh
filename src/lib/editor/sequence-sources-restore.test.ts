@@ -115,3 +115,19 @@ test("a proxy that opened before is in from the start, and one the preview can't
 	expect(await store.getSequenceMediaProxy(file)).not.toBeNull();
 	registry.dispose();
 });
+
+test("a model drawn before gets its thumbnail back without drawing it again", async () => {
+	const file = new File(["v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"], "tri.obj", {
+		lastModified: 1,
+	});
+	const id = store.stableSourceId(file);
+	await stored([file]);
+	await store.putMediaProbes([
+		{ id, width: 0, height: 0, duration: 0, thumb: jpeg() },
+	]);
+	const registry = new SequenceSourceRegistry();
+	await registry.restore([id]);
+	expect(registry.get(id)).toMatchObject({ kind: "model" });
+	expect(registry.get(id)?.thumbUrl).toBeString();
+	registry.dispose();
+});
