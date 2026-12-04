@@ -171,7 +171,12 @@ export class MediaLayerDriver {
 			reverseMaxSide: PREVIEW_REVERSE_MAX_SIDE,
 		}).then((sampler) => {
 			this.#creating.delete(id);
-			if (!sampler) return;
+			if (!sampler) {
+				const src = this.#registry.get(sourceId);
+				if (src?.proxyFile === file)
+					this.#registry.proxyUnopenable(sourceId, file);
+				return;
+			}
 			if (this.#disposed) {
 				sampler.dispose();
 				return;
