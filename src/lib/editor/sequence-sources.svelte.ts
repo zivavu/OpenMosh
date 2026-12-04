@@ -297,7 +297,12 @@ export class SequenceSourceRegistry {
 
 			// Parsed up front, like a video's probe: it's what rejects a file with nothing to draw.
 			if (models.length > 0) {
-				const built = await Promise.all(models.map((f) => this.#buildModel(f)));
+				const probes = await getMediaProbes(models.map(stableSourceId));
+				const built = await Promise.all(
+					models.map((f) =>
+						this.#buildModel(f, probes.get(stableSourceId(f))?.thumb),
+					),
+				);
 				const batch = this.#accept(built);
 				this.loadingDone += models.length;
 				if (this.#disposed) return [];
@@ -641,13 +646,22 @@ export class SequenceSourceRegistry {
 		};
 	}
 
-	async #buildModel(file: File): Promise<SequenceSource | null> {
+	async #buildModel(
+		file: File,
+		storedThumb?: Blob | null,
+	): Promise<SequenceSource | null> {
 		const mesh = await parseMesh(file);
 		if (!mesh) return null;
-		const thumb = await renderMeshThumb(mesh, MODEL_THUMB_SIZE).catch(
-			() => null,
-		);
 		const id = stableSourceId(file);
+		let thumb = storedThumb ?? null;
+		if (!thumb) {
+			thumb = await renderMeshThumb(mesh, MODEL_THUMB_SIZE).catch(() => null);
+			if (thumb) {
+				void putMediaProbes([
+					{ id, width: 0, height: 0, duration: 0, thumb },
+				]).catch(() => {});
+			}
+		}
 		// Kept even if #accept then drops the source as a duplicate: the one already
 		// pooled under this id is the same file.
 		if (!this.#disposed) this.#meshes.set(id, mesh);
