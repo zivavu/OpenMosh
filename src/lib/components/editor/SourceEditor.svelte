@@ -67,7 +67,12 @@
 		type StillCut,
 	} from "../../media";
 	import { readPlateFrames } from "../../media/plate-frames";
-	import { buildPlate, plateDab, plateSize } from "../../media/still-plate";
+	import {
+		buildPlate,
+		plateDab,
+		plateSize,
+		strokeTarget,
+	} from "../../media/still-plate";
 	import {
 		maskShift,
 		maskToSdf,
@@ -158,7 +163,7 @@
 		{
 			value: "motion",
 			label: "Motion",
-			hint: "Keeps what moves and removes the background that stays put, learned from the whole clip. Where some background is left over, go to a frame where that spot is clear and paint over it",
+			hint: "Keeps what moves and removes the background that stays put, learned from the whole clip. Where it gets something wrong, paint over it with the brush below: a stroke fixes every frame",
 		},
 	];
 	/** Motion needs a clip to look across; an image has one frame. */
@@ -731,6 +736,8 @@
 	let plateUploaded = -1;
 	/** How far a plate being built has got, 0..1; null when none is. */
 	let building = $state<number | null>(null);
+	/** The repair brush's mode: Keep paints back subject the cut took. */
+	let keeping = $state(false);
 	let buildError = $state<string | null>(null);
 	let buildAbort: AbortController | null = null;
 	/** Show the background the cut compares against, in place of the frame. */
@@ -828,13 +835,13 @@
 
 	let plateStroke: {
 		base: Uint8ClampedArray;
-		frame: Uint8ClampedArray;
+		target: Uint8ClampedArray;
 		cover: Float32Array;
 		dab: ReturnType<typeof createStroke>;
 	} | null = null;
 
 	/** A repair stroke takes the frame on screen, drawn down to the plate's size. */
-	function startPlateStroke(): boolean {
+	function startPlateStroke(keep: boolean): boolean {
 		const p = plate;
 		const full = preview?.framePixels();
 		if (!p || !full) return false;
@@ -851,13 +858,14 @@
 		ctx.drawImage(src, 0, 0, p.w, p.h);
 		const frame = ctx.getImageData(0, 0, p.w, p.h).data;
 		const base = p.px.slice();
+		const target = strokeTarget(keep ? "keep" : "remove", base, frame);
 		const cover = new Float32Array(p.w * p.h);
 		plateStroke = {
 			base,
-			frame,
+			target,
 			cover,
 			dab: createStroke((x, y, r) =>
-				plateDab(p.px, base, frame, cover, p.w, p.h, x, y, r, softness),
+				plateDab(p.px, base, target, cover, p.w, p.h, x, y, r, softness),
 			),
 		};
 		return true;
@@ -1229,7 +1237,8 @@
 		gestureTime = currentTime;
 
 		if (tool === "motion") {
-			if (!still.plate || !startPlateStroke()) return;
+			// Alt is the transient form of the Remove / Keep switch.
+			if (!still.plate || !startPlateStroke(keeping !== e.altKey)) return;
 			beforeEdit();
 			drag = { kind: "plate" };
 			plateStrokeTo(p.x, p.y);
@@ -1977,7 +1986,7 @@
 									class:open={showPlate}
 									aria-pressed={showPlate}
 									disabled={!still.plate}
-									title="Shows the background each frame is compared with. If something on it isn't background, go to a frame where that spot is clear and paint over it."
+									title="Shows the background each frame is compared with. Spots painted with Keep show as empty."
 									onclick={() => (showPlate = !showPlate)}
 								>
 									Show
@@ -2059,13 +2068,49 @@
 							</div>
 						</div>
 
+						<div
+							class="row stacked"
+							title="Remove: what's under the brush on this frame counts as background, and goes from every frame. Keep: what's under the brush is never cut. Hold Alt to switch while you paint."
+						>
+							<span class="row-label">Brush</span>
+							<div
+								class="bar-cluster reach-toggle"
+								role="group"
+								aria-label="Brush"
+							>
+								<button
+									class="tool-btn"
+									class:open={!keeping}
+									aria-pressed={!keeping}
+									disabled={!still.enabled}
+									onclick={() => (keeping = false)}
+								>
+									Remove
+								</button>
+								<button
+									class="tool-btn"
+									class:open={keeping}
+									aria-pressed={keeping}
+									disabled={!still.enabled}
+									onclick={() => (keeping = true)}
+								>
+									Keep
+								</button>
+							</div>
+							<p class="tool-note">
+								{keeping
+									? "Paint over parts of the subject that got cut. Nothing there is cut again."
+									: "Paint over leftover background on a frame where it shows. It goes from every frame."}
+							</p>
+						</div>
+
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
 							class="row"
 							title="Size of the repair brush, as a share of the frame. Double-click to reset."
 							ondblclick={() => (brush = BRUSH_DEFAULT)}
 						>
-							<label for="mo-brush">Brush</label>
+							<label for="mo-brush">Brush size</label>
 							<RangeSlider
 								id="mo-brush"
 								value={brush}

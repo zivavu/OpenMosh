@@ -120,8 +120,11 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
 - Removing a still background is a source edit (Edit media's Motion tool, `SourceEdit.still`), not
   an effect: a plate (per pixel, the colour seen most often across ~40 frames,
   `media/still-plate.ts`) is built once and each frame is cut against it on the GPU
-  (`gl/plate-matte.ts`). A brush repaints the plate from the frame on screen where the
-  automatic plate kept part of the subject. The Motion Mask effect stays the live glitch it is.
+  (`gl/plate-matte.ts`). Per-pixel statistics can't tell a subject that rarely leaves a spot
+  from the wall behind it, so the fix is the brush, kept predictable on purpose: Remove copies
+  the frame on screen into the plate, Keep clears the plate's alpha so the spot is never cut.
+  I tried guessing what lies behind the subject instead; wrong guesses cut holes elsewhere.
+  The Motion Mask effect stays the live glitch it is.
 - A slideshow doesn't need a song. Without one it runs on its export duration (render
   settings) as its length and a hand-set BPM; its cuts are kept apart from each song's.
 - A saved slideshow enters the editor frozen into a cut list (`media/cut-list.ts`): a pool

@@ -32,8 +32,10 @@ void main() {
     }
   }
   vec3 f = sum / (u_taps.x * u_taps.y);
-  vec3 b = texelFetch(u_plate, p, 0).rgb;
-  outColor = vec4(distance(oklab(f), oklab(b)) * ${DIST_SCALE.toFixed(1)}, 0.0, 0.0, 1.0);
+  vec4 b = texelFetch(u_plate, p, 0);
+  // A clear plate marks a spot to always keep (a Keep stroke with nothing behind it).
+  float d = mix(1.0, distance(oklab(f), oklab(b.rgb)) * ${DIST_SCALE.toFixed(1)}, b.a);
+  outColor = vec4(d, 0.0, 0.0, 1.0);
 }`;
 
 /** How much of each texel is background, from the median distance of its 3x3

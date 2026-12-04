@@ -6,6 +6,7 @@ import {
 	plateDab,
 	plateSize,
 	plateTimes,
+	strokeTarget,
 } from "./still-plate";
 
 const W = 16;
@@ -84,7 +85,18 @@ describe("plateDab", () => {
 		const plate = base.slice();
 		const shot = frame([200, 100, 50]);
 		const cover = new Float32Array(W * H);
-		plateDab(plate, base, shot, cover, W, H, 4, 4, 2, 0);
+		plateDab(
+			plate,
+			base,
+			strokeTarget("remove", base, shot),
+			cover,
+			W,
+			H,
+			4,
+			4,
+			2,
+			0,
+		);
 		expect(at(plate, 4, 4)).toEqual([200, 100, 50]);
 		expect(at(plate, 12, 4)).toEqual([0, 0, 0]);
 	});
@@ -100,5 +112,16 @@ describe("plateDab", () => {
 		expect(at(plate, 10, 4)[0]).toBe(once);
 		expect(once).toBeGreaterThan(0);
 		expect(once).toBeLessThan(200);
+	});
+
+	it("clears the plate under a Keep stroke, keeping its colour", () => {
+		const base = frame([10, 20, 30]);
+		const plate = base.slice();
+		const cover = new Float32Array(W * H);
+		const target = strokeTarget("keep", base, frame([200, 200, 200]));
+		plateDab(plate, base, target, cover, W, H, 4, 4, 2, 0);
+		const i = (4 * W + 4) * 4;
+		expect(Array.from(plate.subarray(i, i + 4))).toEqual([10, 20, 30, 0]);
+		expect(plate[(4 * W + 12) * 4 + 3]).toBe(255);
 	});
 });
