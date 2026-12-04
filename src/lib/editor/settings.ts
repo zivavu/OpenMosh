@@ -75,7 +75,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
 	// Only bites when source and output aspects differ; "contain" never crops.
 	sourceFit: "contain",
 	previewProxies: true,
-	optimizeGenerators: true,
+	optimizeGenerators: false,
 	demoBackground: true,
 	projectSong: "ask",
 	numberInputs: false,

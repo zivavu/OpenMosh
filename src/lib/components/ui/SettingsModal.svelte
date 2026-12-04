@@ -52,8 +52,9 @@
 		<span class="text">
 			<span class="name">Optimize live generators</span>
 			<span class="hint"
-				>Live gradients and plasma preview at half resolution. Export and saved
-				frames always use full quality.</span
+				>Live gradients and plasma preview at half resolution, so they look
+				softer while you edit. Recorded videos and saved frames always render at
+				full quality.</span
 			>
 		</span>
 	</label>
