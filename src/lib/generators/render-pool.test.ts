@@ -12,7 +12,7 @@ const jobs = (n: number): RenderJob[] =>
 
 const label = async (blob: Blob) => blob.text();
 
-type Behaviour = (req: RenderRequest) => "ok" | "error" | "crash";
+type Behaviour = (req: RenderRequest) => "ok" | "error" | "crash" | "hang";
 
 class FakePort extends EventTarget implements RenderPort {
 	terminated = false;
@@ -26,6 +26,7 @@ class FakePort extends EventTarget implements RenderPort {
 	postMessage(req: RenderRequest) {
 		this.handled.push(req.id);
 		const outcome = this.behave(req);
+		if (outcome === "hang") return;
 		setTimeout(
 			() => {
 				if (outcome === "crash") this.dispatchEvent(new Event("error"));
@@ -131,5 +132,68 @@ describe("renderInPool", () => {
 				fallback,
 			}),
 		).toEqual([]);
+	});
+
+	test("aborting stops every worker at once and returns nothing", async () => {
+		const ports: FakePort[] = [];
+		const cancel = new AbortController();
+		const progress: number[] = [];
+		let fellBack = 0;
+		const run = renderInPool(jobs(8), {
+			workers: 2,
+			// Two quick renders, then everything hangs until aborted.
+			spawn: () => {
+				const port = new FakePort("p", (r) => (r.id < 2 ? "ok" : "hang"));
+				ports.push(port);
+				return port;
+			},
+			fallback: async (job) => {
+				fellBack++;
+				return fallback(job);
+			},
+			onDone: (done) => progress.push(done),
+			signal: cancel.signal,
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		cancel.abort();
+		await expect(run).rejects.toMatchObject({ name: "AbortError" });
+		expect(ports.every((p) => p.terminated)).toBe(true);
+		expect(ports.flatMap((p) => p.handled).sort()).toEqual([0, 1, 2, 3]);
+		expect(fellBack).toBe(0);
+		expect(progress).toEqual([1, 2]);
+	});
+
+	test("aborting stops a render on the main thread", async () => {
+		const cancel = new AbortController();
+		let started = 0;
+		const run = renderInPool(jobs(3), {
+			workers: 0,
+			spawn: () => new FakePort("x"),
+			fallback: () => {
+				started++;
+				return new Promise<Blob>(() => {});
+			},
+			signal: cancel.signal,
+		});
+		await Promise.resolve();
+		cancel.abort();
+		await expect(run).rejects.toMatchObject({ name: "AbortError" });
+		expect(started).toBe(1);
+	});
+
+	test("an aborted signal starts nothing", async () => {
+		let spawned = 0;
+		await expect(
+			renderInPool(jobs(3), {
+				workers: 2,
+				spawn: () => {
+					spawned++;
+					return new FakePort("x");
+				},
+				fallback,
+				signal: AbortSignal.abort(),
+			}),
+		).rejects.toMatchObject({ name: "AbortError" });
+		expect(spawned).toBe(0);
 	});
 });

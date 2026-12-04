@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { openEditor, poolCount } from "./app";
+import { RED } from "./fixtures";
 import { expectWorkersMatchPage } from "./generator-pool";
 
 /** The generator shaders on a real GPU context: stills through the generator's own
@@ -228,4 +230,30 @@ test("generators draw as stills and as live sources", async ({ page }) => {
 
 test("a batch renders in workers the same as on the page", async ({ page }) => {
 	await expectWorkersMatchPage(page);
+});
+
+test("a stopped batch adds nothing to the pool", async ({ page }) => {
+	await openEditor(page, { sources: [["red.png", RED]] });
+	await expect(poolCount(page)).toHaveText(/^1\s+source$/i);
+	await page.getByTitle("Generate images into the pool").click();
+	const panel = page.getByRole("dialog", { name: "Generate images" });
+	await panel.getByRole("button", { name: "64", exact: true }).click();
+	await panel.getByRole("button", { name: "Use 64 images" }).click();
+	// Some done already: a stop drops those too.
+	await expect(panel.getByText(/Rendering [1-9]\d*\/64/)).toBeVisible({
+		timeout: 30_000,
+	});
+	await panel.getByRole("button", { name: "Stop" }).click();
+
+	await expect(
+		panel.getByRole("button", { name: "Use 64 images" }),
+	).toBeEnabled();
+	await expect(panel.getByRole("button", { name: "Cancel" })).toBeVisible();
+	// Long enough for a render that ignored the stop to land.
+	await page.waitForTimeout(3000);
+	await expect(poolCount(page)).toHaveText(/^1\s+source$/i);
+
+	await panel.getByRole("button", { name: "Cancel" }).click();
+	await expect(panel).toBeHidden();
+	await expect(poolCount(page)).toHaveText(/^1\s+source$/i);
 });

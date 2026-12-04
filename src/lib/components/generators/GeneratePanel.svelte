@@ -147,32 +147,51 @@
 		};
 	});
 
-	onDestroy(() => rendered.forEach((u) => u && URL.revokeObjectURL(u)));
-
 	let busy = $state(false);
 	let done = $state(0);
+	let rendering: AbortController | null = null;
+
+	onDestroy(() => {
+		rendering?.abort();
+		rendered.forEach((u) => u && URL.revokeObjectURL(u));
+	});
 
 	async function use() {
 		if (busy) return;
 		busy = true;
 		done = 0;
+		const run = (rendering = new AbortController());
 		try {
 			const files = await specsToFiles(
 				specs as GeneratedSpec[],
 				target.width,
 				target.height,
 				(n) => (done = n),
+				run.signal,
 			);
 			onUse(files);
+		} catch (err) {
+			if (!run.signal.aborted) throw err;
 		} finally {
+			if (rendering === run) rendering = null;
 			busy = false;
 		}
+	}
+
+	/** Drops the whole batch: nothing reaches the pool. */
+	function stop() {
+		rendering?.abort();
+	}
+
+	function close() {
+		stop();
+		onClose();
 	}
 
 	function onKeydown(e: KeyboardEvent) {
 		if (e.key === "Escape") {
 			e.preventDefault();
-			if (!busy) onClose();
+			close();
 		} else if (
 			e.key === " " &&
 			!busy &&
@@ -192,8 +211,7 @@
 	title="Generate"
 	label="Generate images"
 	sub="{target.width} × {target.height}"
-	{busy}
-	{onClose}
+	onClose={close}
 >
 	{#snippet icon()}<Palette size={12} />{/snippet}
 	<div class="controls">
@@ -298,7 +316,11 @@
 			Reroll
 		</button>
 		<span class="spacer"></span>
-		<button class="btn" onclick={onClose} disabled={busy}>Cancel</button>
+		{#if busy}
+			<button class="btn" onclick={stop}>Stop</button>
+		{:else}
+			<button class="btn" onclick={close}>Cancel</button>
+		{/if}
 		<button class="btn use" onclick={use} disabled={busy}>
 			{#if busy}
 				Rendering {done}/{total}…
