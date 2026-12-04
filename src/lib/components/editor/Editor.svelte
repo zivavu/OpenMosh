@@ -1334,6 +1334,7 @@
 		setSlideOnlyIds: (ids) => (slideOnlyIds = ids),
 		mediaTimeline: () => mediaState.timeline,
 		hasSong: () => !!audio.trackFile,
+		timelineIn: (): boolean => opener.timelineIn,
 	});
 	let noSequenceMedia = $derived(pool.empty);
 	let mediaLoading = $derived(pool.loading);
@@ -3147,8 +3148,8 @@
 				<div class="media-spinner"></div>
 				<span class="no-media-label">LOADING MEDIA</span>
 				<p class="no-media-text">
-					Decoding what you dropped in. High-resolution videos take a moment —
-					the preview starts once everything is in.
+					Decoding your media. High-resolution videos take a moment, and the
+					preview starts as soon as the timeline's media is in.
 				</p>
 				{#if sourceRegistry.loadingTotal > 1}
 					<span class="no-media-hint">
