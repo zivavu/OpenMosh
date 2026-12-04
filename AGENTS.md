@@ -34,7 +34,7 @@ way, and say so first. When I do ask for screenshots, take one or two at the end
 edit: they eat context fast.
 
 While working, run only the e2e specs a change touches (`bunx playwright test <spec>
---project=chromium`). The full `bun run test:e2e` is for right before a PR. The
+--project=chromium`). CI runs the full suite on the PR. The
 `preview` project (`tests/e2e/preview.spec.ts`) checks the production build under
 `vite preview`; it builds into `dist-e2e` first, and only when a run includes it.
 Outside CI a run reuses whatever already serves its port, so when my dev server is up on
@@ -274,12 +274,13 @@ what Vercel serves. `main` itself only deploys as a Vercel preview.
   `refactor`, `test`, `docs`, `ci`, `build`, `chore`, `style` don't.
 - Don't push after every commit: each push is a Vercel preview build and a CI run. Push when I
   ask, when a PR is due, or at the end of a session so the work is backed up.
-- Before opening a PR, run what CI runs and fix what fails: `bun run check`,
-  `bun run format:check` (`bun run format` fixes it), `bun run test` and `bun run build`, plus
-  `bun run test:e2e` when a change touches a flow `tests/e2e` covers (drops, the timeline,
-  export, persistence). A `main` ruleset requires `check`, `e2e` and `conventional` to pass, so a
-  red e2e blocks the merge; when a behavior change breaks a spec, update the spec in the same
-  commit. CI runs on PRs only (release PRs skip it), and the ruleset requires a PR to be up to
+- CI runs `bun run check`, `bun run format:check`, `bun run test`, `bun run build` and
+  `bun run test:e2e` on every PR, so don't run them all locally before opening one. Run a
+  check only when the branch gives reason to doubt it and nothing since has settled it, such
+  as a rebase that resolved conflicts (`bun run format` fixes formatting). A `main` ruleset
+  requires `check`, `e2e` and `conventional` to pass, so a red e2e blocks the merge; when a
+  behavior change breaks a spec, update the spec in the same commit, and fix what CI flags on
+  the PR. CI runs on PRs only (release PRs skip it), and the ruleset requires a PR to be up to
   date with `main`, so what merges is exactly what was tested.
 - Don't open a PR until I ask for one: I test by hand first. Then rebase the branch on current
   `main`, push, and open it with `gh pr create`. The title just names the batch; the body lists
