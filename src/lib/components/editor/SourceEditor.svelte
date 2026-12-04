@@ -739,6 +739,8 @@
 	let building = $state<number | null>(null);
 	/** The repair brush's mode: Keep paints back subject the cut took. */
 	let keeping = $state(false);
+	/** Where the repair brush's ring sits over the preview, in its own pixels. */
+	let ring = $state<{ x: number; y: number; keep: boolean } | null>(null);
 	let buildError = $state<string | null>(null);
 	let buildAbort: AbortController | null = null;
 	/** Show the background the cut compares against, in place of the frame. */
@@ -1284,6 +1286,16 @@
 	}
 
 	function onPreviewMove(e: PointerEvent) {
+		if (tool === "motion" && still.plate) {
+			const rect = canvasEl?.getBoundingClientRect();
+			ring = rect
+				? {
+						x: e.clientX - rect.left,
+						y: e.clientY - rect.top,
+						keep: keeping !== e.altKey,
+					}
+				: null;
+		}
 		if (!drag) {
 			// Nothing is being dragged, so the only job is to say what a press here would do.
 			if (tool === "crop") {
@@ -1598,8 +1610,20 @@
 								onpointermove={onPreviewMove}
 								onpointerup={onPreviewUp}
 								onpointercancel={onPreviewUp}
+								onpointerleave={() => (ring = null)}
 								aria-label="Media preview"
 							></canvas>
+							{#if ring && tool === "motion" && fitted}
+								{@const d = brush * Math.max(fitted.w, fitted.h)}
+								<div
+									class="brush-ring"
+									class:keep={ring.keep}
+									style:left="{ring.x - d / 2}px"
+									style:top="{ring.y - d / 2}px"
+									style:width="{d}px"
+									style:height="{d}px"
+								></div>
+							{/if}
 							{#if tool === "key"}
 								<KeyPicker
 									keys={pickerKeys}
@@ -2331,7 +2355,20 @@
 	}
 
 	.canvas-wrap canvas.tool-motion {
-		cursor: cell;
+		cursor: crosshair;
+	}
+
+	/* What a repair stroke will cover: red takes it out, green keeps it. */
+	.brush-ring {
+		position: absolute;
+		border: 1.5px solid var(--rec);
+		border-radius: 50%;
+		box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5);
+		pointer-events: none;
+	}
+
+	.brush-ring.keep {
+		border-color: var(--live);
 	}
 
 	.crop-shade {
