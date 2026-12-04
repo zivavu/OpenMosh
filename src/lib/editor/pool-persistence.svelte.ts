@@ -29,6 +29,28 @@ export interface PoolPersistenceHost {
 	mediaTimeline(): MediaTimeline;
 	/** A song is loaded; until it has a key, the pool isn't settled. */
 	hasSong(): boolean;
+	/** The saved timeline is restored, or there is none. */
+	timelineIn(): boolean;
+}
+
+/** The preview can start: the timeline's media is in, though the rest of the pool and
+ * the chips' thumbnails may still be loading. A source that never arrives (gone from
+ * storage, undecodable) holds it only until nothing is loading. */
+export function openingSettled(o: {
+	openDone: boolean;
+	key: string | null;
+	hasSong: boolean;
+	listed: boolean;
+	timelineIn: boolean;
+	used: readonly string[];
+	has: (id: string) => boolean;
+	loading: boolean;
+}): boolean {
+	// A song being registered has no key yet, so the key is settled once there is one.
+	const keySettled = !!o.key || !o.hasSong;
+	if (!o.openDone || !keySettled) return false;
+	if (o.key && !(o.listed && o.timelineIn)) return false;
+	return !o.loading || o.used.every(o.has);
 }
 
 export class PoolPersistence {
@@ -41,7 +63,9 @@ export class PoolPersistence {
 
 	/** The pool is empty until the opening file lands, so the placeholder waits for that. */
 	filled = $state(false);
-	/** Held from mount until the opening files are in the pool; proxies are not waited on. */
+	/** The saved pool's ids are read and its restore has begun. */
+	#listed = $state(false);
+	/** Held from mount until the timeline's media is in; the rest of the pool may follow. */
 	#opening = $state(true);
 	/** The mount-time adds (the opened file and its extras) have finished. */
 	openDone = $state(false);
@@ -101,16 +125,18 @@ export class PoolPersistence {
 
 	#settleOpening() {
 		if (!this.#opening) return;
-		const { registry } = this.#host;
-		const key = this.#host.baseKey();
-		// A song being registered has no key yet, so the key is settled once there is one.
-		const keySettled = !!key || !this.#host.hasSong();
-		const settled =
-			this.openDone &&
-			keySettled &&
-			(this.ready || !key) &&
-			registry.loadingTotal === 0 &&
-			!registry.sources.some((s) => s.thumbPending);
+		const host = this.#host;
+		const { registry } = host;
+		const settled = openingSettled({
+			openDone: this.openDone,
+			key: host.baseKey(),
+			hasSong: host.hasSong(),
+			listed: this.#listed || this.ready,
+			timelineIn: host.timelineIn(),
+			used: this.#usedIds(),
+			has: (id) => !!registry.get(id),
+			loading: registry.loadingTotal > 0,
+		});
 		if (settled) this.#opening = false;
 	}
 
@@ -121,6 +147,7 @@ export class PoolPersistence {
 		if (!key || key === this.#key) return;
 		this.#key = key;
 		this.ready = false;
+		this.#listed = false;
 		// A different song may reference media this session hasn't tried yet.
 		this.#restoreAttempted.clear();
 		void (async () => {
@@ -130,7 +157,14 @@ export class PoolPersistence {
 				if (this.#key !== key) return;
 				if (ids) host.setSlideOnlyIds(new Set(slides));
 				// A song with a saved pool swaps to it; one with none keeps what's loaded.
-				if (ids) await host.registry.setPool(ids);
+				const restoring =
+					ids &&
+					host.registry.setPool(
+						ids,
+						untrack(() => this.#usedIds()),
+					);
+				this.#listed = true;
+				await restoring;
 			} catch {
 				// Saving what did load would drop the rest from the project.
 				if (this.#key === key)
@@ -190,14 +224,21 @@ export class PoolPersistence {
 		);
 	}
 
+	/** What the timeline draws: its clips' media and its cut lists' slides. */
+	#usedIds(): string[] {
+		return [
+			...mediaTimelineSourceIds(this.#host.mediaTimeline()),
+			...this.#host.registry.sources.flatMap((s) => s.cutList?.slides ?? []),
+		];
+	}
+
 	// A restored timeline references sources by id; pull missing ones back out of storage.
 	#restoreMissing() {
 		const { active, registry } = this.#host;
 		if (!active) return;
-		const missing = [
-			...mediaTimelineSourceIds(this.#host.mediaTimeline()),
-			...registry.sources.flatMap((s) => s.cutList?.slides ?? []),
-		].filter((id) => !registry.get(id) && !this.#restoreAttempted.has(id));
+		const missing = this.#usedIds().filter(
+			(id) => !registry.get(id) && !this.#restoreAttempted.has(id),
+		);
 		if (missing.length === 0) return;
 		for (const id of missing) this.#restoreAttempted.add(id);
 		void registry.restore(missing).catch(() => {});

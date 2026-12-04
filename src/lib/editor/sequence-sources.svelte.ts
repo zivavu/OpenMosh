@@ -407,12 +407,15 @@ export class SequenceSourceRegistry {
 		for (const s of [...this.sources]) this.remove(s.id);
 	}
 
-	/** Make the pool exactly `ids`, pulling missing ones from storage. */
-	async setPool(ids: string[]): Promise<void> {
+	/** Make the pool exactly `ids`, pulling missing ones from storage; `first` (what the
+	 * timeline shows) is restored before the rest. */
+	async setPool(ids: string[], first: readonly string[] = []): Promise<void> {
 		const want = new Set(ids);
 		for (const s of [...this.sources]) {
 			if (!want.has(s.id)) this.remove(s.id);
 		}
+		const early = first.filter((id) => want.has(id));
+		if (early.length > 0) await this.restore(early);
 		await this.restore(ids);
 	}
 
