@@ -105,14 +105,31 @@ export async function buildPlate(
 	return out;
 }
 
-/** One dab of a plate repair, in plate pixels: the background shows here in
- * `frame`, so it goes over `base` (the plate as the stroke began). `cover` holds the
- * stroke so far and keeps the higher of it and the dab, so overlapping dabs don't
- * build up and the edge stays as soft as one dab. */
+/** The plate's alpha where a Keep stroke went: the cut never takes those pixels. */
+export const ALWAYS_KEEP = 0;
+
+/** What a stroke paints into the plate. Remove: the frame on screen, so what shows
+ * there now counts as background. Keep: the plate gone clear, so nothing there is
+ * ever cut. */
+export function strokeTarget(
+	mode: "remove" | "keep",
+	base: Uint8ClampedArray,
+	frame: Uint8ClampedArray,
+): Uint8ClampedArray {
+	if (mode === "remove") return frame;
+	const out = base.slice();
+	for (let i = 3; i < out.length; i += 4) out[i] = ALWAYS_KEEP;
+	return out;
+}
+
+/** One dab of a plate repair, in plate pixels: `target` (from strokeTarget) goes
+ * over `base` (the plate as the stroke began). `cover` holds the stroke so far and
+ * keeps the higher of it and the dab, so overlapping dabs don't build up and the
+ * edge stays as soft as one dab. */
 export function plateDab(
 	plate: Uint8ClampedArray,
 	base: Uint8ClampedArray,
-	frame: Uint8ClampedArray,
+	target: Uint8ClampedArray,
 	cover: Float32Array,
 	w: number,
 	h: number,
@@ -136,10 +153,9 @@ export function plateDab(
 			if (k <= cover[p]) continue;
 			cover[p] = k;
 			const i = p * 4;
-			for (let c = 0; c < 3; c++) {
-				plate[i + c] = base[i + c] + (frame[i + c] - base[i + c]) * k;
+			for (let c = 0; c < 4; c++) {
+				plate[i + c] = base[i + c] + (target[i + c] - base[i + c]) * k;
 			}
-			plate[i + 3] = 255;
 		}
 	}
 }
