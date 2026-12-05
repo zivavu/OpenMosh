@@ -1,5 +1,32 @@
 # Changelog
 
+## [1.0.10](https://github.com/zivavu/OpenMosh/compare/v1.0.9...v1.0.10) (2026-12-04)
+
+Edit media has a fourth tool, Motion, that removes a video's still background. It works out the background from the video and cuts every frame against it, and where it gets a spot wrong, a brush fixes it: Remove counts what's under it as background, Keep makes sure it's never cut. Clips speed up to 8×. Generated images render several at a time and a batch can be stopped mid-render, and live generators preview at full quality again unless you turn on Optimize live generators in Settings. Projects reopen faster: the editor skips decoding media it has seen before, opens large videos on their preview copy and starts the preview as soon as the timeline's media is in. The Storage window shows a glitchy loader while it reads, and the upload screen's demo starts off in Firefox and its Stop button can be clicked.
+
+A project reopens at the old speed one more time while the editor stores what it learns about its files. After that it opens faster.
+
+
+### Added
+
+* Preview live generators at full quality by default ([21cfbb8](https://github.com/zivavu/OpenMosh/commit/21cfbb81ec9d54f698d49643f13e3d2bbf328b11))
+* Remove a video's still background in Edit media, and fix what it gets wrong with a Remove and Keep brush ([d07f8ed](https://github.com/zivavu/OpenMosh/commit/d07f8ed9f01d86b2548faa359818c0d22e5a6f71), [7faab9c](https://github.com/zivavu/OpenMosh/commit/7faab9ce6536e0a3e752ef28b4819650d22f762e), [c51ae1f](https://github.com/zivavu/OpenMosh/commit/c51ae1fecf88f5fd16d98593b4ab09a70e212cf3), [4e0ec2f](https://github.com/zivavu/OpenMosh/commit/4e0ec2f081ebe4425e1ddd2e1133a2046c0bbe1d), [071d5f1](https://github.com/zivavu/OpenMosh/commit/071d5f152e2033e190e1a6d25bfbd6a37828d65a), [cff631f](https://github.com/zivavu/OpenMosh/commit/cff631f01dcc38c6080e25bb3ab4d48fe0b6535f))
+* Show a glitchy loader while Storage reads what's saved ([37b5686](https://github.com/zivavu/OpenMosh/commit/37b56865b680f09d86a0eb25ec4abe66e7249862))
+* Speed clips up to 8× ([c4ab2be](https://github.com/zivavu/OpenMosh/commit/c4ab2be827816923987c45bcb2207607bef616c2))
+* Stop a batch of generated images mid-render ([06e9a2a](https://github.com/zivavu/OpenMosh/commit/06e9a2ad5c9366e9cb8c8c4847e0e7ab7eb6c83a))
+
+
+### Fixed
+
+* Make the Stop button on the upload screen's demo clickable ([edb98c2](https://github.com/zivavu/OpenMosh/commit/edb98c2bfb5103e5e237b22e9817e049c44cf004))
+
+
+### Faster
+
+* Generate image batches several at a time ([a3af86a](https://github.com/zivavu/OpenMosh/commit/a3af86ac211f9a74a817c08967fc97cffceb2891))
+* Reopen projects faster: read only their own media, skip decoding it and redrawing 3D model thumbnails, open large videos on their preview copy, and start the preview as soon as the timeline's media is in ([7c17e29](https://github.com/zivavu/OpenMosh/commit/7c17e2939db260b084de7260cdcf3d4f0a8a110d), [527fdec](https://github.com/zivavu/OpenMosh/commit/527fdecb55e081836da5a45be4907fb4cae5a58c), [67d9c0e](https://github.com/zivavu/OpenMosh/commit/67d9c0e9450f2c93232594d18f752404797bdcdb), [feb24d0](https://github.com/zivavu/OpenMosh/commit/feb24d017eb6251c6085f9421c3801aafb63e599), [750e568](https://github.com/zivavu/OpenMosh/commit/750e5680e1850fbd54e2c23aa634d6d10fc052df))
+* Start the upload screen's demo off in Firefox ([04343d5](https://github.com/zivavu/OpenMosh/commit/04343d5839eaefc630fb89e04295ef1bb93528e5))
+
 ## [1.0.9](https://github.com/zivavu/OpenMosh/compare/v1.0.8...v1.0.9) (2026-12-04)
 
 Generated gradients, plasma and rings are now live in the editor and single mode. You can edit their settings in place, link them to the music, keyframe them in the editor, or randomize their pattern and colors. Live generators preview lighter by default (Optimize live generators in Settings turns it off; exports and saved frames always use full quality), and live scatter gradients draw faster. During playback, music-linked sliders redraw at most 60 times a second and pause with spectrums when scrolled out of view, and music-linked tracking blocks glide instead of refitting every frame. The playhead moves without redrawing the page, the timeline clock updates 30 times a second, and the sidebar skips hover effects while scrolling. Reopening a project loads the editor alongside it, shows a glitchy loader until it's ready, and no longer jumps around while the layout settles.
