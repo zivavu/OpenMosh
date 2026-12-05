@@ -108,6 +108,7 @@
 		})}
 	onBeforeUserEdit={onBeforeEdit}
 	{onAllBands}
+	cycles
 	keyTime={keyAt?.time ?? null}
 	keyOutside={keyAt?.outside ?? false}
 	snapKeyTime={(t) =>

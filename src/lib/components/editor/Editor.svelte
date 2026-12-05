@@ -3902,8 +3902,8 @@
 				onFollowEditor={settingsPanel.followEditor}
 				labelEditorScope={isSequenceMode}
 				{hasAudio}
-				showTiming={isSequenceMode || !!audio.trackFile}
 				bpm={tempo.bpm}
+				bind:cycleBars={tempo.cycleBars}
 				bpmDetecting={tempo.detection.detecting}
 				hasTrack={!!audio.trackFile}
 				onDetectBpm={tempo.detection.run}
@@ -4060,6 +4060,7 @@
 					playing={clock.playing()}
 					onKeySeek={(t) =>
 						fxState.selectedClip && clock.seek(fxState.selectedClip.start + t)}
+					cycles
 				/>
 			{/if}
 		{/snippet}
