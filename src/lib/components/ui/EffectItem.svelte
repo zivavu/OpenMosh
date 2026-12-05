@@ -956,8 +956,9 @@
 										{:else}
 											<button
 												type="button"
-												class="volume-link-btn"
+												class="drive-btn"
 												title="Link to music volume (the slider follows the volume within a range)"
+												aria-label="Link {param.label} to music"
 												onclick={() =>
 													onVolumeLinkChange(param.key, {
 														min: param.min,
@@ -971,7 +972,6 @@
 													})}
 											>
 												<Music size={12} />
-												Link
 											</button>
 										{/if}
 									{/if}
@@ -1820,31 +1820,6 @@
 		-webkit-user-select: none;
 		user-select: none;
 		color: var(--group);
-	}
-
-	.volume-link-btn {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.25rem;
-		padding: 0.15rem 0.4rem;
-		font-family: var(--font-mono);
-		font-size: 0.6rem;
-		letter-spacing: 0.06em;
-		text-transform: uppercase;
-		color: var(--text-3);
-		background: none;
-		border: 1px solid var(--line-strong);
-		border-radius: var(--r-pill);
-		cursor: pointer;
-		transition:
-			color var(--t-fast),
-			border-color var(--t-fast);
-		flex-shrink: 0;
-	}
-
-	.volume-link-btn:hover {
-		color: var(--live);
-		border-color: var(--live-dim);
 	}
 
 	.drive-btn {
