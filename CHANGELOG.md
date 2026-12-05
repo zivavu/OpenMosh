@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.0.11](https://github.com/zivavu/OpenMosh/compare/v1.0.10...v1.0.11) (2026-12-05)
+
+
+### Added
+
+* Cycle effect sliders on the project's beat ([7301782](https://github.com/zivavu/OpenMosh/commit/73017825bdc4cea9feb35770f774c8081b88c038))
+* Show the music link button as an icon ([2f52516](https://github.com/zivavu/OpenMosh/commit/2f525168eef6b7518bb265ee3d78bc359a5700d8))
+
+
+### Fixed
+
+* Keep music links moving on keyed effects of layer clips ([01021e7](https://github.com/zivavu/OpenMosh/commit/01021e71dd5a376f356932858c7f213fc4b3dbaa))
+
 ## [1.0.10](https://github.com/zivavu/OpenMosh/compare/v1.0.9...v1.0.10) (2026-12-04)
 
 Edit media has a fourth tool, Motion, that removes a video's still background. It works out the background from the video and cuts every frame against it, and where it gets a spot wrong, a brush fixes it: Remove counts what's under it as background, Keep makes sure it's never cut. Clips speed up to 8×. Generated images render several at a time and a batch can be stopped mid-render, and live generators preview at full quality again unless you turn on Optimize live generators in Settings. Projects reopen faster: the editor skips decoding media it has seen before, opens large videos on their preview copy and starts the preview as soon as the timeline's media is in. The Storage window shows a glitchy loader while it reads, and the upload screen's demo starts off in Firefox and its Stop button can be clicked.
