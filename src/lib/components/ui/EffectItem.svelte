@@ -17,6 +17,7 @@
 		Lock,
 		LockOpen,
 		Music,
+		Repeat,
 		RotateCcw,
 		Sparkles,
 		Trash2,
@@ -69,6 +70,13 @@
 	import { SYNC_KEY } from "../../effects/clock-params";
 	import { unlinkedValues } from "../../effects/visibility";
 	import { linkedValue } from "../../audio/link-display.svelte";
+	import CycleRow from "./CycleRow.svelte";
+	import {
+		cycleValueAt,
+		newCycleLink,
+		type CycleLink,
+	} from "../../effects/cycle";
+	import { cycleClock, cycleTime } from "../../effects/cycle-clock.svelte";
 	import { onScreen } from "../../actions/on-screen";
 	import { SvelteSet } from "svelte/reactivity";
 	import {
@@ -171,6 +179,12 @@
 			paramKey: string,
 			range: Partial<Pick<KeyLink, "min" | "max" | "inverted">>,
 		) => void;
+		/** Start, change or stop a slider's cycle; unset where sliders can't cycle. */
+		onCycleChange?: (
+			paramKey: string,
+			link: CycleLink | null,
+			drag?: boolean,
+		) => void;
 	}
 
 	let {
@@ -210,6 +224,7 @@
 		groups = [],
 		onGroup,
 		onGroupRange,
+		onCycleChange,
 		effectIndex,
 	}: Props = $props();
 
@@ -337,6 +352,8 @@
 	}
 
 	const KEY_OUTSIDE_HINT = "Move the playhead into the clip to key this.";
+	const CYCLE_START_HINT =
+		"Run this slider on a repeating wave, timed to the project's beat";
 	const KEY_START_HINT =
 		"Animate this setting. A key goes here with the value it has now; move the playhead and the slider to add more. Hold an animated slider while the song plays to record your moves.";
 	const LOAD_MASK_HINT =
@@ -671,12 +688,16 @@
 								{@const keyLink = effect.keyLinks?.[param.key]}
 								{@const keyed = isKeyed(effect, param.key) || !!keyLink}
 								{@const linked = hasTrack && !!effect.volumeLinks?.[param.key]}
-								{@const shown = linked
-									? linkedValue(effect, param.key, !offScreen.has(param.key))
-									: paramValueAt(effect, param.key, keyTime)}
+								{@const cycle = effect.cycleLinks?.[param.key]}
+								{@const seen = !offScreen.has(param.key)}
+								{@const shown = cycle
+									? cycleValueAt(cycle, param, cycleTime(seen), cycleClock())
+									: linked
+										? linkedValue(effect, param.key, seen)
+										: paramValueAt(effect, param.key, keyTime)}
 								{@const waiting = keyOutside && keyed}
 								{@const resettable =
-									!keyed && !linked && +shown !== param.defaultValue}
+									!keyed && !linked && !cycle && +shown !== param.defaultValue}
 								<div
 									class="param-range-wrap"
 									title={waiting ? KEY_OUTSIDE_HINT : undefined}
@@ -702,7 +723,7 @@
 										step={param.step}
 										curve={param.curve}
 										defaultValue={param.defaultValue}
-										disabled={linked || waiting}
+										disabled={linked || waiting || !!cycle}
 										oninput={(v) => onParamChange(param.key, v)}
 										ondblclick={() =>
 											onParamChange(param.key, param.defaultValue)}
@@ -721,7 +742,7 @@
 									>
 										<RotateCcw size={10} />
 									</button>
-									{#if keyTime !== null && onKeyToggle && !linked}
+									{#if keyTime !== null && onKeyToggle && !linked && !cycle}
 										{@const keys = keyLink?.keys ?? effect.keys?.[param.key]}
 										<KeyDiamond
 											label={param.label}
@@ -802,7 +823,26 @@
 											</div>
 										{/if}
 									{/if}
-									{#if hasTrack && onVolumeLinkChange && !keyed}
+									{#if cycle && onCycleChange}
+										<CycleRow
+											link={cycle}
+											{param}
+											onChange={(link, drag) =>
+												onCycleChange(param.key, link, drag)}
+										/>
+									{:else if onCycleChange && !keyed && !effect.volumeLinks?.[param.key]}
+										<button
+											type="button"
+											class="drive-btn"
+											title={CYCLE_START_HINT}
+											aria-label="Cycle {param.label}"
+											onclick={() =>
+												onCycleChange(param.key, newCycleLink(param))}
+										>
+											<Repeat size={12} />
+										</button>
+									{/if}
+									{#if hasTrack && onVolumeLinkChange && !keyed && !cycle}
 										{#if effect.volumeLinks?.[param.key]}
 											{const link = $derived(effect.volumeLinks[param.key])}
 											<div class="volume-link-row">
@@ -1805,6 +1845,27 @@
 	.volume-link-btn:hover {
 		color: var(--live);
 		border-color: var(--live-dim);
+	}
+
+	.drive-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 18px;
+		height: 18px;
+		padding: 0;
+		background: none;
+		border: none;
+		border-radius: var(--r-1);
+		color: var(--text-4);
+		cursor: pointer;
+		flex-shrink: 0;
+		transition: color var(--t-fast);
+	}
+
+	.drive-btn:hover,
+	.drive-btn:focus-visible {
+		color: var(--live);
 	}
 
 	.volume-link-row {

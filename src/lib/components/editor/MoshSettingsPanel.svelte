@@ -7,6 +7,10 @@
 	import BpmControl from "../ui/BpmControl.svelte";
 	import RangeSlider from "../ui/RangeSlider.svelte";
 	import { percent } from "../../value-field";
+	import { CYCLE_BARS } from "../../effects/cycle";
+
+	const CYCLE_BARS_HINT =
+		"How long one cycle lasts. Every cycled slider's waves fit into it and start over together on its first beat.";
 
 	/** Mirrors the per-param Freq row on a linked effect. */
 	const BANDS = [
@@ -51,13 +55,15 @@
 		onFollowEditor?: () => void;
 		/** With no lane targeted, say the settings are the editor's own. */
 		labelEditorScope?: boolean;
-		/** The song's tempo: what auto clips re-roll against, and what beat-synced effects follow. */
-		showTiming?: boolean;
+		/** The project's tempo: what auto clips re-roll against, and what beat-synced
+		 * effects and cycled sliders follow. */
 		bpm?: number;
 		bpmDetecting?: boolean;
 		hasTrack?: boolean;
 		onDetectBpm?: () => void;
 		onBpmChange?: (bpm: number) => void;
+		/** Bars in one cycle, which cycled sliders run their waves in. */
+		cycleBars?: number;
 	}
 
 	let {
@@ -76,12 +82,12 @@
 		targetCount = 1,
 		onFollowEditor,
 		labelEditorScope = false,
-		showTiming = false,
 		bpm = 0,
 		bpmDetecting = false,
 		hasTrack = false,
 		onDetectBpm,
 		onBpmChange,
+		cycleBars = $bindable(1),
 	}: Props = $props();
 
 	/** Double-clicking a row puts that setting back to its default. */
@@ -165,17 +171,36 @@
 {/snippet}
 
 <div class="config-panel">
-	{#if showTiming}
-		{@render head("Timing")}
-		<BpmControl
-			id="seq-bpm"
-			{bpm}
-			onBpmChange={(v) => onBpmChange?.(v)}
-			{bpmDetecting}
-			{hasTrack}
-			{onDetectBpm}
-		/>
-	{/if}
+	{@render head("Timing")}
+	<BpmControl
+		id="seq-bpm"
+		{bpm}
+		onBpmChange={(v) => onBpmChange?.(v)}
+		{bpmDetecting}
+		{hasTrack}
+		{onDetectBpm}
+	/>
+	{#snippet cycleCtl()}
+		<div class="band-presets" role="group" aria-label="Cycle length">
+			{#each CYCLE_BARS as bars (bars)}
+				<button
+					type="button"
+					class="pill"
+					class:active={cycleBars === bars}
+					onclick={() => (cycleBars = bars)}
+					>{bars} {bars === 1 ? "bar" : "bars"}</button
+				>
+			{/each}
+		</div>
+	{/snippet}
+	{@render row(
+		"cycle-bars",
+		"Cycle",
+		CYCLE_BARS_HINT,
+		cycleBars !== 1,
+		() => (cycleBars = 1),
+		cycleCtl,
+	)}
 
 	{@render head("Mosh")}
 	{#snippet minCtl()}

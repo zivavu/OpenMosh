@@ -181,9 +181,17 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
   belong to the lane, in timeline seconds, shared by every clip on it. Resolvers sample keys
   into copies and never write state, since they run inside `$derived`. A roll drops the keys
   of what it rolls (Lock keeps them), presets keep them, and a param is keyed,
-  grouped or audio-linked, never two at once. Grouped settings (`lib/key-groups.ts`)
+  grouped, cycled or audio-linked, never two at once. Grouped settings (`lib/key-groups.ts`)
   follow one 0..1 curve, each in its own range. Every member carries the curve, so a
   chain or lane stays whole when copied; edits write it to all of them.
+- Cycles (`effects/cycle.ts`): a slider runs a wave on one project-wide cycle of 1, 2, 4
+  or 8 bars on the project's BPM (120 without one). Its value is a pure function of
+  timeline time, never clip time, so every clip stays in phase across cuts; rates are
+  powers of two so all waves restart together. Random shapes are seeded per link, so a
+  copy runs the same pattern. Lanes sample cycles in `chainAtKeyTime`; single mode's main
+  chain at draw (`GlCanvas`) and in the export (`cycleClock` option). Editor and single
+  mode only: the slideshow never runs them, so its export doesn't either. A mosh drops
+  them like keys; rolling one effect keeps them with a fresh range, like audio links.
 - Ctrl/Cmd+drag moves anything at a tenth of the pointer's speed. `lib/fine-range.ts` does it
   for every range input app-wide; a new drag reads its pointer through `FinePointer`
   (`lib/fine-drag.ts`). Ctrl+click on a clip still splits it, on release.

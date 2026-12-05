@@ -67,6 +67,8 @@
 		ungroupParam,
 	} from "../../effects/param-groups";
 	import type { KeyLink } from "../../key-groups";
+	import type { CycleLink } from "../../effects/cycle";
+	import { setCycleLink } from "../../effects/cycle-links";
 	import { effectFocus } from "../../effects/effect-focus.svelte";
 	import { CHAIN_OWNER, focusKey } from "../../timeline/key-focus.svelte";
 	import { effectRowId, groupRowId } from "../../timeline/key-rows";
@@ -136,6 +138,8 @@
 		onKeySeek?: (clipTime: number) => void;
 		/** The song is playing: a keyed slider held now records a pass. */
 		playing?: boolean;
+		/** Sliders can run a cycle on the project's beat grid. */
+		cycles?: boolean;
 	}
 
 	let {
@@ -162,6 +166,7 @@
 		snapKeyTime,
 		onKeySeek,
 		playing = false,
+		cycles = false,
 	}: Props = $props();
 
 	/** Where a key set now lands: the playhead, or the grid line nearest it. */
@@ -697,6 +702,25 @@
 	) {
 		onBeforeUserEdit?.(`group-range:${effects[index].instanceId}:${key}`);
 		effects = setParamGroupRange(effects, index, key, range);
+		appliedIndex = null;
+		onUserEdit?.();
+	}
+
+	/** Start, change or stop a slider's cycle. */
+	function cycleChange(
+		index: number,
+		key: string,
+		link: CycleLink | null,
+		drag = false,
+	) {
+		onBeforeUserEdit?.(
+			drag ? `cycle-range:${effects[index].instanceId}:${key}` : undefined,
+		);
+		effects[index] = setCycleLink(effects[index], key, link);
+		if (link && !effects[index].enabled) {
+			hold(effects[index]);
+			effects[index].enabled = true;
+		}
 		appliedIndex = null;
 		onUserEdit?.();
 	}
@@ -1254,6 +1278,9 @@
 						? (key, group) => groupChange(i, key, group)
 						: undefined}
 					onGroupRange={(key, range) => groupRange(i, key, range)}
+					onCycleChange={cycles
+						? (key, link, drag) => cycleChange(i, key, link, drag)
+						: undefined}
 					onKeySeek={onKeySeek ? (key, dir) => keySeek(i, key, dir) : undefined}
 				/>
 			{/each}
