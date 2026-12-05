@@ -353,8 +353,18 @@ export function chainAtKeyTime(
 			const v = range && linkValueAt(link, time, range);
 			if (v != null) values[param] = v;
 		}
-		return { ...e, values };
+		const copy = { ...e, values };
+		samples.set(copy, e);
+		return copy;
 	});
+}
+
+/** The effect each sampled copy came from. The audio tick writes what the music sets
+ * through to it, so the panel and the next frame's copy see it too. */
+const samples = new WeakMap<EffectInstance, EffectInstance>();
+
+export function sampledFrom(copy: EffectInstance): EffectInstance | undefined {
+	return samples.get(copy);
 }
 
 function rangeParam(defId: string, key: string): RangeParam | null {

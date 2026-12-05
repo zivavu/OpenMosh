@@ -1,4 +1,5 @@
 import { FREQ_PRESETS, getDefinition, type EffectInstance } from "../effects";
+import { sampledFrom } from "../effects/param-keys";
 import {
 	autoRangeLevel,
 	hitFloorsOf,
@@ -142,6 +143,7 @@ export function applyVolumeLinksToEffects(
 		if (!links) continue;
 		const def = getDefinition(effect.defId);
 		if (!def) continue;
+		const source = sampledFrom(effect);
 		for (const param of def.params) {
 			if (param.type !== "range") continue;
 			const link = links[param.key];
@@ -161,6 +163,7 @@ export function applyVolumeLinksToEffects(
 				value = Math.max(pMin, Math.min(pMax, value));
 			}
 			effect.values[param.key] = value;
+			if (source) source.values[param.key] = value;
 		}
 	}
 }
