@@ -225,6 +225,7 @@ export function generateMosh(
 		if (isMoshable(effect)) {
 			delete effect.keys;
 			delete effect.keyLinks;
+			delete effect.cycleLinks;
 		}
 }
 
@@ -361,7 +362,7 @@ export function canReroll(effect: EffectInstance): boolean {
 	);
 }
 
-/** One effect rolled on its own, in place, and switched on. Its music links keep
+/** One effect rolled on its own, in place, and switched on. Its music links and cycles keep
  * their params and band and get fresh ranges; its keys go, as with any roll. */
 export function rerollEffect(effect: EffectInstance): void {
 	const def = getDefinition(effect.defId);
@@ -371,12 +372,19 @@ export function rerollEffect(effect: EffectInstance): void {
 		if (param.type === "color") effect.values[param.key] = randomColor();
 		if (param.type === "checkbox")
 			effect.values[param.key] = Math.random() < 0.5 ? 0 : 1;
+		if (param.type !== "range") continue;
 		const link = effect.volumeLinks?.[param.key];
-		if (!link || param.type !== "range") continue;
-		effect.volumeLinks![param.key] = {
-			...link,
-			...randomLinkRange(param, 0.8),
-		};
+		if (link)
+			effect.volumeLinks![param.key] = {
+				...link,
+				...randomLinkRange(param, 0.8),
+			};
+		const cycle = effect.cycleLinks?.[param.key];
+		if (cycle)
+			effect.cycleLinks![param.key] = {
+				...cycle,
+				...randomLinkRange(param, 0.8),
+			};
 	}
 	delete effect.keys;
 	delete effect.keyLinks;

@@ -190,7 +190,13 @@ export function pasteIntoChain(
 		const param = getDefinition(target.defId)?.params.find(
 			(p) => p.key === target.param,
 		);
-		if (!e || param?.type !== "range" || e.keyLinks?.[target.param]) continue;
+		if (
+			!e ||
+			param?.type !== "range" ||
+			e.keyLinks?.[target.param] ||
+			e.cycleLinks?.[target.param]
+		)
+			continue;
 		const v = Math.min(param.max, Math.max(param.min, k.v));
 		const keyed = setParamTrack(
 			e,

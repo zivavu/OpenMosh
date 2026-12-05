@@ -28,6 +28,9 @@ import {
 	type KeyLink,
 } from "../key-groups";
 import type { EffectInstance, ParamKeys, RangeParam } from "./types";
+import type { CycleClock } from "./cycle";
+import { cycleClock } from "./cycle-clock.svelte";
+import { chainHasCycles, hasCycleLinks, writeCycleValues } from "./cycle-links";
 
 /** More keys than any hand-built track; a save listing more is damaged. */
 const MAX_KEYS_PER_PARAM = 1000;
@@ -333,16 +336,21 @@ export function dropParamKeys(effect: EffectInstance): void {
 	delete effect.keys;
 }
 
-/** The chain as it stands `time` seconds into its clip. A chain without keys comes
- * back as is; one with keys as copies holding the sampled values, the same
- * instance ids kept so the renderer's per-effect state carries on. */
+/** The chain as it stands `time` seconds into its clip, `at` seconds on the timeline.
+ * A chain without keys or cycles comes back as is; one with them as copies holding
+ * the sampled values, the same instance ids kept so the renderer's per-effect state
+ * carries on. */
 export function chainAtKeyTime(
 	effects: EffectInstance[],
 	time: number,
+	at: number,
+	clock: CycleClock = cycleClock(),
 ): EffectInstance[] {
-	if (!chainHasKeys(effects)) return effects;
+	const cycles = chainHasCycles(effects);
+	if (!cycles && !chainHasKeys(effects)) return effects;
 	return effects.map((e) => {
-		if (!hasParamKeys(e)) return e;
+		const cycled = cycles && hasCycleLinks(e);
+		if (!cycled && !hasParamKeys(e)) return e;
 		const values = { ...e.values };
 		for (const [param, keys] of Object.entries(e.keys ?? {})) {
 			const v = sampleNumbers(keys, time);
@@ -353,6 +361,7 @@ export function chainAtKeyTime(
 			const v = range && linkValueAt(link, time, range);
 			if (v != null) values[param] = v;
 		}
+		if (cycled) writeCycleValues(e, values, at, clock);
 		const copy = { ...e, values };
 		samples.set(copy, e);
 		return copy;

@@ -1,5 +1,6 @@
 import type { Keyframe } from "../keyframes";
 import type { KeyLink } from "../key-groups";
+import type { CycleLink } from "./cycle";
 
 export function generateId(): string {
 	if (typeof crypto !== "undefined" && crypto.randomUUID) {
@@ -162,6 +163,8 @@ export interface EffectInstance {
 	keys?: ParamKeys;
 	/** Sliders that follow a group's curve, by param key. */
 	keyLinks?: Record<string, KeyLink>;
+	/** Sliders running a wave on the project's beat grid, by param key. */
+	cycleLinks?: Record<string, CycleLink>;
 }
 
 /** A param animated over its clip, keys sorted by time. */
@@ -176,5 +179,6 @@ export interface Preset {
 		volumeLinks?: Record<string, VolumeLink>;
 		keys?: ParamKeys;
 		keyLinks?: Record<string, KeyLink>;
+		cycleLinks?: Record<string, CycleLink>;
 	}[];
 }

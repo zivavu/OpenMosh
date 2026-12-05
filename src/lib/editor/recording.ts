@@ -5,6 +5,7 @@ import {
 	type AudioResponse,
 } from "../audio/auto-range";
 import { downloadBlob, recordVideo } from "../recorder";
+import { cycleClock } from "../effects/cycle-clock.svelte";
 import { getExportFormat, getExportQuality } from "../export-format.svelte";
 import { preloadCaptionFonts } from "../caption";
 import {
@@ -395,6 +396,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 			textTimeScale,
 			bpm,
 			beatOffset,
+			cycleClock: { ...cycleClock() },
 			effects: effects.map((e): EffectInstance => ({
 				...e,
 				values: { ...e.values },

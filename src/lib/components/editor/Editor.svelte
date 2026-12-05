@@ -55,6 +55,8 @@
 	import { draggedTrackId } from "../../editor/source-drag.svelte";
 	import { generateId } from "../../effects/types";
 	import { clipKeyTime } from "../../effects/param-keys";
+	import { setCycleClock } from "../../effects/cycle-clock.svelte";
+	import { DEFAULT_CYCLE_CLOCK } from "../../effects/cycle";
 	import { adjacentMoment, keyMoments } from "../../editor/key-jump";
 	import { panelEmpty } from "../../editor/panel-empty";
 	import {
@@ -1037,6 +1039,7 @@
 			// Marked even with nothing to restore: a video with no saved timeline still saves.
 			timelines.loadedKey = storeKey;
 			if (saved === null) return;
+			tempo.cycleBars = saved.cycleBars;
 			restoreTextTimeline(saved.text);
 			restoreMediaTimeline(saved.media);
 			sourceRegistry.restoreEdits(saved.sourceEdits);
@@ -1056,6 +1059,7 @@
 				if (saved.song && saved.song === currentTrackId) {
 					tempo.restore(saved.bpm, saved.beatOffset);
 				}
+				tempo.cycleBars = saved.cycleBars;
 				restoreTextTimeline(saved.text);
 				restoreMediaTimeline(saved.media);
 				sourceRegistry.restoreEdits(saved.sourceEdits);
@@ -1087,6 +1091,7 @@
 			v: SEQ_ENTRY_VERSION,
 			bpm: tempo.bpm,
 			beatOffset: tempo.beatOffset,
+			...(tempo.cycleBars !== 1 && { cycleBars: tempo.cycleBars }),
 			text: layersAsLoaded(plainCopy(textState.timeline), "text"),
 			media: plainCopy(mediaState.timeline),
 			fx: plainCopy(fxState.lanes),
@@ -2162,6 +2167,16 @@
 	$effect(() => {
 		setKeyGridTempo(isSequenceMode ? tempo.bpm : 0, tempo.beatOffset);
 		return () => setKeyGridTempo(0, 0);
+	});
+
+	// Cycled sliders run on the project's beat grid in both modes.
+	$effect(() => {
+		setCycleClock({
+			bpm: tempo.bpm,
+			beatOffset: tempo.beatOffset,
+			bars: tempo.cycleBars,
+		});
+		return () => setCycleClock(DEFAULT_CYCLE_CLOCK);
 	});
 
 	/** The playhead to the selected clips' previous or next key; with none selected,

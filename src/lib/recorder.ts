@@ -38,6 +38,8 @@ export type CustomRender = (
 
 import type { StreamTargetChunk, VideoCodec } from "mediabunny";
 import type { EffectInstance } from "./effects";
+import type { CycleClock } from "./effects/cycle";
+import { chainAtCycleTime } from "./effects/cycle-links";
 import type { GlRenderer } from "./gl/renderer";
 import { notifyExportSaved } from "./export-share";
 import { downloadFile, exportFileName } from "./utils";
@@ -116,6 +118,9 @@ export interface RecordOptions {
 	bpm?: number;
 	/** Master-clock second the beat grid starts on (slideshow beat offset). */
 	beatOffset?: number;
+	/** Runs the chain's cycles on the master clock. Unset leaves them still, as the
+	 * slideshow's preview does. */
+	cycleClock?: CycleClock | null;
 }
 
 /** Encoding backend that consumes rendered canvas frames. */
@@ -386,6 +391,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		mediaChains = null,
 		textChains = null,
 		textTimeOffset = 0,
+		cycleClock = null,
 		textTimeScale = 1,
 		bpm = 0,
 		beatOffset = 0,
@@ -840,7 +846,15 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			renderer.setBeat(beat, bpm / 60);
 			if (typeof skipRender === "function") skipRender(textLayers, mediaLayers);
 			else if (!skipRender) {
-				renderer.render(renderEffects, time, textLayers, [], mediaLayers);
+				renderer.render(
+					cycleClock
+						? chainAtCycleTime(renderEffects, clockTime, cycleClock)
+						: renderEffects,
+					time,
+					textLayers,
+					[],
+					mediaLayers,
+				);
 			}
 			// The preview rebuilds onto a fresh context, but this export's frames are gone.
 			if (renderer.contextLost) throw new Error(CONTEXT_LOST);

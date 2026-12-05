@@ -43,6 +43,10 @@ function describeChain(given?: EffectInstance[] | null): string {
 			Object.keys(e.volumeLinks).length > 0 && {
 				volumeLinks: { ...e.volumeLinks },
 			}),
+		...(e.cycleLinks &&
+			Object.keys(e.cycleLinks).length > 0 && {
+				cycleLinks: { ...e.cycleLinks },
+			}),
 	}));
 	return `Chain (${on.length} enabled):
 ${JSON.stringify(chain)}`;

@@ -15,10 +15,14 @@ import v2 from "./fixtures/seq-entry/v2.json";
 import v3 from "./fixtures/seq-entry/v3.json";
 import v4 from "./fixtures/seq-entry/v4.json";
 import v5 from "./fixtures/seq-entry/v5.json";
+import v6 from "./fixtures/seq-entry/v6.json";
 
 /** Entries as each version saved them, built with that version's own factories.
  * Never regenerate these: they stand for projects already on people's machines. */
-const FIXTURES = { v0, v2, v3, v4, v5 } as unknown as Record<string, SeqEntry>;
+const FIXTURES = { v0, v2, v3, v4, v5, v6 } as unknown as Record<
+	string,
+	SeqEntry
+>;
 const OPENED = "opened-file";
 
 describe.each(Object.entries(FIXTURES))("a %s entry", (_, entry) => {
@@ -98,6 +102,7 @@ describe.each([
 	["v3", FIXTURES.v3],
 	["v4", FIXTURES.v4],
 	["v5", FIXTURES.v5],
+	["v6", FIXTURES.v6],
 ])("%s", (_, entry) => {
 	it("keeps its length, song and a span clamped to the length", () => {
 		const restored = readSeqEntry(structuredClone(entry), OPENED);
@@ -251,5 +256,38 @@ describe("from v5", () => {
 		expect(lane.keys?.x?.map((k) => k.v)).toEqual([0.2, 0.8]);
 		expect(lane.keys?.opacity?.[1]).toEqual({ t: 4, v: 0.5 });
 		expect(lane.keyLinks?.rotation).toMatchObject({ group: "A", min: -45 });
+	});
+});
+
+describe("from v6", () => {
+	it("keeps the cycle length and cycled sliders on layer and fx clips", () => {
+		const restored = readSeqEntry(structuredClone(FIXTURES.v6), OPENED);
+		expect(restored.cycleBars).toBe(2);
+		const vhs = restored.media!.lanes[0].clips[0].effects.find(
+			(e) => e.defId === "vhs",
+		)!;
+		expect(vhs.cycleLinks?.tracking).toMatchObject({
+			shape: "drift",
+			rate: 0.5,
+			seed: 99,
+		});
+		const fx = restored.fx[0].clips[1].effects.find(
+			(e) => e.defId === "pixelate",
+		)!;
+		expect(fx.cycleLinks?.size).toEqual({
+			shape: "hit",
+			min: 3,
+			max: 40,
+			inverted: true,
+			rate: 4,
+			offset: 0.25,
+			seed: 1234,
+		});
+	});
+
+	it("runs on one bar before cycles existed", () => {
+		expect(readSeqEntry(structuredClone(FIXTURES.v5), OPENED).cycleBars).toBe(
+			1,
+		);
 	});
 });
