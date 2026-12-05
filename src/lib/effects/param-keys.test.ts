@@ -20,6 +20,8 @@ import {
 	removeChainKeysAt,
 } from "./param-keys";
 import type { EffectInstance } from "./types";
+import { applyVolumeLinksToEffects } from "../audio/audio-utils";
+import { DEFAULT_AUDIO_RESPONSE } from "../audio/auto-range";
 
 function posterize(): EffectInstance {
 	return {
@@ -67,6 +69,31 @@ describe("chainAtKeyTime", () => {
 		expect(out[0].values.levels).toBe(8);
 		expect(out[0].instanceId).toBe(chain[0].instanceId);
 		expect(chain[0].values.levels).toBe(12);
+	});
+
+	it("hands what the music sets on a copy back to the effect it came from", () => {
+		const e: EffectInstance = {
+			...setParamKey(
+				createEffectInstance(getDefinition("vhs")!),
+				"static",
+				0,
+				0.2,
+			),
+			volumeLinks: { tracking: { min: 0.9, max: 0.9 } },
+		};
+		const heard = chainAtKeyTime([e], 1)[0];
+		applyVolumeLinksToEffects(
+			[heard],
+			1,
+			null,
+			48000,
+			2048,
+			1 / 60,
+			DEFAULT_AUDIO_RESPONSE,
+		);
+		expect(heard.values.tracking).toBe(0.9);
+		expect(e.values.tracking).toBe(0.9);
+		expect(chainAtKeyTime([e], 1)[0].values.tracking).toBe(0.9);
 	});
 });
 
