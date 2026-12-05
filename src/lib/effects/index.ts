@@ -25,6 +25,7 @@ import { EFFECT_DEFINITIONS } from "./definitions";
 import { hydrateEffects } from "./hydrate";
 import { readJson } from "../storage";
 import { copyKeyLinks, copyParamKeys } from "./param-keys";
+import { copyCycleLinks } from "./cycle-links";
 
 export function createEffectInstance(def: EffectDefinition): EffectInstance {
 	return {
@@ -46,6 +47,7 @@ export function cloneEffectInstance(e: EffectInstance): EffectInstance {
 		volumeLinks: e.volumeLinks ? { ...e.volumeLinks } : undefined,
 		...(e.keys && { keys: copyParamKeys(e.keys) }),
 		...(e.keyLinks && { keyLinks: copyKeyLinks(e.keyLinks) }),
+		...(e.cycleLinks && { cycleLinks: copyCycleLinks(e.cycleLinks) }),
 	};
 }
 

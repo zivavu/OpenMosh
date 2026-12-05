@@ -544,7 +544,8 @@ export function randomizeGenerator(
 		}
 		const link = effect.volumeLinks?.[key];
 		const group = effect.keyLinks?.[key];
-		if (!link && !group) continue;
+		const cycle = effect.cycleLinks?.[key];
+		if (!link && !group && !cycle) continue;
 		if (key in effect.values) values[key] = effect.values[key];
 		const from = look[key] as number;
 		const to = reach[key] as number;
@@ -552,6 +553,8 @@ export function randomizeGenerator(
 			effect.volumeLinks![key] = { ...link, ...rangeBetween(from, to, link) };
 		if (group)
 			effect.keyLinks![key] = { ...group, ...rangeBetween(from, to, group) };
+		if (cycle)
+			effect.cycleLinks![key] = { ...cycle, ...rangeBetween(from, to, cycle) };
 	}
 	effect.values = values;
 	effect.enabled = true;

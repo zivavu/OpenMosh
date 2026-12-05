@@ -63,6 +63,8 @@
 	import { SOURCE_DND_TYPE } from "../../editor/sequence-source-ui";
 	import { fade } from "svelte/transition";
 	import { cubicOut } from "svelte/easing";
+	import { chainAtCycleTime } from "../../effects/cycle-links";
+	import { cycleClock, showCycleTime } from "../../effects/cycle-clock.svelte";
 
 	/** Shared, so the default prop doesn't mint an array per render. */
 	const EMPTY_POST: PostChainLayer[] = [];
@@ -1086,8 +1088,12 @@
 		if (solo) renderer!.holdMediaLayers(media);
 		// The render hands over the source chain plus the layers, not the flat `effects`.
 		const stacked = postLayers.reduce((n, l) => n + l.effects.length, 0);
-		const base =
-			stacked > 0 ? effects.slice(0, effects.length - stacked) : effects;
+		const base = chainAtCycleTime(
+			stacked > 0 ? effects.slice(0, effects.length - stacked) : effects,
+			textTime,
+			cycleClock(),
+		);
+		showCycleTime(textTime);
 		requestHighlight();
 		// Solo drops the image chain and the fx lanes along with the source.
 		const bare = compareView.on && !suspended;
@@ -1445,7 +1451,12 @@
 		for (const e of effects) {
 			e.enabled;
 			for (const k of Object.keys(e.values)) e.values[k];
+			if (e.cycleLinks) JSON.stringify(e.cycleLinks);
 		}
+		const cycles = cycleClock();
+		cycles.bpm;
+		cycles.beatOffset;
+		cycles.bars;
 		sourceFit;
 		sourceEdits;
 		// A caption font that lands after the frame was drawn changes its glyphs.

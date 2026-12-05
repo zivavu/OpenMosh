@@ -292,7 +292,7 @@ export function resolveMediaLayersAt(
 									slideFrame: lane.style.slideFrame,
 									effects: chains
 										? chains(lane, prev, time, prevAt.sourceTime)
-										: chainAtKeyTime(prev.effects, time - prev.start),
+										: chainAtKeyTime(prev.effects, time - prev.start, time),
 								}
 							: null,
 					concrete,
@@ -315,7 +315,7 @@ export function resolveMediaLayersAt(
 			opacity: style.opacity * mediaClipWeight(clip, time),
 			effects: chains
 				? chains(lane, clip, time, at.sourceTime)
-				: chainAtKeyTime(clip.effects, elapsed),
+				: chainAtKeyTime(clip.effects, elapsed, time),
 			response: lane.settings?.audioResponse,
 			transition,
 		});

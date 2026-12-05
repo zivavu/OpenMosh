@@ -6,6 +6,8 @@ import {
 	hydrateParamKeys,
 } from "./param-keys";
 import type { KeyLink } from "../key-groups";
+import type { CycleLink } from "./cycle";
+import { copyCycleLinks, hydrateCycleLinks } from "./cycle-links";
 import { generateId } from "./types";
 import { getDefinition, hydrateLinks, hydrateValues } from "./hydrate";
 import { reportRemovedEffect } from "./load-report";
@@ -98,7 +100,15 @@ export function presetChainKey(effects: EffectInstance[]): string {
 				const values = unlinkedValues(e);
 				for (const key of Object.keys(e.keys ?? {})) delete values[key];
 				for (const key of Object.keys(e.keyLinks ?? {})) delete values[key];
-				return [e.defId, values, e.volumeLinks, e.keys, e.keyLinks];
+				for (const key of Object.keys(e.cycleLinks ?? {})) delete values[key];
+				return [
+					e.defId,
+					values,
+					e.volumeLinks,
+					e.keys,
+					e.keyLinks,
+					...(e.cycleLinks ? [e.cycleLinks] : []),
+				];
 			}),
 	);
 }
@@ -118,6 +128,7 @@ function serializeEffects(effects: EffectInstance[]): Preset["effects"] {
 				}),
 			...(e.keys && { keys: copyParamKeys(e.keys) }),
 			...(e.keyLinks && { keyLinks: copyKeyLinks(e.keyLinks) }),
+			...(e.cycleLinks && { cycleLinks: copyCycleLinks(e.cycleLinks) }),
 		}));
 }
 
@@ -189,6 +200,7 @@ export function applyPreset(preset: Preset): EffectInstance[] {
 			const links = pe.volumeLinks && hydrateLinks(pe.defId, pe.volumeLinks);
 			const keys = hydrateParamKeys(pe.defId, pe.keys);
 			const keyLinks = hydrateKeyLinks(pe.defId, pe.keyLinks);
+			const cycleLinks = hydrateCycleLinks(pe.defId, pe.cycleLinks);
 			return {
 				instanceId: generateId(),
 				defId: pe.defId,
@@ -201,6 +213,7 @@ export function applyPreset(preset: Preset): EffectInstance[] {
 				...(links && { volumeLinks: links }),
 				...(keys && { keys }),
 				...(keyLinks && { keyLinks }),
+				...(cycleLinks && { cycleLinks }),
 			};
 		});
 }
@@ -273,6 +286,9 @@ export function parsePresetFile(text: string): Preset[] {
 				...(isRecord(e.keys) && { keys: e.keys as ParamKeys }),
 				...(isRecord(e.keyLinks) && {
 					keyLinks: e.keyLinks as Record<string, KeyLink>,
+				}),
+				...(isRecord(e.cycleLinks) && {
+					cycleLinks: e.cycleLinks as Record<string, CycleLink>,
 				}),
 			});
 		}

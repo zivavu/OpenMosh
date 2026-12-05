@@ -162,6 +162,7 @@ export class ProjectOpener {
 		tempo.poolSource = saved.bpmSource ?? null;
 		tempo.restore(saved.bpm, saved.beatOffset);
 		host.fx.restore(saved.fx);
+		tempo.cycleBars = saved.cycleBars;
 		host.restoreText(saved.text);
 		host.restoreMedia(saved.media);
 		host.registry.restoreEdits(saved.sourceEdits);

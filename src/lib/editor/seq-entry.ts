@@ -6,12 +6,13 @@ import { normalizeFxLanes, type FxLane } from "./fx-lanes";
 import { normalizeTextTimeline, type TextTimeline } from "../text/types";
 import { normalizeMediaTimeline, type MediaTimeline } from "../media/types";
 import { normalizeSourceEdits, type SourceEdit } from "../media/source-edit";
+import { normalizeCycleBars } from "../effects/cycle";
 
 /** Bumped when what a saved entry means changes; see SeqEntry.v. v3 moved the song
  * onto an audio lane and gave the project its own length; v4 runs an auto clip's
  * chain after its roll; v5 keys effect sliders over their clip and a layer's placement
- * over the timeline. */
-export const SEQ_ENTRY_VERSION = 5;
+ * over the timeline; v6 cycles effect sliders on the beat grid. */
+export const SEQ_ENTRY_VERSION = 6;
 
 /** As much of a saved segment as the migration reads. */
 export interface LegacySegmentEntry {
@@ -44,6 +45,8 @@ export interface SeqEntry {
 	song?: string | null;
 	/** A pool source (a video's sound) the BPM was measured from instead of the song. */
 	bpmSource?: string;
+	/** Bars in one cycle; absent before v6, and on entries that keep the default. */
+	cycleBars?: number;
 }
 
 /** A saved entry, normalised into what the editor restores. */
@@ -61,6 +64,7 @@ export interface RestoredEntry {
 	span: { start: number; end: number } | null;
 	song: string | null | undefined;
 	bpmSource: string | null;
+	cycleBars: number;
 }
 
 /** Saved by a later OpenMosh than this one: reading it would drop what it added, and
@@ -122,5 +126,6 @@ export function readSeqEntry(
 		span,
 		song: entry.song,
 		bpmSource: typeof entry.bpmSource === "string" ? entry.bpmSource : null,
+		cycleBars: normalizeCycleBars(entry.cycleBars),
 	};
 }

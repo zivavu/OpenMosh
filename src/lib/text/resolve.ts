@@ -143,7 +143,7 @@ export function resolveTextLayersAt(
 			style,
 			effects: chains
 				? chains(clip, time)
-				: chainAtKeyTime(clip.effects, time - clip.start),
+				: chainAtKeyTime(clip.effects, time - clip.start, time),
 		});
 	}
 	return layers;

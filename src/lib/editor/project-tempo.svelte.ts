@@ -31,6 +31,8 @@ export class ProjectTempo {
 	beatOffset = $state(0);
 	/** A video's sound the tempo is measured from instead of the song. */
 	poolSource = $state<string | null>(null);
+	/** Bars in one cycle, which every cycled slider's wave is a share of. */
+	cycleBars = $state(1);
 	/** BPM set by hand, beside the beat-spaced clips it retimes. */
 	readonly history = createSnapshotHistory<number>();
 	readonly detection: BpmDetection;

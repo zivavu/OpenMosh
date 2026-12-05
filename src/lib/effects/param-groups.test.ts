@@ -52,7 +52,7 @@ describe("groups", () => {
 			inverted: true,
 		});
 		expect(chainGroupNames(out)).toEqual(["A"]);
-		const at = chainAtKeyTime(out, 0.5);
+		const at = chainAtKeyTime(out, 0.5, 0.5);
 		expect(at[0].values.levels).toBe(6);
 		expect(at[1].values.size).toBe(40);
 	});

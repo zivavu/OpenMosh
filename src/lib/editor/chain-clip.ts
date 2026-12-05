@@ -275,7 +275,7 @@ export function chainClipEffectsAt(
 	tick = chainClipTick(clip, time),
 ): EffectInstance[] {
 	const stored = ownChain(clip, cache, clone);
-	const own = chainAtKeyTime(stored, time - clip.start);
+	const own = chainAtKeyTime(stored, time - clip.start, time);
 	if (clip.mode !== "interval") return own;
 
 	const options = getMoshOptions();

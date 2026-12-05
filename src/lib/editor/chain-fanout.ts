@@ -8,6 +8,7 @@ import {
 	type VolumeLink,
 } from "../effects";
 import type { KeyLink } from "../key-groups";
+import type { CycleLink } from "../effects/cycle";
 import { hasVolumeLinks, setAllLinkBands } from "../effects/link-bands";
 import type { ChainClip } from "./chain-clip";
 import { handBuiltLabel, isHandBuiltLabel, isHeld } from "./sequence";
@@ -92,7 +93,19 @@ function applyChanges(
 			keyLinks[k] = { ...link, keys: link.keys.map((key) => ({ ...key })) };
 		else delete keyLinks[k];
 	}
-	const { keys: _, keyLinks: __, ...rest } = target;
+	const cycleLinks: Record<string, CycleLink> = { ...target.cycleLinks };
+	const cycled = new Set([
+		...Object.keys(before.cycleLinks ?? {}),
+		...Object.keys(after.cycleLinks ?? {}),
+	]);
+	for (const k of cycled) {
+		const link = after.cycleLinks?.[k];
+		if (JSON.stringify(before.cycleLinks?.[k]) === JSON.stringify(link))
+			continue;
+		if (link) cycleLinks[k] = { ...link };
+		else delete cycleLinks[k];
+	}
+	const { keys: _, keyLinks: __, cycleLinks: ___, ...rest } = target;
 	return {
 		...rest,
 		enabled: after.enabled !== before.enabled ? after.enabled : target.enabled,
@@ -101,6 +114,7 @@ function applyChanges(
 		volumeLinks: Object.keys(links).length > 0 ? links : undefined,
 		...(Object.keys(keys).length > 0 && { keys }),
 		...(Object.keys(keyLinks).length > 0 && { keyLinks }),
+		...(Object.keys(cycleLinks).length > 0 && { cycleLinks }),
 	};
 }
 

@@ -60,12 +60,12 @@ describe("keying a slider", () => {
 describe("chainAtKeyTime", () => {
 	it("hands back a chain without keys untouched", () => {
 		const chain = [posterize()];
-		expect(chainAtKeyTime(chain, 1)).toBe(chain);
+		expect(chainAtKeyTime(chain, 1, 1)).toBe(chain);
 	});
 
 	it("samples into copies that keep their instance ids", () => {
 		const chain = [ramp()];
-		const out = chainAtKeyTime(chain, 2);
+		const out = chainAtKeyTime(chain, 2, 2);
 		expect(out[0].values.levels).toBe(8);
 		expect(out[0].instanceId).toBe(chain[0].instanceId);
 		expect(chain[0].values.levels).toBe(12);
@@ -81,7 +81,7 @@ describe("chainAtKeyTime", () => {
 			),
 			volumeLinks: { tracking: { min: 0.9, max: 0.9 } },
 		};
-		const heard = chainAtKeyTime([e], 1)[0];
+		const heard = chainAtKeyTime([e], 1, 1)[0];
 		applyVolumeLinksToEffects(
 			[heard],
 			1,
@@ -93,7 +93,7 @@ describe("chainAtKeyTime", () => {
 		);
 		expect(heard.values.tracking).toBe(0.9);
 		expect(e.values.tracking).toBe(0.9);
-		expect(chainAtKeyTime([e], 1)[0].values.tracking).toBe(0.9);
+		expect(chainAtKeyTime([e], 1, 1)[0].values.tracking).toBe(0.9);
 	});
 });
 

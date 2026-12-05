@@ -124,6 +124,7 @@ export class SingleSong implements SongHandler {
 		}
 		// Beat-synced effects read the BPM in single mode too.
 		host.tempo.restore(saved.bpm, saved.beatOffset);
+		host.tempo.cycleBars = saved.cycleBars;
 		host.restoreText(saved.text);
 		host.restoreMedia(saved.media);
 		host.registry.restoreEdits(saved.sourceEdits);

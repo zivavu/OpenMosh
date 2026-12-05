@@ -1,13 +1,16 @@
 import type { EffectInstance, EffectParam } from "./types";
 
-/** A param linked to music is judged at both ends of its link range rather
+/** A param linked to music or cycled is judged at both ends of its range rather
  * than its live value, so rows that depend on it don't flicker with the beat. */
 export function isParamVisible(
 	param: EffectParam,
-	effect: Pick<EffectInstance, "values" | "volumeLinks">,
+	effect: Pick<EffectInstance, "values" | "volumeLinks" | "cycleLinks">,
 ): boolean {
 	if (!param.visibleWhen) return true;
-	const links = Object.entries(effect.volumeLinks ?? {});
+	const links = [
+		...Object.entries(effect.volumeLinks ?? {}),
+		...Object.entries(effect.cycleLinks ?? {}),
+	];
 	if (links.length === 0) return param.visibleWhen(effect.values);
 	const values = unlinkedValues(effect);
 	return (["min", "max"] as const).some((end) =>

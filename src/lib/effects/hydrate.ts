@@ -1,6 +1,7 @@
 import { EFFECT_DEFINITIONS } from "./definitions";
 import { GENERATOR_DEFINITIONS } from "../generators/live";
 import { hydrateKeyLinks, hydrateParamKeys } from "./param-keys";
+import { hydrateCycleLinks } from "./cycle-links";
 import { hueToHex } from "../color";
 import { parseKeys, serializeKeys } from "./mask-keys";
 import { reportRemovedEffect, reportResetSetting } from "./load-report";
@@ -215,6 +216,9 @@ export function hydrateEffects(saved: unknown): EffectInstance[] {
 		const links = hydrateKeyLinks(e.defId, e.keyLinks);
 		if (links) hydrated[hydrated.length - 1].keyLinks = links;
 		else delete hydrated[hydrated.length - 1].keyLinks;
+		const cycles = hydrateCycleLinks(e.defId, e.cycleLinks);
+		if (cycles) hydrated[hydrated.length - 1].cycleLinks = cycles;
+		else delete hydrated[hydrated.length - 1].cycleLinks;
 	}
 	return hydrated;
 }
