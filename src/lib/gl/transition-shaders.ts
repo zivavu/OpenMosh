@@ -198,6 +198,108 @@ const BURN_FRAG = frag(`  float p = u_progress;
   col += (grain - 0.5) * 0.10 * blow;
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);`);
 
+const INK_HELPERS = `float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+    mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
+    u.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    v += a * vnoise(p);
+    p = p * 2.03 + 17.1;
+    a *= 0.5;
+  }
+  return v;
+}
+/** Union that bridges blobs as they meet, the way wet ink pools merge. */
+float smax(float a, float b, float k) {
+  float h = max(k - abs(a - b), 0.0) / k;
+  return max(a, b) + h * h * k * 0.25;
+}
+vec2 rot(vec2 v, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+`;
+
+/** Ink spills onto the frame and spreads, its edge creeping through the grain,
+ * with late drops and spatter merging in. What the ink covers is the incoming frame,
+ * stained dark at the wet edge. Field values are distances: positive means inked. */
+const INK_FRAG = frag(
+	`  float p = u_progress;
+  if (p <= 0.0) { outColor = vec4(texture(u_texture, v_uv).rgb, 1.0); return; }
+  if (p >= 1.0) { outColor = vec4(texture(u_texture2, v_uv).rgb, 1.0); return; }
+  float aspect = u_resolution.x / max(u_resolution.y, 1.0);
+  vec2 P = vec2(v_uv.x * aspect, v_uv.y);
+  vec2 off = vec2(hash12(vec2(SEED, 1.0)), hash12(vec2(SEED, 2.0))) * 100.0;
+
+  vec2 q = P * 2.2 + off;
+  vec2 warp = vec2(fbm(q + p * 0.5), fbm(q + 31.7 - p * 0.5)) - 0.5;
+  vec2 W = P + warp * 0.35;
+  float edge = (fbm(W * 9.0 + off) - 0.5) * 0.12;
+  float flow = hash12(vec2(SEED, 3.0)) * 6.2831853;
+  edge += (vnoise(rot(P, flow) * vec2(46.0, 5.0) + off) - 0.5) * 0.03;
+
+  // Sized to the farthest corner past the worst warp, so the spill always covers the frame.
+  vec2 c0 = vec2(mix(0.15, 0.85, hash12(vec2(SEED, 4.0))) * aspect,
+    mix(0.15, 0.85, hash12(vec2(SEED, 5.0))));
+  float R = length(vec2(max(c0.x, aspect - c0.x), max(c0.y, 1.0 - c0.y)));
+  float stretch = 1.0 + hash12(vec2(SEED, 6.0)) * 0.7;
+  vec2 local = rot(W - c0, -flow);
+  local.x /= stretch;
+  float grow = 1.0 - pow(1.0 - p, 1.8);
+  float field = mix(-0.35, R + 0.45, grow) - length(local) + edge;
+
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i) * 7.0 + 10.0;
+    vec2 ci = vec2(hash12(vec2(SEED, fi)) * aspect, hash12(vec2(SEED, fi + 1.0)));
+    float delay = 0.05 + hash12(vec2(SEED, fi + 2.0)) * 0.4;
+    float size = 0.12 + hash12(vec2(SEED, fi + 3.0)) * 0.33;
+    float g = clamp((p - delay) / (1.0 - delay), 0.0, 1.0);
+    float ri = mix(-0.3, size, 1.0 - (1.0 - g) * (1.0 - g));
+    field = smax(field, ri - length(W - ci) + edge, 0.08);
+  }
+
+  // Spatter thrown from the impact, thinning out with distance from it.
+  float cells = 16.0;
+  vec2 cell = floor(P * cells);
+  float hs = hash12(cell + off);
+  vec2 cc = (cell + 0.5) / cells;
+  if (hs < 0.4 * exp(-length(cc - c0) * 2.5)) {
+    vec2 jitter = vec2(hash12(cell + off + 3.0), hash12(cell + off + 5.0)) - 0.5;
+    vec2 sc = (cell + 0.5 + jitter * 0.4) / cells;
+    float appear = 0.02 + hash12(cell + off + 7.0) * 0.2;
+    float sg = clamp((p - appear) / 0.25, 0.0, 1.0);
+    float sr = (0.08 + hash12(cell + off + 9.0) * 0.16) / cells;
+    field = max(field, sr * sqrt(sg) - length(P - sc) + edge * 0.06 - 0.005);
+  }
+
+  float px = 1.0 / max(u_resolution.y, 1.0);
+  float inked = smoothstep(-1.5 * px, 1.5 * px, field);
+  float wet = smoothstep(0.0, 0.08, p) * (1.0 - smoothstep(0.65, 1.0, p));
+  float inside = max(field, 0.0);
+  float rim = exp(-inside / 0.035);
+  float wash = exp(-inside / 0.25);
+  float halo = exp(-max(-field, 0.0) / 0.02) * (1.0 - inked);
+  float grain = 0.7 + 0.3 * vnoise(P * 120.0 + off);
+
+  vec3 a = texture(u_texture, v_uv - warp * halo * 0.012 * wet).rgb;
+  vec3 b = texture(u_texture2, v_uv + warp * rim * 0.02 * wet).rgb;
+  vec3 col = mix(a * (1.0 - halo * 0.35 * wet), b, inked);
+  vec3 ink = mix(vec3(0.02, 0.02, 0.035), vec3(0.07, 0.03, 0.09), hash12(vec2(SEED, 8.0)));
+  float stain = clamp(rim * 0.9 + wash * 0.3, 0.0, 0.92) * grain;
+  col = mix(col, ink, wet * inked * stain);
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);`,
+	INK_HELPERS,
+);
+
 // Two ports from gl-transitions (MIT, via the Vidvox ISF-Files lab set). Both work
 // in a y-up space with the motion along +x, so direction handling is one map and its inverse.
 
@@ -323,6 +425,7 @@ export const TRANSITION_SHADERS: Record<string, TransitionShaderDef> = {
 	whip: { fragment: WHIP_FRAG },
 	shatter: { fragment: SHATTER_FRAG },
 	burn: { fragment: BURN_FRAG },
+	ink: { fragment: INK_FRAG },
 	crosswarp: { fragment: CROSSWARP_FRAG },
 	crosszoom: { fragment: CROSSZOOM_FRAG },
 	cube: { fragment: CUBE_FRAG },

@@ -9,6 +9,7 @@ export type TransitionType =
 	| "whip"
 	| "shatter"
 	| "burn"
+	| "ink"
 	| "crosswarp"
 	| "crosszoom"
 	| "cube"
@@ -49,6 +50,7 @@ export const TRANSITION_OPTIONS: {
 	{ value: "whip", label: "whip", hasDirection: true, hasSeed: true },
 	{ value: "shatter", label: "shatter", hasDensity: true, hasSeed: true },
 	{ value: "burn", label: "burn", hasSeed: true },
+	{ value: "ink", label: "ink spill", hasSeed: true },
 	{ value: "crosswarp", label: "crosswarp", hasDirection: true },
 	{ value: "crosszoom", label: "cross zoom" },
 	{ value: "cube", label: "cube", hasDirection: true },
