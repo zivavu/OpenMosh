@@ -38,7 +38,7 @@ While working, run only the e2e specs a change touches (`bunx playwright test <s
 `preview` project (`tests/e2e/preview.spec.ts`) checks the production build under
 `vite preview`; it builds into `dist-e2e` first, and only when a run includes it.
 Outside CI a run reuses whatever already serves its port, so when my dev server is up on
-5173, run with `E2E_PORT=5183` (from a worktree, always).
+5173, run with `E2E_PORT=5183`.
 
 ## Key Conventions
 
@@ -273,8 +273,10 @@ what Vercel serves. `main` itself only deploys as a Vercel preview.
   in progress, and it may already be staged.
 - Other agents often work in the same checkout at once. Never run anything that rewrites the
   working tree (`git reset --hard`, `git checkout -- <path>`, `git stash`, `git clean`) there:
-  it throws away their uncommitted work. Do long or risky work in a `git worktree`, and drop a
-  commit with `git rebase --onto` or a fixup instead.
+  it throws away their uncommitted work. Drop a commit with `git rebase --onto` or a fixup
+  instead.
+- Don't open a `git worktree` unless I ask for one. I work on one feature at a time, so just
+  switch to a branch in this checkout.
 - Commit messages are conventional commits, ultra short, with the subject capitalized:
   `feat: Lock effects through moshes`. No body and no "Co-Authored-By" trailer. `feat`, `fix`
   and `perf` subjects are changelog lines, so write them for users. CI checks every subject.
