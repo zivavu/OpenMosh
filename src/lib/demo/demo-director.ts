@@ -66,6 +66,7 @@ const TRANSITION_POOL = [
 	"whip",
 	"shatter",
 	"burn",
+	"ink",
 	"crosswarp",
 	"crosszoom",
 ];
