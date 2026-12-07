@@ -28,10 +28,10 @@ can't `structuredClone` a Blob, so the storage tests fail locally while CI passe
 
 ## Verification
 
-I test changes by hand in my own dev server. Don't drive the app in a browser (the `/verify`
-skill's harness, ad-hoc Playwright scripts) unless I ask, or a bug can't be diagnosed any other
-way, and say so first. When I do ask for screenshots, take one or two at the end, not one per
-edit: they eat context fast.
+I test changes by hand in my own dev server. Driving the app in a browser (the `/verify` skill's
+harness, ad-hoc Playwright scripts) is fine whenever it helps: diagnosing a bug, measuring
+performance, checking a change works. Run it on its own port, never against my dev server.
+Screenshots eat context fast, so take one or two at the end, not one per edit.
 
 While working, run only the e2e specs a change touches (`bunx playwright test <spec>
 --project=chromium`). CI runs the full suite on the PR. The
