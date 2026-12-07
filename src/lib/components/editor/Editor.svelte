@@ -1898,24 +1898,27 @@
 	let recordGroupRef: RecordGroup | undefined = undefined;
 	let trackLibraryRef: TrackLibrary | undefined = undefined;
 
+	/** The arrow keys' steps on a clip coalesce, so a held arrow is one undo step. */
+	const ARROW_STEPS = "arrow-steps";
+
 	/** → : forward through the mosh history, rolling a new mosh at its top. */
-	function mosh() {
+	function mosh(coalesceKey?: string) {
 		glCanvasRef?.dismissHighlight();
 		// A layer's panel has taken the sidebar over, so the arrows belong to its chain.
 		const mediaClip = mediaState.selectedClip;
 		if (mediaClip) {
-			mediaState.moshes.forward(mediaClip.id);
+			mediaState.moshes.forward(mediaClip.id, coalesceKey);
 			return;
 		}
 		const textClip = textState.selectedClip;
 		if (textClip) {
-			textState.moshes.forward(textClip.id);
+			textState.moshes.forward(textClip.id, coalesceKey);
 			return;
 		}
 		// A selected fx clip is what every panel action aims at, so a mosh means it.
 		const clip = fxState.selectedClip;
 		if (clip) {
-			fxState.moshes.forward(clip.id);
+			fxState.moshes.forward(clip.id, coalesceKey);
 			return;
 		}
 		// Sequence mode: every chain lives on a clip, so with nothing selected the arrows do nothing.
@@ -1923,22 +1926,22 @@
 		moshSession.forward();
 	}
 
-	/** ← : back through the mosh history. Never touches the edit history. */
-	function undoMosh() {
+	/** ← : back through the mosh history. In single mode it never touches the edit history. */
+	function undoMosh(coalesceKey?: string) {
 		glCanvasRef?.dismissHighlight();
 		const mediaClip = mediaState.selectedClip;
 		if (mediaClip) {
-			mediaState.moshes.back(mediaClip.id);
+			mediaState.moshes.back(mediaClip.id, coalesceKey);
 			return;
 		}
 		const textClip = textState.selectedClip;
 		if (textClip) {
-			textState.moshes.back(textClip.id);
+			textState.moshes.back(textClip.id, coalesceKey);
 			return;
 		}
 		const clip = fxState.selectedClip;
 		if (clip) {
-			fxState.moshes.back(clip.id);
+			fxState.moshes.back(clip.id, coalesceKey);
 			return;
 		}
 		if (isSequenceMode) return;
@@ -2144,8 +2147,8 @@
 		compare: () => (compareView.on = true),
 		save,
 		saveProject: saveProjectFile,
-		mosh,
-		undoMosh,
+		mosh: () => mosh(ARROW_STEPS),
+		undoMosh: () => undoMosh(ARROW_STEPS),
 		undo,
 		redo,
 		reInput,
@@ -3434,9 +3437,9 @@
 			{/if}
 			<MoshGroup
 				bind:this={moshGroupRef}
-				onMosh={mosh}
+				onMosh={() => mosh()}
 				onClear={clearEffects}
-				onUndo={undoMosh}
+				onUndo={() => undoMosh()}
 				canUndo={moshSession.canUndoMosh}
 				canClear={moshSession.touched}
 				hideActions={isSequenceMode && clock.duration > 0}

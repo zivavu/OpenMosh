@@ -68,7 +68,7 @@ export class FxLaneState {
 				),
 			restore: (id, snap) =>
 				(this.lanes = restoreFxClipMosh(this.lanes, id, snap)),
-			beforeChange: () => this.pushHistory(),
+			beforeChange: (key) => this.pushHistory(key),
 		});
 		this.previewSource = createFxLayerSource(
 			() => this.lanes,

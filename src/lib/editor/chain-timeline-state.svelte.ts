@@ -104,7 +104,7 @@ export class ChainTimelineState<
 				),
 			restore: (id, snap) =>
 				(this.timeline = ops.restoreMosh(this.timeline, id, snap)),
-			beforeChange: () => this.pushHistory(),
+			beforeChange: (key) => this.pushHistory(key),
 		});
 	}
 

@@ -107,8 +107,9 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
 - Undo: `createSnapshotHistory` stores the state _before_ each change. Push before mutating, pass
   the live state to `undo`/`redo`, and keep a coalesce key for one gesture only. Ctrl+Z goes to
   the stack with the newest edit, not the selected one.
-  A clip's roll or arrow step is an edit on its lane's stack, so Ctrl+Z takes it back first.
-  A clip's roll keeps its effects' instance ids, or the panel rebuilds every row;
+  A clip's roll or arrow step is an edit on its lane's stack, so Ctrl+Z takes it back first;
+  arrow steps in quick succession (a held arrow) are one step, and a held arrow steps at most
+  once a frame. A clip's roll keeps its effects' instance ids, or the panel rebuilds every row;
   single mode's own chain keeps ←/→ on the mosh history apart from Ctrl+Z. An undo never brings
   back an effect the user hid. Removing pool media is undoable: the stack keeps the file.
   Edit media's crop, key and erase land on the pool's stack as one step when it closes; its own
