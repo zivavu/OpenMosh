@@ -321,6 +321,19 @@ describe("live generators", () => {
 		expect(withGeneratorEffect(plain, undefined, "c1")).toBe(plain);
 	});
 
+	it("keeps one of its source's settings when a chain doubled them", () => {
+		const [plasma] = specsOf("plasma");
+		const blur = effect("blur");
+		const doubled = [
+			generatorEffect(plasma, "g1"),
+			blur,
+			generatorEffect(plasma, "g2"),
+		];
+		const healed = withGeneratorEffect(doubled, plasma, "c1");
+		expect(healed.map((e) => e.defId)).toEqual(["gen-plasma", "blur"]);
+		expect(healed[0]).toBe(doubled[0]);
+	});
+
 	it("is known to the effect registry but listed nowhere", async () => {
 		const { EFFECT_DEFINITIONS } = await import("../effects");
 		for (const def of GENERATOR_DEFINITIONS) {

@@ -7,8 +7,10 @@ import {
 	keepLocked,
 	keepLockedInPreset,
 	rollEffects,
+	withLocksFrom,
 	withSeededRandom,
 } from "./sequence";
+import type { EffectInstance } from "../effects";
 import { MASK_EFFECT_ID } from "../effects/catalog/mask";
 
 const OPTIONS: MoshOptions = {
@@ -234,5 +236,38 @@ describe("keepLockedInPreset", () => {
 	test("hands the preset back untouched with nothing locked", () => {
 		const preset = [fx("x")];
 		expect(keepLockedInPreset(preset, [fx("a")])).toBe(preset);
+	});
+});
+
+describe("withLocksFrom", () => {
+	const fx = (
+		instanceId: string,
+		defId: string,
+		locked = false,
+	): EffectInstance =>
+		({
+			instanceId,
+			defId,
+			enabled: true,
+			locked,
+			expanded: false,
+			values: {},
+		}) as EffectInstance;
+
+	test("brings a generator back once when a roll gave it a new id", () => {
+		const stored = [fx("a", "gen-gradient", true), fx("b", "blur")];
+		const current = [fx("c", "gen-gradient", true), fx("d", "vhs")];
+		const out = withLocksFrom(stored, current);
+		expect(out.filter((e) => e.defId === "gen-gradient")).toHaveLength(1);
+		expect(out.map((e) => e.instanceId)).toEqual(["c", "b"]);
+	});
+
+	test("keeps a stored duplicate the lock doesn't stand in for", () => {
+		const stored = [fx("a", "blur"), fx("b", "blur")];
+		const out = withLocksFrom(stored, [fx("b", "blur", true)]);
+		expect(out.map((e) => [e.instanceId, e.locked])).toEqual([
+			["b", true],
+			["a", false],
+		]);
 	});
 });
