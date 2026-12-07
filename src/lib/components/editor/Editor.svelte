@@ -57,6 +57,8 @@
 	import { clipKeyTime } from "../../effects/param-keys";
 	import { setCycleClock } from "../../effects/cycle-clock.svelte";
 	import { DEFAULT_CYCLE_CLOCK } from "../../effects/cycle";
+	import { hasCycleLinks } from "../../effects/cycle-links";
+	import { isAnimatedEffect } from "../../gl/effect-shaders";
 	import { adjacentMoment, keyMoments } from "../../editor/key-jump";
 	import { panelEmpty } from "../../editor/panel-empty";
 	import {
@@ -2427,6 +2429,15 @@
 						videoIsMaster ||
 						audioIsMaster),
 	);
+	/** Play and Stop move or hold the whole picture, so anything that moves gets them. */
+	let showTransport = $derived(
+		showStack ||
+			(!isSequenceMode &&
+				!isLive &&
+				effects.some(
+					(e) => isAnimatedEffect(e) || (e.enabled && hasCycleLinks(e)),
+				)),
+	);
 
 	// The lanes' own actions, gathered into one toolbar rather than a header row each.
 	let sourceInput = $state<HTMLInputElement | undefined>(undefined);
@@ -3457,7 +3468,7 @@
 					</button>
 				</div>
 			{/if}
-			{#if showStack}
+			{#if showTransport}
 				<!-- The same transport as the timeline toolbar's, at the size the slideshow gives it. -->
 				<button
 					class="bar-key live"
