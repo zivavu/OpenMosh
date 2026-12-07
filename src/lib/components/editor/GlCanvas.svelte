@@ -1030,6 +1030,11 @@
 
 	/** The time the last frame drew at, to draw it again for a held-back trace. */
 	let lastDrawAt = 0;
+	/** Effect time runs only while the canvas animates, so a pause holds its frame. */
+	let effectAt = 0;
+	export function effectTime(): number {
+		return effectAt;
+	}
 
 	const bareText = (l: ResolvedTextLayer) => ({ ...l, effects: [] });
 	const bareMedia = (l: ResolvedMediaLayer): ResolvedMediaLayer => ({
@@ -1291,7 +1296,7 @@
 			naturalHeight = video.videoHeight;
 			imageReady = true;
 			renderer!.updateSourceFrame(video);
-			drawFrame(0);
+			drawFrame(effectAt);
 		}
 
 		// Wait for a decoded frame with known dimensions; Firefox can report videoWidth 0.
@@ -1301,7 +1306,7 @@
 		const onTimeUpdate = () => {
 			if (!ready || needsAnimation) return;
 			renderer!.updateSourceFrame(video);
-			drawFrame(0);
+			drawFrame(effectAt);
 		};
 
 		if (isReady()) {
@@ -1329,7 +1334,8 @@
 		untrack(() => {
 			if (suspended || !renderer || !renderSize) return;
 			renderer.resize(renderSize.width, renderSize.height);
-			if (imageReady && !externallyDriven && !needsAnimation) drawFrame(0);
+			if (imageReady && !externallyDriven && !needsAnimation)
+				drawFrame(effectAt);
 		});
 	}
 
@@ -1342,7 +1348,7 @@
 		const still = !externallyDriven && !needsAnimation;
 		untrack(() => {
 			renderer!.resize(width, height);
-			if (still) drawFrame(0);
+			if (still) drawFrame(effectAt);
 		});
 	});
 
@@ -1374,7 +1380,7 @@
 	/** Draw what the editor holds right now and judge it; false whenever it can't tell. */
 	export function frameLooksDeadNow(): boolean {
 		if (!renderer || suspended || externallyDriven || !imageReady) return false;
-		drawFrame(performance.now() / 1000);
+		drawFrame(effectAt);
 		const sample = renderer.sampleFrame();
 		return !!sample && frameLooksDead(sample.pixels, sample.w, sample.h);
 	}
@@ -1383,7 +1389,7 @@
 		const r = renderer;
 		if (!r) return;
 		r.onMaskReady = () => {
-			if (!suspended && !externallyDriven) drawFrame(0);
+			if (!suspended && !externallyDriven) drawFrame(effectAt);
 		};
 		return () => {
 			if (r.onMaskReady) r.onMaskReady = null;
@@ -1409,7 +1415,7 @@
 		if (r.maskPreviewKey === key) return;
 		r.maskPreviewKey = key;
 		if (!needsAnimation && !suspended && !externallyDriven)
-			untrack(() => drawFrame(0));
+			untrack(() => drawFrame(effectAt));
 	});
 
 	// The Mask whose area is shown gets it tinted, eased in and out; never in an export.
@@ -1437,7 +1443,7 @@
 			// Ease-out cubic: quick to answer, gentle to settle.
 			r.maskPreviewStrength = from + (to - from) * (1 - (1 - t) ** 3);
 			if (t >= 1 && to === 0) r.maskPreviewId = null;
-			if (!needsAnimation) drawFrame(0);
+			if (!needsAnimation) drawFrame(effectAt);
 			if (t < 1) tintRaf = requestAnimationFrame(tick);
 		};
 		tintRaf = requestAnimationFrame(tick);
@@ -1473,7 +1479,7 @@
 		sourceKey;
 		liveSource;
 		uiPrefs.optimizeGenerators;
-		drawFrame(0);
+		drawFrame(effectAt);
 	});
 
 	let fontTick = $state(0);
@@ -1550,11 +1556,26 @@
 		}
 	}
 
+	// Held, the picture still takes the frame a decoder lands after a load or a seek.
+	$effect(() => {
+		if (suspended || !renderer || !imageReady) return;
+		if (needsAnimation || !frameSource) return;
+		const player = frameSource;
+		return onFrame("draw", () => {
+			const frame = player.takeFrame();
+			if (!frame) return;
+			renderer!.updateSourceFrame(frame);
+			frame.close();
+			drawFrame(effectAt);
+		});
+	});
+
 	$effect(() => {
 		if (suspended || !renderer || !imageReady) return;
 		if (!needsAnimation) return;
 
 		let lastVideoTime = -1;
+		const startedMs = performance.now() - untrack(() => effectAt) * 1000;
 		return onFrame("draw", () => {
 			const nowMs = performance.now();
 			if (frameSource) {
@@ -1570,7 +1591,8 @@
 					lastVideoTime = t;
 				}
 			}
-			drawFrame(nowMs / 1000);
+			effectAt = (nowMs - startedMs) / 1000;
+			drawFrame(effectAt);
 			if (showFps) trackFps(nowMs);
 		});
 	});
@@ -1672,7 +1694,7 @@
 					area={previewArea}
 					lane={selectedMediaLane}
 					redraw={() => {
-						if (!suspended && !needsAnimation) drawFrame(0);
+						if (!suspended && !needsAnimation) drawFrame(effectAt);
 					}}
 				/>
 			</div>
