@@ -6,13 +6,14 @@ import { normalizeFxLanes, type FxLane } from "./fx-lanes";
 import { normalizeTextTimeline, type TextTimeline } from "../text/types";
 import { normalizeMediaTimeline, type MediaTimeline } from "../media/types";
 import { normalizeSourceEdits, type SourceEdit } from "../media/source-edit";
-import { normalizeCycleBars } from "../effects/cycle";
+import { legacyWaveBeats } from "../effects/cycle";
 
 /** Bumped when what a saved entry means changes; see SeqEntry.v. v3 moved the song
  * onto an audio lane and gave the project its own length; v4 runs an auto clip's
  * chain after its roll; v5 keys effect sliders over their clip and a layer's placement
- * over the timeline; v6 cycles effect sliders on the beat grid. */
-export const SEQ_ENTRY_VERSION = 6;
+ * over the timeline; v6 cycles effect sliders on the beat grid; v7 times each cycle's
+ * wave in beats rather than against a project-wide cycle length. */
+export const SEQ_ENTRY_VERSION = 7;
 
 /** As much of a saved segment as the migration reads. */
 export interface LegacySegmentEntry {
@@ -45,7 +46,7 @@ export interface SeqEntry {
 	song?: string | null;
 	/** A pool source (a video's sound) the BPM was measured from instead of the song. */
 	bpmSource?: string;
-	/** Bars in one cycle; absent before v6, and on entries that keep the default. */
+	/** v6 only: bars in the project cycle its cycled sliders counted waves against. */
 	cycleBars?: number;
 }
 
@@ -64,7 +65,6 @@ export interface RestoredEntry {
 	span: { start: number; end: number } | null;
 	song: string | null | undefined;
 	bpmSource: string | null;
-	cycleBars: number;
 }
 
 /** Saved by a later OpenMosh than this one: reading it would drop what it added, and
@@ -106,6 +106,7 @@ export function readSeqEntry(
 	const length =
 		(entry.v ?? 0) >= 3 && (entry.length ?? 0) > 0 ? entry.length! : null;
 	const span = length !== null ? clampSpan(entry.span, length) : null;
+	if (entry.v === 6) entry = withWaveBeats(entry);
 	const fx = normalizeFxLanes(entry.fx);
 	const text = entry.text ? normalizeTextTimeline(entry.text) : null;
 	const media = entry.media ? normalizeMediaTimeline(entry.media) : null;
@@ -126,6 +127,47 @@ export function readSeqEntry(
 		span,
 		song: entry.song,
 		bpmSource: typeof entry.bpmSource === "string" ? entry.bpmSource : null,
-		cycleBars: normalizeCycleBars(entry.cycleBars),
 	};
+}
+
+const V6_CYCLE_BARS = [1, 2, 4, 8];
+
+/** A v6 entry with each cycled slider's wave given in beats, from the project cycle it
+ * was counted against. */
+function withWaveBeats(entry: SeqEntry): SeqEntry {
+	const bars = V6_CYCLE_BARS.includes(entry.cycleBars as number)
+		? entry.cycleBars!
+		: 1;
+	const convert = (raw: unknown): unknown => {
+		if (Array.isArray(raw)) return raw.map(convert);
+		if (!raw || typeof raw !== "object") return raw;
+		return Object.fromEntries(
+			Object.entries(raw).map(([key, value]) => [
+				key,
+				key === "cycleLinks" ? linksInBeats(value, bars) : convert(value),
+			]),
+		);
+	};
+	const { fx, text, media } = entry;
+	return {
+		...entry,
+		fx: convert(fx) as SeqEntry["fx"],
+		text: convert(text) as SeqEntry["text"],
+		media: convert(media) as SeqEntry["media"],
+	};
+}
+
+function linksInBeats(raw: unknown, bars: number): unknown {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+	return Object.fromEntries(
+		Object.entries(raw).map(([param, link]) => [
+			param,
+			link && typeof link === "object"
+				? {
+						...link,
+						beats: legacyWaveBeats((link as { rate?: unknown }).rate, bars),
+					}
+				: link,
+		]),
+	);
 }

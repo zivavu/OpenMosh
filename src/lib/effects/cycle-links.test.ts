@@ -21,14 +21,14 @@ import { applyVolumeLinksToEffects } from "../audio/audio-utils";
 import { DEFAULT_AUDIO_RESPONSE } from "../audio/auto-range";
 import { installFakeLocalStorage } from "../testing/fake-storage";
 
-/** 120 BPM, one bar: a wave every two seconds. */
-const CLOCK: CycleClock = { bpm: 120, beatOffset: 0, bars: 1 };
+/** 120 BPM: a one-bar wave every two seconds. */
+const CLOCK: CycleClock = { bpm: 120, beatOffset: 0 };
 
 const SQUARE: CycleLink = {
 	shape: "square",
 	min: 4,
 	max: 12,
-	rate: 1,
+	beats: 4,
 	offset: 0,
 	seed: 1,
 };

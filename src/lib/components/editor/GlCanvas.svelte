@@ -1462,7 +1462,6 @@
 		const cycles = cycleClock();
 		cycles.bpm;
 		cycles.beatOffset;
-		cycles.bars;
 		sourceFit;
 		sourceEdits;
 		// A caption font that lands after the frame was drawn changes its glyphs.

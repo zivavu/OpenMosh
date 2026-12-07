@@ -184,9 +184,10 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
   grouped, cycled or audio-linked, never two at once. Grouped settings (`lib/key-groups.ts`)
   follow one 0..1 curve, each in its own range. Every member carries the curve, so a
   chain or lane stays whole when copied; edits write it to all of them.
-- Cycles (`effects/cycle.ts`): a slider runs a wave on one project-wide cycle of 1, 2, 4
-  or 8 bars on the project's BPM (120 without one). Its value is a pure function of
-  timeline time, never clip time, so every clip stays in phase across cuts; rates are
+- Cycles (`effects/cycle.ts`): a slider runs a wave of its own length, 1/8 beat to 16 bars,
+  on the project's BPM (120 without one). There is no project-wide cycle setting; I took
+  it out because it rescaled every wave unseen. Its value is a pure function of
+  timeline time, never clip time, so every clip stays in phase across cuts; lengths are
   powers of two so all waves restart together. Random shapes are seeded per link, so a
   copy runs the same pattern. Lanes sample cycles in `chainAtKeyTime`; single mode's main
   chain at draw (`GlCanvas`) and in the export (`cycleClock` option). Editor and single
