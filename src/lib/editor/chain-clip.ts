@@ -30,6 +30,7 @@ import {
 	keepLockedInPreset,
 	randomSeed,
 	rollEffects,
+	withInstanceIdsFrom,
 	type ChainMode,
 } from "./sequence";
 
@@ -113,7 +114,10 @@ export function rolledChainClip<C extends ChainClip>(
 	if (clip.mode === "interval") return { ...clip, seed: randomSeed() };
 	return {
 		...clip,
-		effects: rollEffects(randomSeed(), options, clip.effects),
+		effects: withInstanceIdsFrom(
+			rollEffects(randomSeed(), options, clip.effects),
+			clip.effects,
+		),
 		label: "mosh",
 		presetName: undefined,
 		modified: false,

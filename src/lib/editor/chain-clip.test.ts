@@ -9,6 +9,7 @@ import { MASK_EFFECT_ID } from "../effects/catalog/mask";
 import {
 	chainClipAnchor,
 	clearedChainClip,
+	rolledChainClip,
 	type ChainClip,
 } from "./chain-clip";
 
@@ -96,5 +97,29 @@ describe("clearedChainClip", () => {
 		expect(byDef(MASK_EFFECT_ID).enabled).toBe(false);
 		expect(byDef(MASK_EFFECT_ID).values.shape).not.toBe("rect");
 		expect(byDef(locked.defId)).toMatchObject({ enabled: true, locked: true });
+	});
+});
+
+describe("rolledChainClip", () => {
+	it("keeps each effect's instance id, so the panel updates its rows in place", () => {
+		const clip = {
+			id: "c",
+			start: 0,
+			end: 4,
+			label: "clean",
+			effects: loadInitialEffects(),
+		} as ChainClip;
+		const rolled = rolledChainClip(clip, {
+			moshMin: 2,
+			moshMax: 4,
+			randomizeOrder: true,
+			moshAudioLink: false,
+			moshAudioLinkStrength: 0,
+			hasAudio: false,
+		});
+		const ids = (c: ChainClip) =>
+			new Map(c.effects.map((e) => [e.defId, e.instanceId]));
+		expect(ids(rolled)).toEqual(ids(clip));
+		expect(rolled.effects.some((e) => e.enabled)).toBe(true);
 	});
 });

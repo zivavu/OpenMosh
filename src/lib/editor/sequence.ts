@@ -150,6 +150,24 @@ export function keepLockedInPreset(
 	return out;
 }
 
+/** `next` under the instance ids `prev` gave the same effects, so a chain's panel
+ * updates its rows in place rather than rebuilding every one. */
+export function withInstanceIdsFrom(
+	next: EffectInstance[],
+	prev: EffectInstance[],
+): EffectInstance[] {
+	const ids = new Map<string, string[]>();
+	for (const e of prev) {
+		const free = ids.get(e.defId);
+		if (free) free.push(e.instanceId);
+		else ids.set(e.defId, [e.instanceId]);
+	}
+	return next.map((e) => {
+		const id = ids.get(e.defId)?.shift();
+		return id ? { ...e, instanceId: id } : e;
+	});
+}
+
 /** Deterministic mosh roll: same seed + options → same effects. Effects locked in
  * `keep` ride through it untouched. */
 export function rollEffects(
