@@ -2099,7 +2099,7 @@
 		const prevFile = file;
 		if (isSequenceMode || !prevFile) return;
 		const prevEffects = $state.snapshot(effects) as EffectInstance[];
-		captureAtOutputRes(performance.now() / 1000, (done) => {
+		captureAtOutputRes(glCanvasRef?.effectTime() ?? 0, (done) => {
 			canvasEl!.toBlob((blob) => {
 				if (!blob) {
 					done();
@@ -2217,8 +2217,7 @@
 		}
 		const mimeType = format === "jpg" ? "image/jpeg" : "image/png";
 		const ext = format === "jpg" ? "jpg" : "png";
-		// Image formats render frozen at time 0 (matches the preview's drawFrame)
-		captureAtOutputRes(0, (done) => {
+		captureAtOutputRes(glCanvasRef?.effectTime() ?? 0, (done) => {
 			canvasEl!.toBlob(
 				(blob) => {
 					done();
@@ -3294,7 +3293,9 @@
 				frameSource={singleVideo.player}
 				sourceKey={String(sourceTick)}
 				liveSource={isSequenceMode ? null : singleLive}
-				freezeAnimation={isImageFormat}
+				freezeAnimation={isSequenceMode
+					? isImageFormat
+					: !isLive && !clock.running}
 				suspended={recordingState.recording ||
 					noSequenceMedia ||
 					sequenceGridOpen ||

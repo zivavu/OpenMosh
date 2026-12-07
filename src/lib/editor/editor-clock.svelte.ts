@@ -186,7 +186,8 @@ export class SingleClock implements EditorClock {
 
 	/** The free-running loop's playhead, when nothing else owns one. */
 	stillTime = $state(0);
-	stillPlaying = $state(false);
+	/** On from the start, so an edit with no song opens moving. */
+	stillPlaying = $state(true);
 	/** Bumped on every seek, so the running loop re-anchors on the new time. */
 	#stillSeekTick = $state(0);
 
@@ -350,7 +351,7 @@ export class SingleClock implements EditorClock {
 	}
 
 	#runStill() {
-		if (!this.stillPlaying) return;
+		if (!this.stillPlaying || !this.ownTransport) return;
 		// Tracked, so a seek mid-run restarts the loop on the new position.
 		this.#stillSeekTick;
 		const span = Math.max(0.1, this.length);
