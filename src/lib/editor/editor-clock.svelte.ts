@@ -1,6 +1,6 @@
 /** The clock the editor's lanes, preview and export run on. The editor's is the mixer.
- * Single mode's is its song when it has one, else its video, else a free-running loop
- * of the export length, so text over a still image still has a playhead. */
+ * Single mode's is its song when it has one, else its video, else a free-running
+ * playhead, looping over the export length once lanes show it. */
 
 import { untrack } from "svelte";
 import type { AudioManager } from "../audio/audio-manager.svelte";
@@ -178,6 +178,8 @@ export interface SingleClockHost {
 	exportLength(): number;
 	loop(): boolean;
 	setLoop(on: boolean): void;
+	/** Text or media lanes are up, so the playhead loops over their length. */
+	hasLanes(): boolean;
 }
 
 /** Runs an effect, so construct it during component init. */
@@ -354,7 +356,8 @@ export class SingleClock implements EditorClock {
 		if (!this.stillPlaying || !this.ownTransport) return;
 		// Tracked, so a seek mid-run restarts the loop on the new position.
 		this.#stillSeekTick;
-		const span = Math.max(0.1, this.length);
+		// With no lanes nothing shows the playhead, and a wrap would jump every cycle.
+		const span = this.#host.hasLanes() ? Math.max(0.1, this.length) : Infinity;
 		const started = performance.now() - untrack(() => this.stillTime) * 1000;
 		const loop = (now: number) => {
 			this.stillTime = ((now - started) / 1000) % span;

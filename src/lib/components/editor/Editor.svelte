@@ -949,6 +949,8 @@
 					exportLength: () => recordDuration,
 					loop: () => videoLoop,
 					setLoop: (on) => (videoLoop = on),
+					hasLanes: () =>
+						textState.timeline.enabled || mediaState.timeline.enabled,
 				});
 
 	// Feeds the auto clips' re-roll spacing and the beat-synced effects.
