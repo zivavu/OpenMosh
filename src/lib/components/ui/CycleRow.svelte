@@ -2,15 +2,14 @@
 	import { ArrowUpDown, ChevronDown, X } from "lucide-svelte";
 	import DualRangeSlider from "./DualRangeSlider.svelte";
 	import {
+		CYCLE_BEATS,
 		CYCLE_OFFSETS,
 		CYCLE_SHAPES,
-		cyclePeriodBeats,
-		cycleRateChoices,
 		shapeLevel,
+		waveLengthLabel,
 		type CycleLink,
 		type CycleShape,
 	} from "../../effects/cycle";
-	import { cycleClock } from "../../effects/cycle-clock.svelte";
 	import type { RangeParam } from "../../effects/types";
 	import { formatStepped } from "../../value-field";
 
@@ -71,17 +70,6 @@
 		CYCLE_SHAPES.map((s) => [s, iconPath(s)]),
 	) as Record<CycleShape, string>;
 
-	function periodLabel(rate: number, bars: number): string {
-		const beats = cyclePeriodBeats(rate, bars);
-		if (beats >= 4 && beats % 4 === 0) {
-			const n = beats / 4;
-			return `${n} ${n === 1 ? "bar" : "bars"}`;
-		}
-		if (beats < 1) return `1/${Math.round(1 / beats)} beat`;
-		return `${beats} ${beats === 1 ? "beat" : "beats"}`;
-	}
-
-	const bars = $derived(cycleClock().bars);
 	const set = (patch: Partial<CycleLink>, drag = false) =>
 		onChange({ ...link, ...patch }, drag);
 
@@ -206,11 +194,11 @@
 		class="cycle-control"
 		aria-label="Wave length"
 		title="How long one wave lasts"
-		value={link.rate}
-		onchange={(e) => set({ rate: Number(e.currentTarget.value) })}
+		value={link.beats}
+		onchange={(e) => set({ beats: Number(e.currentTarget.value) })}
 	>
-		{#each cycleRateChoices(bars, link.rate) as rate (rate)}
-			<option value={rate}>{periodLabel(rate, bars)}</option>
+		{#each CYCLE_BEATS as beats (beats)}
+			<option value={beats}>{waveLengthLabel(beats)}</option>
 		{/each}
 	</select>
 </div>

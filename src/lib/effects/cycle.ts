@@ -18,19 +18,26 @@ export const CYCLE_SHAPES = [
 
 export type CycleShape = (typeof CYCLE_SHAPES)[number];
 
-/** Waves per project cycle. Powers of two, so every wave lines up again at the cycle's start. */
-export const CYCLE_RATES = [
-	0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256,
+/** Beats one wave lasts: eight to a beat up to one every 16 bars. Powers of two, so every
+ * wave starts over together on the longest one's first beat. */
+export const CYCLE_BEATS = [
+	1 / 8,
+	1 / 4,
+	1 / 2,
+	1,
+	2,
+	4,
+	8,
+	16,
+	32,
+	64,
 ] as const;
 
-/** The shortest wave on offer: eight to a beat. */
-const SHORTEST_WAVE_BEATS = 1 / 8;
+/** What a new cycle starts on: one wave a bar. */
+const DEFAULT_WAVE_BEATS = 4;
 
 /** How far into its wave a slider starts. */
 export const CYCLE_OFFSETS = [0, 0.25, 0.5, 0.75] as const;
-
-/** Bars one project cycle spans. */
-export const CYCLE_BARS = [1, 2, 4, 8] as const;
 
 /** The tempo a cycle runs at while the project has none. */
 export const DEFAULT_CYCLE_BPM = 120;
@@ -43,8 +50,8 @@ export interface CycleLink {
 	min: number;
 	max: number;
 	inverted?: boolean;
-	/** Waves per project cycle, one of CYCLE_RATES. */
-	rate: number;
+	/** Beats one wave lasts, one of CYCLE_BEATS. */
+	beats: number;
 	/** Fraction of a wave it runs ahead, one of CYCLE_OFFSETS. */
 	offset: number;
 	/** Picks the random shapes' values, so a copied chain runs the same pattern. */
@@ -56,39 +63,31 @@ export interface CycleClock {
 	bpm: number;
 	/** Seconds to the first beat. */
 	beatOffset: number;
-	/** Bars in one project cycle. */
-	bars: number;
 }
 
 export const DEFAULT_CYCLE_CLOCK: CycleClock = {
 	bpm: 0,
 	beatOffset: 0,
-	bars: 1,
 };
 
-/** One wave's length, in beats. */
-export function cyclePeriodBeats(rate: number, bars: number): number {
-	return (bars * BEATS_PER_BAR) / rate;
-}
-
-/** The rates offered on a cycle of `bars`, slowest first: down to eight waves a
- * beat, plus `current` should it be faster than that. */
-export function cycleRateChoices(bars: number, current?: number): number[] {
-	return CYCLE_RATES.filter(
-		(rate) =>
-			rate === current || cyclePeriodBeats(rate, bars) >= SHORTEST_WAVE_BEATS,
-	);
+/** A wave length as the menu words it: "1/4 beat", "2 beats", "4 bars". */
+export function waveLengthLabel(beats: number): string {
+	if (beats < 1) return `1/${Math.round(1 / beats)} beat`;
+	if (beats < BEATS_PER_BAR)
+		return `${beats} ${beats === 1 ? "beat" : "beats"}`;
+	const bars = beats / BEATS_PER_BAR;
+	return `${bars} ${bars === 1 ? "bar" : "bars"}`;
 }
 
 /** How many waves have run by `time` (timeline seconds), the current one as a fraction. */
 export function cyclePosition(
-	link: Pick<CycleLink, "rate" | "offset">,
+	link: Pick<CycleLink, "beats" | "offset">,
 	time: number,
 	clock: CycleClock,
 ): number {
 	const bpm = clock.bpm > 0 ? clock.bpm : DEFAULT_CYCLE_BPM;
 	const beats = ((time - clock.beatOffset) * bpm) / 60;
-	return beats / cyclePeriodBeats(link.rate, clock.bars) + link.offset;
+	return beats / link.beats + link.offset;
 }
 
 /** A repeatable 0..1 value for wave `n`. */
@@ -168,7 +167,7 @@ export function newCycleLink(param: RangeParam): CycleLink {
 		shape: "sine",
 		min: param.min,
 		max: param.max,
-		rate: 1,
+		beats: DEFAULT_WAVE_BEATS,
 		offset: 0,
 		seed: randomSeed(),
 	};
@@ -190,9 +189,9 @@ export function normalizeCycleLink(
 		typeof v === "number" && Number.isFinite(v)
 			? Math.min(param.max, Math.max(param.min, v))
 			: fallback;
-	const rate = (CYCLE_RATES as readonly unknown[]).includes(r.rate)
-		? (r.rate as number)
-		: 1;
+	const beats = (CYCLE_BEATS as readonly unknown[]).includes(r.beats)
+		? (r.beats as number)
+		: legacyWaveBeats(r.rate, 1);
 	const offset =
 		typeof r.offset === "number" && r.offset >= 0 && r.offset < 1
 			? r.offset
@@ -204,13 +203,16 @@ export function normalizeCycleLink(
 		min: clamp(r.min, param.min),
 		max: clamp(r.max, param.max),
 		...(r.inverted === true && { inverted: true }),
-		rate,
+		beats,
 		offset,
 		seed,
 	};
 }
 
-/** Bars per cycle as saved, or 1 when it isn't one of CYCLE_BARS. */
-export function normalizeCycleBars(raw: unknown): number {
-	return (CYCLE_BARS as readonly unknown[]).includes(raw) ? (raw as number) : 1;
+/** A wave's beats from a timeline saved at v6, which counted waves (`rate`) per project
+ * cycle of `bars`. Held to CYCLE_BEATS; one bar for what can't be read. */
+export function legacyWaveBeats(rate: unknown, bars: number): number {
+	if (typeof rate !== "number" || !(rate > 0)) return DEFAULT_WAVE_BEATS;
+	const beats = 2 ** Math.round(Math.log2((bars * BEATS_PER_BAR) / rate));
+	return Math.min(CYCLE_BEATS.at(-1)!, Math.max(CYCLE_BEATS[0], beats));
 }

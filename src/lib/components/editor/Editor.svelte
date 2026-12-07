@@ -1043,7 +1043,6 @@
 			// Marked even with nothing to restore: a video with no saved timeline still saves.
 			timelines.loadedKey = storeKey;
 			if (saved === null) return;
-			tempo.cycleBars = saved.cycleBars;
 			restoreTextTimeline(saved.text);
 			restoreMediaTimeline(saved.media);
 			sourceRegistry.restoreEdits(saved.sourceEdits);
@@ -1063,7 +1062,6 @@
 				if (saved.song && saved.song === currentTrackId) {
 					tempo.restore(saved.bpm, saved.beatOffset);
 				}
-				tempo.cycleBars = saved.cycleBars;
 				restoreTextTimeline(saved.text);
 				restoreMediaTimeline(saved.media);
 				sourceRegistry.restoreEdits(saved.sourceEdits);
@@ -1095,7 +1093,6 @@
 			v: SEQ_ENTRY_VERSION,
 			bpm: tempo.bpm,
 			beatOffset: tempo.beatOffset,
-			...(tempo.cycleBars !== 1 && { cycleBars: tempo.cycleBars }),
 			text: layersAsLoaded(plainCopy(textState.timeline), "text"),
 			media: plainCopy(mediaState.timeline),
 			fx: plainCopy(fxState.lanes),
@@ -2175,11 +2172,7 @@
 
 	// Cycled sliders run on the project's beat grid in both modes.
 	$effect(() => {
-		setCycleClock({
-			bpm: tempo.bpm,
-			beatOffset: tempo.beatOffset,
-			bars: tempo.cycleBars,
-		});
+		setCycleClock({ bpm: tempo.bpm, beatOffset: tempo.beatOffset });
 		return () => setCycleClock(DEFAULT_CYCLE_CLOCK);
 	});
 
@@ -3917,7 +3910,6 @@
 				labelEditorScope={isSequenceMode}
 				{hasAudio}
 				bpm={tempo.bpm}
-				bind:cycleBars={tempo.cycleBars}
 				bpmDetecting={tempo.detection.detecting}
 				hasTrack={!!audio.trackFile}
 				onDetectBpm={tempo.detection.run}

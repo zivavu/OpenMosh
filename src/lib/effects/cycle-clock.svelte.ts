@@ -10,7 +10,6 @@ const clock = $state<CycleClock>({ ...DEFAULT_CYCLE_CLOCK });
 export function setCycleClock(next: CycleClock) {
 	clock.bpm = next.bpm;
 	clock.beatOffset = next.beatOffset;
-	clock.bars = next.bars;
 }
 
 export function cycleClock(): CycleClock {

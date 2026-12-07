@@ -1,14 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import {
-	CYCLE_RATES,
+	CYCLE_BEATS,
 	CYCLE_SHAPES,
-	cyclePeriodBeats,
 	cyclePosition,
-	cycleRateChoices,
 	cycleValueAt,
-	normalizeCycleBars,
+	legacyWaveBeats,
 	normalizeCycleLink,
 	shapeLevel,
+	waveLengthLabel,
 	type CycleClock,
 	type CycleLink,
 } from "./cycle";
@@ -24,15 +23,15 @@ const PARAM: RangeParam = {
 	defaultValue: 5,
 };
 
-/** 120 BPM, one bar: a wave every two seconds. */
-const CLOCK: CycleClock = { bpm: 120, beatOffset: 0, bars: 1 };
+/** 120 BPM: a one-bar wave every two seconds. */
+const CLOCK: CycleClock = { bpm: 120, beatOffset: 0 };
 
 function link(patch: Partial<CycleLink> = {}): CycleLink {
 	return {
 		shape: "sine",
 		min: 0,
 		max: 10,
-		rate: 1,
+		beats: 4,
 		offset: 0,
 		seed: 7,
 		...patch,
@@ -118,9 +117,9 @@ describe("cyclePosition", () => {
 		expect(cyclePosition(link(), 1, { ...CLOCK, bpm: 0 })).toBeCloseTo(0.5);
 	});
 
-	it("fits more waves in a faster rate and fewer in a longer cycle", () => {
-		expect(cyclePosition(link({ rate: 4 }), 1, CLOCK)).toBeCloseTo(2);
-		expect(cyclePosition(link(), 1, { ...CLOCK, bars: 2 })).toBeCloseTo(0.25);
+	it("fits more short waves than long ones", () => {
+		expect(cyclePosition(link({ beats: 1 }), 1, CLOCK)).toBeCloseTo(2);
+		expect(cyclePosition(link({ beats: 8 }), 1, CLOCK)).toBeCloseTo(0.25);
 	});
 
 	it("starts an offset slider part of the way into its wave", () => {
@@ -128,18 +127,13 @@ describe("cyclePosition", () => {
 	});
 });
 
-describe("cycleRateChoices", () => {
-	it("reaches eight waves a beat whatever the cycle's length", () => {
-		for (const bars of [1, 2, 4, 8]) {
-			const rates = cycleRateChoices(bars);
-			expect(cyclePeriodBeats(rates.at(-1)!, bars)).toBe(1 / 8);
-			expect(rates[0]).toBe(0.25);
-		}
-	});
-
-	it("keeps a faster rate a shorter cycle left behind", () => {
-		expect(cycleRateChoices(1, 256)).toContain(256);
-		expect(cycleRateChoices(1)).not.toContain(256);
+describe("waveLengthLabel", () => {
+	it("words a wave in beats under a bar and in bars from one up", () => {
+		expect(waveLengthLabel(1 / 8)).toBe("1/8 beat");
+		expect(waveLengthLabel(1)).toBe("1 beat");
+		expect(waveLengthLabel(2)).toBe("2 beats");
+		expect(waveLengthLabel(4)).toBe("1 bar");
+		expect(waveLengthLabel(64)).toBe("16 bars");
 	});
 });
 
@@ -158,11 +152,11 @@ describe("cycleValueAt", () => {
 		expect(cycleValueAt(l, PARAM, 1, CLOCK)).toBe(2);
 	});
 
-	it("lands every rate on the cycle's first beat together", () => {
-		for (const rate of CYCLE_RATES)
-			expect(cycleValueAt(link({ shape: "hit", rate }), PARAM, 8, CLOCK)).toBe(
-				10,
-			);
+	it("starts every wave length over together on the longest one's first beat", () => {
+		for (const beats of CYCLE_BEATS)
+			expect(
+				cycleValueAt(link({ shape: "hit", beats }), PARAM, 32, CLOCK),
+			).toBe(10);
 	});
 });
 
@@ -170,7 +164,7 @@ describe("normalizeCycleLink", () => {
 	it("reads a saved cycle back as it was", () => {
 		const saved = link({
 			shape: "glitch",
-			rate: 2,
+			beats: 2,
 			offset: 0.5,
 			inverted: true,
 		});
@@ -184,23 +178,30 @@ describe("normalizeCycleLink", () => {
 
 	it("holds a damaged cycle to the slider and the grid", () => {
 		const read = normalizeCycleLink(
-			{ ...link(), min: -5, max: Infinity, rate: 3, offset: 2, seed: "x" },
+			{ ...link(), min: -5, max: Infinity, beats: 3, offset: 2, seed: "x" },
 			PARAM,
 		)!;
 		expect(read).toMatchObject({
 			min: 0,
 			max: 10,
-			rate: 1,
+			beats: 4,
 			offset: 0,
 			seed: 0,
 		});
 	});
+
+	it("reads a cycle saved as waves per one-bar cycle in beats", () => {
+		const { beats: _, ...old } = link();
+		expect(normalizeCycleLink({ ...old, rate: 2 }, PARAM)?.beats).toBe(2);
+	});
 });
 
-describe("normalizeCycleBars", () => {
-	it("keeps a length it offers and falls back to one bar", () => {
-		expect(normalizeCycleBars(4)).toBe(4);
-		expect(normalizeCycleBars(3)).toBe(1);
-		expect(normalizeCycleBars(undefined)).toBe(1);
+describe("legacyWaveBeats", () => {
+	it("turns waves per project cycle into beats, held to the lengths on offer", () => {
+		expect(legacyWaveBeats(0.5, 2)).toBe(16);
+		expect(legacyWaveBeats(4, 2)).toBe(2);
+		expect(legacyWaveBeats(0.25, 8)).toBe(64);
+		expect(legacyWaveBeats(256, 1)).toBe(1 / 8);
+		expect(legacyWaveBeats("x", 1)).toBe(4);
 	});
 });

@@ -16,10 +16,11 @@ import v3 from "./fixtures/seq-entry/v3.json";
 import v4 from "./fixtures/seq-entry/v4.json";
 import v5 from "./fixtures/seq-entry/v5.json";
 import v6 from "./fixtures/seq-entry/v6.json";
+import v7 from "./fixtures/seq-entry/v7.json";
 
 /** Entries as each version saved them, built with that version's own factories.
  * Never regenerate these: they stand for projects already on people's machines. */
-const FIXTURES = { v0, v2, v3, v4, v5, v6 } as unknown as Record<
+const FIXTURES = { v0, v2, v3, v4, v5, v6, v7 } as unknown as Record<
 	string,
 	SeqEntry
 >;
@@ -259,35 +260,41 @@ describe("from v5", () => {
 	});
 });
 
-describe("from v6", () => {
-	it("keeps the cycle length and cycled sliders on layer and fx clips", () => {
+describe("cycled sliders", () => {
+	it("from v6, time each wave in beats from the project cycle it counted against", () => {
 		const restored = readSeqEntry(structuredClone(FIXTURES.v6), OPENED);
-		expect(restored.cycleBars).toBe(2);
 		const vhs = restored.media!.lanes[0].clips[0].effects.find(
 			(e) => e.defId === "vhs",
 		)!;
+		// Half a wave per two-bar cycle.
 		expect(vhs.cycleLinks?.tracking).toMatchObject({
 			shape: "drift",
-			rate: 0.5,
+			beats: 16,
 			seed: 99,
 		});
 		const fx = restored.fx[0].clips[1].effects.find(
 			(e) => e.defId === "pixelate",
 		)!;
+		// Four waves per two-bar cycle.
 		expect(fx.cycleLinks?.size).toEqual({
 			shape: "hit",
 			min: 3,
 			max: 40,
 			inverted: true,
-			rate: 4,
+			beats: 2,
 			offset: 0.25,
 			seed: 1234,
 		});
 	});
 
-	it("runs on one bar before cycles existed", () => {
-		expect(readSeqEntry(structuredClone(FIXTURES.v5), OPENED).cycleBars).toBe(
-			1,
-		);
+	it("from v7, keep each wave's beats as saved", () => {
+		const links = (entry: SeqEntry) => {
+			const restored = readSeqEntry(structuredClone(entry), OPENED);
+			return [
+				...restored.media!.lanes[0].clips[0].effects,
+				...restored.fx[0].clips[1].effects,
+			].map((e) => e.cycleLinks);
+		};
+		expect(links(FIXTURES.v7)).toEqual(links(FIXTURES.v6));
 	});
 });
