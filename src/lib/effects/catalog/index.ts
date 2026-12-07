@@ -12,6 +12,7 @@ import * as kaleido from "./kaleido";
 import * as channelSplit from "./channel-split";
 import * as colorCorrection from "./color-correction";
 import * as vignette from "./vignette";
+import * as inkFade from "./ink-fade";
 import * as scanlines from "./scanlines";
 import * as bulge from "./bulge";
 import * as jitter from "./jitter";
@@ -91,6 +92,7 @@ export const CATALOG: CatalogEffect[] = [
 	channelSplit,
 	colorCorrection,
 	vignette,
+	inkFade,
 	scanlines,
 	bulge,
 	jitter,

@@ -112,6 +112,8 @@ export interface EffectDefinition {
 	hint?: string;
 	/** Never picked by a curated roll; random rolls and the lock treat it like any other. */
 	moshable?: false;
+	/** Never picked by any roll, random included; a roll still turns it off unless locked. */
+	neverRolled?: true;
 	/** Draws nothing useful without music, so the panel hides it until there is a track. */
 	needsAudio?: true;
 	/** Builds up across frames, so a single still frame shows nothing of it. A roll

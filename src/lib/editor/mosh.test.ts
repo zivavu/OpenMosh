@@ -263,6 +263,26 @@ describe("generateMosh styles", () => {
 		expect(unpickable.some((id) => seen.has(id))).toBe(true);
 	});
 
+	it("never picks a neverRolled effect, and turns it off unless it's locked", () => {
+		const never = EFFECT_DEFINITIONS.filter((d) => d.neverRolled).map(
+			(d) => d.id,
+		);
+		expect(never).toContain("ink-fade");
+		for (const moshStyle of ["random", "curated"] as const) {
+			for (let seed = 1; seed <= 200; seed++) {
+				const effects = loadInitialEffects();
+				for (const e of effects) if (never.includes(e.defId)) e.enabled = true;
+				const locked = effects.find((e) => e.defId === "ink-fade")!;
+				locked.locked = seed % 2 === 0;
+				withSeededRandom(seed, () =>
+					generateMosh(effects, { ...options, moshStyle }),
+				);
+				for (const e of effects)
+					if (never.includes(e.defId)) expect(e.enabled).toBe(!!e.locked);
+			}
+		}
+	});
+
 	it("puts a roll's live effects first, in either style", () => {
 		for (const moshStyle of ["random", "curated"] as const) {
 			for (const model of [false, true]) {
