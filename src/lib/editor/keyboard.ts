@@ -41,6 +41,16 @@ export interface KeyboardActions {
 export function createKeyboardHandler(
 	actions: KeyboardActions,
 ): (e: KeyboardEvent) => void {
+	// Held, the arrows step at most once a frame: a repeat landing before the last step
+	// has drawn is dropped, so a slow roll can't queue up and freeze the app.
+	let stepDrawn = true;
+	const stepOncePerFrame = (e: KeyboardEvent, step: () => void) => {
+		if (e.repeat && !stepDrawn) return;
+		stepDrawn = false;
+		requestAnimationFrame(() => (stepDrawn = true));
+		step();
+	};
+
 	return (e: KeyboardEvent) => {
 		// An overlay (the media lightbox) has the keyboard.
 		if (isModalKeyboardOpen()) return;
@@ -90,10 +100,10 @@ export function createKeyboardHandler(
 
 		if (e.key === "ArrowRight") {
 			e.preventDefault();
-			actions.mosh();
+			stepOncePerFrame(e, actions.mosh);
 		} else if (e.key === "ArrowLeft") {
 			e.preventDefault();
-			actions.undoMosh();
+			stepOncePerFrame(e, actions.undoMosh);
 		} else if (key === "v" && !mod && !e.altKey) {
 			e.preventDefault();
 			// A full-size bake per repeat would stack frames and Undo toasts.

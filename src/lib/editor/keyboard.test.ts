@@ -8,6 +8,21 @@ let removeFakeDom = () => {};
 beforeAll(() => (removeFakeDom = installFakeDom()));
 afterAll(() => removeFakeDom());
 
+let frames: (() => void)[] = [];
+const globals = globalThis as Record<string, unknown>;
+const realFrame = globals.requestAnimationFrame;
+beforeAll(() => {
+	globals.requestAnimationFrame = (job: () => void) => frames.push(job);
+});
+afterAll(() => {
+	globals.requestAnimationFrame = realFrame;
+});
+const drawFrame = () => {
+	const due = frames;
+	frames = [];
+	for (const job of due) job();
+};
+
 const textField = () => new FakeInput("text");
 const slider = () => new FakeInput("range");
 
@@ -67,6 +82,18 @@ function setup(withStepKey = true) {
 }
 
 describe("editor keyboard", () => {
+	test("held arrows step at most once a frame, and a fresh press always steps", () => {
+		const { calls, press } = setup();
+		press("ArrowRight");
+		press("ArrowRight", { repeat: true });
+		press("ArrowRight", { repeat: true });
+		expect(calls).toEqual(["mosh"]);
+		drawFrame();
+		press("ArrowRight", { repeat: true });
+		press("ArrowLeft");
+		expect(calls).toEqual(["mosh", "mosh", "undoMosh"]);
+	});
+
 	test("bare keys reach their actions", () => {
 		const { calls, press } = setup();
 		for (const key of ["ArrowRight", "ArrowLeft", "v", "f", "c", "d", "r"]) {

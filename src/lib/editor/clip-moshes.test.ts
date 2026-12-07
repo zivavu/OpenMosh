@@ -25,6 +25,22 @@ describe("ClipMoshes", () => {
 		expect(steps).toBe(4);
 	});
 
+	it("hands each step's coalesce key to the undo step, so a held arrow is one", () => {
+		let seed = 0;
+		const keys: (string | undefined)[] = [];
+		const moshes = new ClipMoshes({
+			clips: () => [{ id: "c" }],
+			snapshot: () => ({ effects: [], seed, label: "mosh" }),
+			roll: () => void seed++,
+			restore: (_, snap) => (seed = snap.seed ?? 0),
+			beforeChange: (key) => keys.push(key),
+		});
+		moshes.forward("c", "arrows");
+		moshes.back("c", "arrows");
+		moshes.roll(["c"]);
+		expect(keys).toEqual(["arrows", "arrows", undefined]);
+	});
+
 	it("keeps a tweak made to a mosh when the arrows step away and back", () => {
 		let state = { seed: 0, tweak: "" };
 		const moshes = new ClipMoshes({

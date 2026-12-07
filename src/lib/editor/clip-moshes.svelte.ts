@@ -10,7 +10,7 @@ interface ClipMoshesOptions<Clip extends { id: string }> {
 	roll: (ids: Set<string>) => void;
 	restore: (clipId: string, snap: MoshSnapshot) => void;
 	/** Record the lanes' undo step before a roll or an arrow changes a clip's chain. */
-	beforeChange?: () => void;
+	beforeChange?: (coalesceKey?: string) => void;
 }
 
 /** ←/→ through one lane kind's clip moshes, a stack per clip id. Each change is also
@@ -27,7 +27,8 @@ export class ClipMoshes<Clip extends { id: string }> {
 		return this.#opts.snapshot($state.snapshot(clip) as Clip);
 	}
 
-	roll = (clipIds: string[]) => {
+	/** `coalesceKey` makes a run of steps one undo step, as a held arrow is. */
+	roll = (clipIds: string[], coalesceKey?: string) => {
 		const ids = new Set(clipIds);
 		for (const clip of this.#opts.clips(ids)) {
 			// The mosh being left keeps its tweaks, however the roll was asked for.
@@ -35,7 +36,7 @@ export class ClipMoshes<Clip extends { id: string }> {
 			this.#history.replace(clip.id, now);
 			this.#history.seed(clip.id, now);
 		}
-		this.#opts.beforeChange?.();
+		this.#opts.beforeChange?.(coalesceKey);
 		this.#opts.roll(ids);
 		for (const clip of this.#opts.clips(ids)) {
 			this.#history.push(clip.id, this.#snapshot(clip));
@@ -52,8 +53,13 @@ export class ClipMoshes<Clip extends { id: string }> {
 	}
 
 	/** An effect hidden since the mosh was taken stays hidden, and one locked since stays as it is. */
-	#restore(clipId: string, snap: MoshSnapshot, now: MoshSnapshot | null) {
-		this.#opts.beforeChange?.();
+	#restore(
+		clipId: string,
+		snap: MoshSnapshot,
+		now: MoshSnapshot | null,
+		coalesceKey?: string,
+	) {
+		this.#opts.beforeChange?.(coalesceKey);
 		const effects = now
 			? withLocksFrom(snap.effects, now.effects)
 			: snap.effects;
@@ -63,19 +69,20 @@ export class ClipMoshes<Clip extends { id: string }> {
 		});
 	}
 
-	/** → : the next mosh in the clip's history, or a new roll at its top. */
-	forward(clipId: string) {
+	/** → : the next mosh in the clip's history, or a new roll at its top. Steps sharing
+	 * a `coalesceKey` within a moment of each other are one undo step. */
+	forward(clipId: string, coalesceKey?: string) {
 		const now = this.#keepTweaks(clipId);
 		const snap = this.#history.redo(clipId);
-		if (!snap) return this.roll([clipId]);
-		this.#restore(clipId, snap, now);
+		if (!snap) return this.roll([clipId], coalesceKey);
+		this.#restore(clipId, snap, now, coalesceKey);
 	}
 
-	back(clipId: string) {
+	back(clipId: string, coalesceKey?: string) {
 		const now = this.#keepTweaks(clipId);
 		const snap = this.#history.undo(clipId);
 		if (!snap) return;
-		this.#restore(clipId, snap, now);
+		this.#restore(clipId, snap, now, coalesceKey);
 	}
 
 	/** Splits, deletes and undo retire clip ids; drop their stacks. */
