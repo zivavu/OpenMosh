@@ -6,6 +6,7 @@ import {
 import {
 	demoBackgroundEnabled,
 	loadSettings,
+	savedLibraryTab,
 	updateSettings,
 } from "./settings";
 
@@ -43,5 +44,18 @@ describe("demoBackgroundEnabled", () => {
 		updateSettings({ demoBackground: false });
 
 		expect(demoBackgroundEnabled(false)).toBe(false);
+	});
+});
+
+describe("savedLibraryTab", () => {
+	test("opens on the tab last picked, and on projects before any pick", () => {
+		expect(savedLibraryTab()).toBe("projects");
+		updateSettings({ libraryTab: "songs" });
+		expect(savedLibraryTab()).toBe("songs");
+	});
+
+	test("falls back to projects for a value it doesn't know", () => {
+		local.seedJson("openmosh-settings", { libraryTab: "albums" });
+		expect(savedLibraryTab()).toBe("projects");
 	});
 });

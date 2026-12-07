@@ -52,6 +52,8 @@ export interface EditorSettings {
 	keyGrid: boolean;
 	/** The grid's spacing in beats: 4 is a bar, 0.25 a sixteenth. */
 	keyGridBeats: number;
+	/** The library drawer's tab, as last picked in any mode. */
+	libraryTab: LibraryTab;
 }
 
 /** What a fresh editor starts from, and what double-clicking a control restores. */
@@ -82,7 +84,14 @@ export const DEFAULT_SETTINGS: EditorSettings = {
 	highContrast: false,
 	keyGrid: false,
 	keyGridBeats: 1,
+	libraryTab: "projects",
 };
+
+export type LibraryTab = "projects" | "songs";
+
+export function savedLibraryTab(): LibraryTab {
+	return loadSettings().libraryTab === "songs" ? "songs" : "projects";
+}
 
 export function loadSettings(): Partial<EditorSettings> {
 	return readJson<Partial<EditorSettings>>(SETTINGS_KEY, {});
