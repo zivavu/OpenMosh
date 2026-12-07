@@ -123,9 +123,18 @@ export function withLocksFrom(
 	current: EffectInstance[],
 ): EffectInstance[] {
 	if (!current.some(isLocked) && !stored.some(isLocked)) return stored;
-	const lockedIds = new Set(current.filter(isLocked).map((e) => e.instanceId));
+	// Each locked effect takes the place of its own copy in the stored mosh, or of one of
+	// the same kind: a roll clones what's locked under a new id, so a generator stepped back
+	// to would otherwise come back twice.
+	const replaced = new Set<EffectInstance>();
+	for (const lock of current.filter(isLocked)) {
+		const own =
+			stored.find((e) => e.instanceId === lock.instanceId) ??
+			stored.find((e) => e.defId === lock.defId && !replaced.has(e));
+		if (own) replaced.add(own);
+	}
 	const out = stored
-		.filter((e) => !lockedIds.has(e.instanceId))
+		.filter((e) => !replaced.has(e))
 		.map((e) => (e.locked ? { ...e, locked: false } : e));
 	current.forEach((e, i) => {
 		if (!e.locked) return;

@@ -491,8 +491,10 @@ export function withGeneratorEffect(
 	clipId: string,
 ): EffectInstance[] {
 	const wanted = spec ? generatorEffectId(spec) : null;
+	// One per chain: a second copy, from a chain that once doubled it, goes too.
+	const first = effects.find((e) => e.defId === wanted);
 	const kept = effects.filter(
-		(e) => !isGeneratorEffect(e.defId) || e.defId === wanted,
+		(e) => !isGeneratorEffect(e.defId) || e === first,
 	);
 	if (spec && !kept.some((e) => e.defId === wanted)) {
 		return [generatorEffect(spec, `gen-${clipId}`), ...kept];
