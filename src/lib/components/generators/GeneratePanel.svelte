@@ -226,7 +226,7 @@
 			</div>
 		{/if}
 		<div class="ctrl">
-			<span class="label">Field</span>
+			<span class="label">Generator</span>
 			<ButtonGroup buttons={FIELDS} value={picked} onchange={toggleKind} />
 		</div>
 		<div class="ctrl">
