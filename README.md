@@ -22,7 +22,7 @@ Pick a mode on the upload screen.
 
 **Slideshow** is the fast one. Throw in a pile of images or videos and it cuts between them on the beat, with effects firing on the grid. It detects your track's BPM, or you can set the tempo and length yourself.
 
-There are 70 effects, from tame ones (pixelate, posterize, blur) through the usual glitch vocabulary (data bend, pixel sort, VHS, channel split) to ones that follow motion. A Mask effect limits the effects above it to a shape, a gradient, the bright parts of the picture, colors you pick, a painted area or an image you load. Anything with a clock can run free or lock to the beat.
+There are 71 effects, from tame ones (pixelate, posterize, blur) through the usual glitch vocabulary (data bend, pixel sort, VHS, channel split) to ones that follow motion. A Mask effect limits the effects above it to a shape, a gradient, the bright parts of the picture, colors you pick, a painted area or an image you load. Anything with a clock can run free or lock to the beat.
 
 Export is WebM or MP4 with audio. There's no GIF export, on purpose. Keyboard shortcuts live behind the shortcuts button in the app.
 

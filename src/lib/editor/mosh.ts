@@ -46,7 +46,7 @@ export function isMoshable(effect: EffectInstance): boolean {
 }
 
 /** Effects a roll may switch on. Curated skips the ones marked `moshable: false`;
- * random takes anything unlocked. Without music, neither picks a `needsAudio` one,
+ * random takes anything unlocked but `neverRolled`. Without music, neither picks a `needsAudio` one,
  * and a roll for a still never picks a `needsPlayback` one. */
 export function isRollable(
 	effect: EffectInstance,
@@ -58,6 +58,7 @@ export function isRollable(
 	return (
 		isMoshable(effect) &&
 		(style !== "curated" || def?.moshable !== false) &&
+		!def?.neverRolled &&
 		(hasAudio || !def?.needsAudio) &&
 		!(still && def?.needsPlayback)
 	);
