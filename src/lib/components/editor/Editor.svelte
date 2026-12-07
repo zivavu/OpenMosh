@@ -1732,6 +1732,14 @@
 	};
 
 	/** "All links" reaches every selected fx clip, whatever effects it runs. */
+	/** "All links" also sets the band the mosh tab links new rolls to, on the lanes it targets. */
+	function allLinksBand(fanOut: (band: FreqBand) => void) {
+		return (band: FreqBand) => {
+			fanOut(band);
+			settingsPanel.set("moshLinkBand", band);
+		};
+	}
+
 	function setFxClipsBand(band: FreqBand) {
 		const ids = new Set(fxState.selectedClipIds);
 		if (ids.size < 2) return;
@@ -3946,7 +3954,7 @@
 				{section}
 				chainNote={mediaState.chainNote}
 				selectionNote={mediaState.selectionNote}
-				onAllBands={mediaState.setClipsBand}
+				onAllBands={allLinksBand(mediaState.setClipsBand)}
 				sourceHasAudio={!selectedMediaSourceId ||
 					!audioBank.isSilent(selectedMediaSourceId)}
 				onDetachAudio={isSequenceMode && mediaState.selectedClip
@@ -4054,7 +4062,7 @@
 						fanOutFxEdit();
 					}}
 					onBeforeUserEdit={panelBeforeEdit}
-					onAllBands={setFxClipsBand}
+					onAllBands={allLinksBand(setFxClipsBand)}
 					keyTime={fxKeyAt?.time ?? null}
 					keyOutside={fxKeyAt?.outside ?? false}
 					snapKeyTime={(t) => {
