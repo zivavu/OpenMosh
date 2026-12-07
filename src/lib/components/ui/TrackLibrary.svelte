@@ -4,6 +4,11 @@
 </script>
 
 <script lang="ts">
+	import {
+		savedLibraryTab,
+		updateSettings,
+		type LibraryTab,
+	} from "../../editor/settings";
 	import type { Attachment } from "svelte/attachments";
 	import {
 		AudioLines,
@@ -112,11 +117,7 @@
 	}: Props = $props();
 
 	const hasProjects = $derived(!!onOpenProject);
-	/** Always opens on the projects: picking one is what the drawer is for. */
-	let tab = $state<"projects" | "songs">("projects");
-	$effect(() => {
-		if (open) tab = "projects";
-	});
+	let tab = $state<LibraryTab>(savedLibraryTab());
 	/** Without a way to open one, the drawer is only the song library. */
 	const showing = $derived(hasProjects ? tab : "songs");
 
@@ -175,6 +176,7 @@
 	function selectTab(next: typeof tab) {
 		if (next !== tab) query = "";
 		tab = next;
+		updateSettings({ libraryTab: next });
 	}
 
 	function keepScroll(list: typeof tab): Attachment<HTMLElement> {
