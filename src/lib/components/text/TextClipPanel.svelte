@@ -28,6 +28,12 @@
 	import type { FadeCurve } from "../../timeline/fade-curve";
 	import LayerCompositeRows from "../timeline/LayerCompositeRows.svelte";
 	import { withTextMotion } from "../../text/motion";
+	import {
+		DEFAULT_TEXT_REVEAL,
+		REVEAL_BEAT_OPTIONS,
+		REVEAL_SPAN_MIN,
+		type TextReveal,
+	} from "../../text/reveal";
 
 	interface Props {
 		lane: TextLane | null;
@@ -152,6 +158,17 @@
 		onClipChange({ ...clip, [axis]: v });
 	}
 
+	let reveal = $derived(lane?.style.reveal ?? DEFAULT_TEXT_REVEAL);
+
+	function setReveal(patch: Partial<TextReveal>, coalesceKey?: string) {
+		setStyle("reveal", { ...reveal, ...patch }, coalesceKey);
+	}
+
+	function beatsLabel(beats: number): string {
+		if (beats < 1) return `1/${1 / beats} beat`;
+		return beats === 1 ? "1 beat" : `${beats} beats`;
+	}
+
 	/** Zero means no ramp at all, which the clip carries as an absent field. */
 	function setFade(edge: "fadeInSec" | "fadeOutSec", sec: number) {
 		if (!clip) return;
@@ -209,6 +226,128 @@
 				onFade={setFade}
 				onCurve={setFadeCurve}
 			/>
+
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div
+				class="row"
+				title="Brings the text in a piece at a time. Every clip on this lane follows it, so one setting covers a whole lyrics lane. Double-click to reset."
+				ondblclick={(e) => resetStyle(e, "reveal")}
+			>
+				<label for="tc-reveal">Reveal</label>
+				<select
+					id="tc-reveal"
+					value={reveal.unit}
+					onchange={(e) =>
+						setReveal({
+							unit: (e.currentTarget as HTMLSelectElement)
+								.value as TextReveal["unit"],
+						})}
+				>
+					<option value="off">All at once</option>
+					<option value="words">Word by word</option>
+					<option value="letters">Letter by letter</option>
+					<option value="lines">Line by line</option>
+				</select>
+			</div>
+
+			{#if reveal.unit !== "off"}
+				<div
+					class="row"
+					title="Spread the reveal over the start of each clip, or bring in one piece on each beat"
+				>
+					<label for="tc-reveal-pace">Pace</label>
+					<select
+						id="tc-reveal-pace"
+						value={reveal.pace}
+						onchange={(e) =>
+							setReveal({
+								pace: (e.currentTarget as HTMLSelectElement)
+									.value as TextReveal["pace"],
+							})}
+					>
+						<option value="clip">Across the clip</option>
+						<option value="beat">On the beat</option>
+					</select>
+				</div>
+
+				{#if reveal.pace === "beat"}
+					<div class="row" title="Beats between one piece and the next">
+						<label for="tc-reveal-every">Every</label>
+						<select
+							id="tc-reveal-every"
+							value={reveal.everyBeats}
+							onchange={(e) =>
+								setReveal({
+									everyBeats: Number(
+										(e.currentTarget as HTMLSelectElement).value,
+									),
+								})}
+						>
+							{#each REVEAL_BEAT_OPTIONS as beats (beats)}
+								<option value={beats}>{beatsLabel(beats)}</option>
+							{/each}
+						</select>
+					</div>
+					{#if !bpm}
+						<p class="hint">
+							With no tempo set, it spreads across the clip instead.
+						</p>
+					{/if}
+				{:else}
+					<div
+						class="row"
+						title="How much of each clip the reveal takes. After that, the whole text shows."
+					>
+						<label for="tc-reveal-span">Over</label>
+						<RangeSlider
+							id="tc-reveal-span"
+							value={reveal.span}
+							min={REVEAL_SPAN_MIN}
+							max={1}
+							step={0.01}
+							defaultValue={DEFAULT_TEXT_REVEAL.span}
+							oninput={(v) =>
+								setReveal({ span: v }, `tc-reveal-span-${lane.id}`)}
+							display={percent}
+						/>
+						<span class="val">{Math.round(reveal.span * 100)}%</span>
+					</div>
+				{/if}
+
+				<div
+					class="row"
+					title="Fades each piece in over its step. Off, each one appears at once."
+				>
+					<label for="tc-reveal-fade">Fade each in</label>
+					<Checkbox
+						id="tc-reveal-fade"
+						checked={reveal.fade}
+						onchange={(e) =>
+							setReveal({
+								fade: (e.currentTarget as HTMLInputElement).checked,
+							})}
+					/>
+				</div>
+
+				<div
+					class="row"
+					title="How much of the text still to come shows. At 0 it's hidden; above that it waits dimmed, like karaoke."
+				>
+					<label for="tc-reveal-ghost">Still to come</label>
+					<RangeSlider
+						id="tc-reveal-ghost"
+						value={reveal.ghost}
+						min={0}
+						max={1}
+						step={0.01}
+						defaultValue={0}
+						oninput={(v) =>
+							setReveal({ ghost: v }, `tc-reveal-ghost-${lane.id}`)}
+						display={percent}
+					/>
+					<span class="val">{Math.round(reveal.ghost * 100)}%</span>
+				</div>
+			{/if}
 
 			<!-- The beat picks the font while it's on. -->
 			{#if !lane.style.fontCycle.enabled}

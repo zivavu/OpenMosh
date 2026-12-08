@@ -798,6 +798,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 						clockTime,
 						textChains ?? undefined,
 						beat,
+						bpm,
 					)
 				: [];
 			const mediaLayers = mediaTimeline
