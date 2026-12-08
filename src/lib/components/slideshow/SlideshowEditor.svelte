@@ -1797,6 +1797,7 @@
 			textTime,
 			previewTextChains,
 			beatsAt(textTime),
+			config.bpm,
 		);
 	}
 

@@ -8,8 +8,9 @@ import {
 	updateClipsIn,
 	updateLaneIn,
 } from "../timeline/clips";
-import type { TextMove } from "../text-overlay/draw";
+import type { TextMove, TextRevealing } from "../text-overlay/draw";
 import { isStillMotion, textMotionOf } from "./motion";
+import { revealAlphas } from "./reveal";
 import {
 	createTextTimeline,
 	textClipPosition,
@@ -48,7 +49,10 @@ export interface ResolvedTextLayer {
 }
 
 /** A lane's style as one clip draws it at one moment. */
-export type ResolvedTextStyle = TextStyle & { move?: TextMove };
+export type ResolvedTextStyle = TextStyle & {
+	move?: TextMove;
+	revealing?: TextRevealing;
+};
 
 export type TextChainSource = (
 	clip: TextClip,
@@ -111,12 +115,13 @@ export function fontAtBeat(
  * go through here, so what you scrub past is what gets written out. Without
  * `chains`, every clip contributes its stored chain; anything that draws
  * passes one, or an interval clip renders clean. `beat` is the beats elapsed
- * at `time`, for lanes whose font follows the beat; null with no tempo. */
+ * at `time`, for lanes whose font or reveal follows the beat; null with no tempo. */
 export function resolveTextLayersAt(
 	timeline: TextTimeline | null | undefined,
 	time: number,
 	chains?: TextChainSource,
 	beat?: number | null,
+	bpm = 0,
 ): ResolvedTextLayer[] {
 	if (!timeline?.enabled) return [];
 	const layers: ResolvedTextLayer[] = [];
@@ -136,10 +141,18 @@ export function resolveTextLayersAt(
 		const { x, y } = textClipPosition(clip, lane.style);
 		let style: ResolvedTextStyle = lane.style;
 		const still = isStillMotion(motion);
+		const alphas = revealAlphas(lane.style.reveal, clip.text, {
+			start: clip.start,
+			end: clip.end,
+			time,
+			beat: beat ?? null,
+			bpm,
+		});
 		if (
 			weight < 1 ||
 			motion.opacity < 1 ||
 			!still ||
+			alphas ||
 			fontFamily !== style.fontFamily ||
 			x !== style.x ||
 			y !== style.y
@@ -155,6 +168,9 @@ export function resolveTextLayersAt(
 				const { dx, dy, scale, rotation } = motion;
 				style.move = { dx, dy, scale, rotation };
 			}
+			const reveal = lane.style.reveal;
+			if (alphas && reveal && reveal.unit !== "off")
+				style.revealing = { unit: reveal.unit, alphas, ghost: reveal.ghost };
 		}
 		layers.push({
 			key: clip.id,

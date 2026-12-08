@@ -1,6 +1,8 @@
 /** Drawing text onto a 2D canvas, shared by the text-timeline lanes and the caption
  * effect, so the two have to agree pixel for pixel. */
 
+import { revealUnitMap, type RevealUnit } from "./reveal-units";
+
 /** The part of a text style that reaches the canvas. Opacity and blend mode are
  * deliberately absent: the GL composite owns those. */
 export interface CanvasTextStyle {
@@ -20,6 +22,17 @@ export interface CanvasTextStyle {
 	outlineWidth: number;
 	/** Applied once the lines are laid out, so animating it never re-wraps them. */
 	move?: TextMove;
+	/** A reveal under way; absent, all of the text shows. */
+	revealing?: TextRevealing;
+}
+
+/** How far each word, letter or line of a reveal has come in. */
+export interface TextRevealing {
+	unit: RevealUnit;
+	/** 0..1 per unit, in reading order. */
+	alphas: number[];
+	/** What shows of a unit yet to come in. */
+	ghost: number;
 }
 
 /** A move in frame widths and heights, then a scale and a turn in degrees around the
@@ -132,6 +145,12 @@ export function drawOverlayText(
 		ctx.translate(-cx, -cy);
 	}
 
+	if (style.revealing) {
+		drawRevealing(ctx, layout, text, style, style.revealing);
+		ctx.restore();
+		return;
+	}
+
 	let y = layout.firstY;
 	for (const line of layout.lines) {
 		if (layout.strokeWidth > 0) {
@@ -144,6 +163,80 @@ export function drawOverlayText(
 		y += layout.lineHeight;
 	}
 	ctx.restore();
+}
+
+/** A run of one line drawn at one opacity. */
+interface Run {
+	from: number;
+	to: number;
+	alpha: number;
+}
+
+/** Each line's runs of equal opacity. A space takes the opacity before it, so it never
+ * splits a run. Null when a line can't be found in the text. */
+function revealRuns(
+	lines: string[],
+	text: string,
+	revealing: TextRevealing,
+): Run[][] | null {
+	const { stream, unitOf } = revealUnitMap(text, revealing.unit);
+	const { alphas, ghost } = revealing;
+	const shown = (u: number) => ghost + (1 - ghost) * (alphas[u] ?? 1);
+	const out: Run[][] = [];
+	let at = 0;
+	for (const line of lines) {
+		// Wrapping drops the space a line breaks at.
+		while (stream[at] === " " && line[0] !== " ") at++;
+		if (!stream.startsWith(line, at)) return null;
+		const runs: Run[] = [];
+		let alpha = -1;
+		for (let j = 0; j < line.length; j++) {
+			const u = unitOf[at + j];
+			const a = u < 0 ? alpha : shown(u);
+			if (runs.length > 0 && a === alpha) runs[runs.length - 1].to = j + 1;
+			else runs.push({ from: j, to: j + 1, alpha: (alpha = a) });
+		}
+		out.push(runs);
+		at += line.length;
+	}
+	return out;
+}
+
+/** The text laid out whole, each unit drawn at how far it has come in, so nothing
+ * moves as the rest arrives. */
+function drawRevealing(
+	ctx: CanvasRenderingContext2D,
+	layout: TextLayout,
+	text: string,
+	style: CanvasTextStyle,
+	revealing: TextRevealing,
+) {
+	const lines = revealRuns(layout.lines, text, revealing);
+	ctx.textAlign = "left";
+	let y = layout.firstY;
+	layout.lines.forEach((line, i) => {
+		const width = ctx.measureText(line).width;
+		const left = blockLeft(layout, width);
+		const runs = lines?.[i] ?? [{ from: 0, to: line.length, alpha: 1 }];
+		const pass = (paint: (piece: string, x: number) => void) => {
+			for (const run of runs) {
+				if (run.alpha <= 0) continue;
+				ctx.globalAlpha = run.alpha;
+				const x = left + ctx.measureText(line.slice(0, run.from)).width;
+				paint(line.slice(run.from, run.to), x);
+			}
+		};
+		// Every stroke before any fill, so a stroke never lands on the fill beside it.
+		if (layout.strokeWidth > 0) {
+			ctx.strokeStyle = style.outlineColor;
+			ctx.lineWidth = layout.strokeWidth * 2;
+			pass((piece, x) => ctx.strokeText(piece, x, y));
+		}
+		ctx.fillStyle = style.color;
+		pass((piece, x) => ctx.fillText(piece, x, y));
+		y += layout.lineHeight;
+	});
+	ctx.globalAlpha = 1;
 }
 
 function widestLine(ctx: CanvasRenderingContext2D, layout: TextLayout): number {
@@ -263,7 +356,15 @@ export function overlayTextSignature(
 		style.outline ? style.outlineColor : "",
 		style.outline ? style.outlineWidth : 0,
 		moveSignature(style.move, width, height),
+		revealSignature(style.revealing),
 	].join("|");
+}
+
+/** In 32nds: finer than that a fade never shows. */
+function revealSignature(revealing: TextRevealing | undefined): string {
+	if (!revealing) return "";
+	const steps = revealing.alphas.map((a) => Math.round(a * 32)).join(",");
+	return `${revealing.unit}:${Math.round(revealing.ghost * 100)}:${steps}`;
 }
 
 /** Rounded past what shows: a pixel, a thousandth of scale, a tenth of a degree. */

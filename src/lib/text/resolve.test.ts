@@ -601,3 +601,44 @@ describe("a text clip's motion", () => {
 		expect(layer.style).toBe(lane.style);
 	});
 });
+
+describe("a lane's reveal", () => {
+	it("hands the draw how far each word has come in, then plain text", () => {
+		const lane = laneWith([[0, 4]], "one two");
+		const revealing = {
+			...lane,
+			style: {
+				...lane.style,
+				reveal: {
+					unit: "words" as const,
+					pace: "clip" as const,
+					span: 0.5,
+					everyBeats: 1,
+					fade: false,
+					ghost: 0.25,
+				},
+			},
+		};
+		const style = (t: number) =>
+			resolveTextLayersAt(timelineOf([revealing]), t)[0].style;
+		expect(style(0.5).revealing).toEqual({
+			unit: "words",
+			alphas: [1, 0],
+			ghost: 0.25,
+		});
+		expect(style(3).revealing).toBeUndefined();
+	});
+});
+
+describe("a saved lane's reveal", () => {
+	it("survives a reload, and a damaged one is dropped", () => {
+		const lane = laneWith([[0, 4]]);
+		const saved = (reveal: unknown) =>
+			normalizeTextTimeline({
+				enabled: true,
+				lanes: [{ ...lane, style: { ...lane.style, reveal } }],
+			}).lanes[0].style.reveal;
+		expect(saved({ unit: "words", pace: "beat" })?.pace).toBe("beat");
+		expect(saved(7)).toBeUndefined();
+	});
+});

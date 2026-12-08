@@ -1073,6 +1073,7 @@
 						textTime,
 						textChains ?? undefined,
 						beat,
+						bpm,
 					)
 				: [];
 		const media = mediaTimeline

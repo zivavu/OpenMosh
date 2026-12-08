@@ -439,3 +439,47 @@ export async function clipSpanFraction(
 		end: (box.x + box.width - track.x) / track.width,
 	};
 }
+
+/** The middle of the text on a blue frame, as fractions of its size, and how much of
+ * the frame it covers; null with none. Selected text is tinted, so anything bright
+ * in red or green counts. */
+export async function textCentre(
+	page: Page,
+): Promise<{ x: number; y: number; share: number } | null> {
+	return page.evaluate(async (selector) => {
+		const source = document.querySelector(selector) as HTMLCanvasElement;
+		const w = 160;
+		const h = 90;
+		const pixels = await new Promise<Uint8ClampedArray>((resolve) =>
+			requestAnimationFrame(() => {
+				const off = document.createElement("canvas");
+				off.width = w;
+				off.height = h;
+				const ctx = off.getContext("2d", { willReadFrequently: true })!;
+				ctx.drawImage(source, 0, 0, w, h);
+				resolve(ctx.getImageData(0, 0, w, h).data);
+			}),
+		);
+		let sx = 0;
+		let sy = 0;
+		let n = 0;
+		for (let i = 0; i < pixels.length; i += 4) {
+			if (pixels[i] < 120 && pixels[i + 1] < 120) continue;
+			const p = i / 4;
+			sx += p % w;
+			sy += Math.floor(p / w);
+			n++;
+		}
+		return n === 0
+			? null
+			: { x: sx / n / w, y: sy / n / h, share: n / (w * h) };
+	}, PREVIEW_CANVAS);
+}
+
+/** Turn on the text timeline and put `text` on its first lane, over the project. */
+export async function addTextClip(page: Page, text: string): Promise<void> {
+	await page.getByRole("button", { name: "Text timeline" }).click();
+	await page.getByRole("button", { name: "Text 1", exact: true }).click();
+	await page.getByRole("tab", { name: "Text clip" }).click();
+	await page.getByPlaceholder("Type the text for this clip").fill(text);
+}

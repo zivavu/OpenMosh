@@ -13,6 +13,7 @@ import { FONT_OPTIONS } from "../text-overlay/fonts";
 import type { TextOverlayBlendMode } from "../text-overlay/types";
 import { clipFadeWeight, fitClipsToDuration } from "../timeline/clips";
 import { normalizeFadeCurve, type FadeCurve } from "../timeline/fade-curve";
+import { normalizeTextReveal, type TextReveal } from "./reveal";
 
 export type TextAlign = "left" | "center" | "right";
 
@@ -36,6 +37,8 @@ export interface TextStyle {
 	opacity: number;
 	blendMode: TextOverlayBlendMode;
 	fontCycle: FontCycle;
+	/** Absent means the text shows whole from its first frame. */
+	reveal?: TextReveal;
 }
 
 export type FontCycleOrder = "cycle" | "shuffle";
@@ -248,7 +251,10 @@ export function normalizeTextTimeline(raw: unknown): TextTimeline {
 			const legacyStyle = (clips as Array<{ style?: TextStyle }>).find(
 				(c) => c.style,
 			)?.style;
-			const style = lane.style ?? legacyStyle;
+			const { reveal: savedReveal, ...style } = (lane.style ??
+				legacyStyle ??
+				{}) as Partial<TextStyle>;
+			const reveal = normalizeTextReveal(savedReveal);
 			return {
 				id: lane.id ?? nextId("lane"),
 				name: lane.name ?? `Text ${i + 1}`,
@@ -261,7 +267,8 @@ export function normalizeTextTimeline(raw: unknown): TextTimeline {
 				style: {
 					...DEFAULT_TEXT_STYLE,
 					...style,
-					fontCycle: normalizeFontCycle(style?.fontCycle),
+					fontCycle: normalizeFontCycle(style.fontCycle),
+					...(reveal && { reveal }),
 				},
 				clips: clips.map((clip) => {
 					// Lanes saved before clips carried their own chain held one for the whole lane:
