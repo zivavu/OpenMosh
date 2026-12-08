@@ -65,6 +65,7 @@
 	import { getContext, onDestroy } from "svelte";
 	import { isMaskEffect, maskAwaitingImage } from "../../effects/catalog/mask";
 	import { isGeneratorEffect } from "../../generators/live";
+	import { isTextMotionEffect } from "../../text/motion";
 	import { maskFromImage } from "../../brush/mask-image";
 	import { showToast } from "./toast.svelte";
 	import { SYNC_KEY } from "../../effects/clock-params";
@@ -410,6 +411,9 @@
 	const isMask = $derived(isMaskEffect(effect));
 	/** A live generator's settings: always there and always locked, one per clip. */
 	const isGenerator = $derived(isGeneratorEffect(effect.defId));
+	/** A text clip's motion: the same, for where its text goes. */
+	const isMotion = $derived(isTextMotionEffect(effect.defId));
+	const isCarrier = $derived(isGenerator || isMotion);
 	const areaShown = $derived(maskPaint.shownId === effect.instanceId);
 
 	function toggleArea() {
@@ -453,7 +457,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="effect-item"
-		class:generator={isGenerator}
+		class:carrier={isCarrier}
 		class:enabled={effect.enabled}
 		class:expanded={effect.expanded && !rolledChain}
 		class:is-dragging={isDragging}
@@ -487,6 +491,8 @@
 		>
 			{#if isGenerator}
 				<span class="rail-index rail-icon"><Sparkles size={12} /></span>
+			{:else if isMotion}
+				<span class="rail-index rail-icon"><Move size={12} /></span>
 			{:else}
 				<span class="rail-index readout"
 					>{String((effectIndex ?? 0) + 1).padStart(2, "0")}</span
@@ -515,14 +521,20 @@
 								title="Draws this clip's picture for its effects to work on."
 								>Generator</span
 							>
+						{:else if isMotion}
+							<span
+								class="source-tag"
+								title="Moves the text itself, wherever it sits in the chain."
+								>Text</span
+							>
 						{/if}
 					</button>
 				{/if}
 
 				<div class="controls">
-					{#if isGenerator}
+					{#if isCarrier}
 						<!-- Nothing to copy, hide or unlock. -->
-						{#if onReroll}
+						{#if onReroll && isGenerator}
 							<button
 								class="icon-btn"
 								onclick={onReroll}
@@ -604,7 +616,7 @@
 							<GripVertical size={14} />
 						</span>
 					{/if}
-					{#if onToggleLock && !isGenerator}
+					{#if onToggleLock && !isCarrier}
 						<button
 							class="icon-btn lock-btn"
 							class:locked={effect.locked}
@@ -1377,20 +1389,20 @@
 		font-weight: 600;
 	}
 
-	/* A live generator draws the clip's picture rather than changing it: it takes
-	   the generative accent and sits apart from the chain below it. */
-	.effect-item.generator {
+	/* A live generator or a text clip's motion sets up the clip rather than changing
+	   its picture: it takes the generative accent and sits apart from the chain below. */
+	.effect-item.carrier {
 		background: color-mix(in srgb, var(--mosh) 5%, transparent);
 		border-bottom-color: var(--mosh-dim);
 	}
 
-	.generator .rail::after,
-	.generator.enabled .rail::after {
+	.carrier .rail::after,
+	.carrier.enabled .rail::after {
 		background: var(--mosh-dim);
 		box-shadow: none;
 	}
 
-	.generator.enabled .rail::after {
+	.carrier.enabled .rail::after {
 		background: var(--mosh);
 		box-shadow: 0 0 10px color-mix(in srgb, var(--mosh) 35%, transparent);
 	}
@@ -1405,11 +1417,11 @@
 		color: var(--mosh-dim);
 	}
 
-	.generator.enabled .rail-icon {
+	.carrier.enabled .rail-icon {
 		color: var(--mosh);
 	}
 
-	.generator .name {
+	.carrier .name {
 		flex: 0 1 auto;
 	}
 

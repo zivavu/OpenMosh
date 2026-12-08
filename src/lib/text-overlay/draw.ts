@@ -18,6 +18,24 @@ export interface CanvasTextStyle {
 	outlineColor: string;
 	/** Stroke width, in px at a 720px reference height (scaled to actual size). */
 	outlineWidth: number;
+	/** Applied once the lines are laid out, so animating it never re-wraps them. */
+	move?: TextMove;
+}
+
+/** A move in frame widths and heights, then a scale and a turn in degrees around the
+ * middle of the text. */
+export interface TextMove {
+	dx: number;
+	dy: number;
+	scale: number;
+	rotation: number;
+}
+
+function isStill(move: TextMove | undefined): move is undefined {
+	return (
+		!move ||
+		(move.dx === 0 && move.dy === 0 && move.scale === 1 && move.rotation === 0)
+	);
 }
 
 /** Wrap width, as a fraction of frame width, before a line breaks. */
@@ -104,6 +122,15 @@ export function drawOverlayText(
 	ctx.textBaseline = "middle";
 	ctx.lineJoin = "round";
 	ctx.miterLimit = 2;
+	ctx.save();
+	const move = style.move;
+	if (!isStill(move)) {
+		const [cx, cy] = blockCentre(ctx, layout);
+		ctx.translate(cx + move.dx * width, cy + move.dy * height);
+		ctx.rotate((move.rotation * Math.PI) / 180);
+		ctx.scale(move.scale, move.scale);
+		ctx.translate(-cx, -cy);
+	}
 
 	let y = layout.firstY;
 	for (const line of layout.lines) {
@@ -116,6 +143,36 @@ export function drawOverlayText(
 		ctx.fillText(line, layout.x, y);
 		y += layout.lineHeight;
 	}
+	ctx.restore();
+}
+
+function widestLine(ctx: CanvasRenderingContext2D, layout: TextLayout): number {
+	let widest = 0;
+	for (const line of layout.lines) {
+		widest = Math.max(widest, ctx.measureText(line).width);
+	}
+	return widest;
+}
+
+/** The left edge of the laid-out lines' box, from the side of the anchor they sit on. */
+function blockLeft(layout: TextLayout, widest: number): number {
+	return layout.align === "right"
+		? layout.x - widest
+		: layout.align === "left"
+			? layout.x
+			: layout.x - widest / 2;
+}
+
+/** The middle of the laid-out lines, which a move turns and scales around. */
+function blockCentre(
+	ctx: CanvasRenderingContext2D,
+	layout: TextLayout,
+): [number, number] {
+	const widest = widestLine(ctx, layout);
+	return [
+		blockLeft(layout, widest) + widest / 2,
+		layout.firstY + ((layout.lines.length - 1) * layout.lineHeight) / 2,
+	];
 }
 
 /** Where drawn text lands, in canvas pixels. */
@@ -152,21 +209,34 @@ export function overlayTextBox(
 	if (!ctx) return null;
 	const layout = layoutText(ctx, width, height, text, style);
 	if (!layout) return null;
-	let widest = 0;
-	for (const line of layout.lines) {
-		widest = Math.max(widest, ctx.measureText(line).width);
-	}
-	const left =
-		layout.align === "right"
-			? layout.x - widest
-			: layout.align === "left"
-				? layout.x
-				: layout.x - widest / 2;
-	return {
-		x: left - layout.strokeWidth,
+	const widest = widestLine(ctx, layout);
+	const box = {
+		x: blockLeft(layout, widest) - layout.strokeWidth,
 		y: layout.firstY - layout.lineHeight / 2 - layout.strokeWidth,
 		w: widest + layout.strokeWidth * 2,
 		h: layout.lines.length * layout.lineHeight + layout.strokeWidth * 2,
+	};
+	return isStill(style.move) ? box : movedBox(box, style.move, width, height);
+}
+
+/** What a moved box covers: the bounds of its corners, turned. */
+export function movedBox(
+	box: OverlayTextBox,
+	move: TextMove,
+	width: number,
+	height: number,
+): OverlayTextBox {
+	const cx = box.x + box.w / 2;
+	const cy = box.y + box.h / 2;
+	const a = (move.rotation * Math.PI) / 180;
+	const s = Math.max(0, move.scale);
+	const w = s * (Math.abs(box.w * Math.cos(a)) + Math.abs(box.h * Math.sin(a)));
+	const h = s * (Math.abs(box.w * Math.sin(a)) + Math.abs(box.h * Math.cos(a)));
+	return {
+		x: cx + move.dx * width - w / 2,
+		y: cy + move.dy * height - h / 2,
+		w,
+		h,
 	};
 }
 
@@ -192,7 +262,24 @@ export function overlayTextSignature(
 		style.color,
 		style.outline ? style.outlineColor : "",
 		style.outline ? style.outlineWidth : 0,
+		moveSignature(style.move, width, height),
 	].join("|");
+}
+
+/** Rounded past what shows: a pixel, a thousandth of scale, a tenth of a degree. */
+function moveSignature(
+	move: TextMove | undefined,
+	width: number,
+	height: number,
+): string {
+	if (isStill(move)) return "";
+	const sig = [
+		Math.round(move.dx * width),
+		Math.round(move.dy * height),
+		Math.round(move.scale * 1000),
+		Math.round(move.rotation * 10),
+	].join(",");
+	return sig === "0,0,1000,0" ? "" : sig;
 }
 
 /** Break on explicit newlines first, then wrap each part to `maxWidth`. */

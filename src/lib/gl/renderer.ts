@@ -68,6 +68,7 @@ import {
 	type LiveKind,
 	type LiveSpec,
 } from "../generators/live";
+import { isCarrierEffect } from "../effects/carriers";
 import { fitTextureSize } from "./preview-size";
 import type { Mesh } from "../mesh";
 import {
@@ -219,8 +220,9 @@ function buildChainOps(
 ): ChainOp[] {
 	const ops: ChainOp[] = [];
 	for (const eff of effects) {
-		// A live generator's settings feed its layer's picture, not a pass.
-		if (eff.enabled && !isGeneratorEffect(eff.defId))
+		// A live generator's settings feed its layer's picture, a text clip's motion its
+		// placement; neither is a pass.
+		if (eff.enabled && !isCarrierEffect(eff.defId))
 			ops.push({ kind: "effect", eff });
 	}
 	for (const layer of layers) ops.push({ kind: "layer", layer });
@@ -3008,7 +3010,7 @@ export class GlRenderer {
 			const drawn = this.textLayerTexture(layer);
 			if (!drawn) continue;
 			let tex = drawn;
-			if (layer.effects.some((e) => e.enabled)) {
+			if (layer.effects.some((e) => e.enabled && !isCarrierEffect(e.defId))) {
 				const buf = this.ensureLayerBuffer(prepared.length);
 				if (buf) {
 					tex =

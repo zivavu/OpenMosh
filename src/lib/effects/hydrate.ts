@@ -1,5 +1,6 @@
 import { EFFECT_DEFINITIONS } from "./definitions";
 import { GENERATOR_DEFINITIONS } from "../generators/live";
+import { TEXT_MOTION_DEFINITION } from "../text/motion";
 import { hydrateKeyLinks, hydrateParamKeys } from "./param-keys";
 import { hydrateCycleLinks } from "./cycle-links";
 import { hueToHex } from "../color";
@@ -14,9 +15,12 @@ import {
 } from "./types";
 
 /** Lookup table, not a scan: hydration runs over every restored instance. A live
- * generator's settings are an effect too, though no panel lists them. */
+ * generator's settings and a text clip's motion are effects too, though no panel
+ * lists them. */
 const DEFINITIONS_BY_ID = new Map<string, EffectDefinition>(
-	[...EFFECT_DEFINITIONS, ...GENERATOR_DEFINITIONS].map((d) => [d.id, d]),
+	[...EFFECT_DEFINITIONS, ...GENERATOR_DEFINITIONS, TEXT_MOTION_DEFINITION].map(
+		(d) => [d.id, d],
+	),
 );
 
 export function getDefinition(defId: string): EffectDefinition | undefined {

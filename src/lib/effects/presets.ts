@@ -12,7 +12,7 @@ import { generateId } from "./types";
 import { getDefinition, hydrateLinks, hydrateValues } from "./hydrate";
 import { reportRemovedEffect } from "./load-report";
 import { STARTER_PRESETS } from "./starter-presets";
-import { isGeneratorEffect } from "../generators/live";
+import { isCarrierEffect } from "./carriers";
 import { unlinkedValues } from "./visibility";
 import { readJson, readRaw, writeJson, writeRaw } from "../storage";
 import { records } from "../records";
@@ -114,10 +114,11 @@ export function presetChainKey(effects: EffectInstance[]): string {
 }
 
 /** What a preset keeps of a live chain: no instance ids, no UI state. */
-/** A live generator's settings belong to its clip's picture, not to the look. */
+/** A live generator's settings and a text clip's motion belong to the clip, not to
+ * the look. */
 function serializeEffects(effects: EffectInstance[]): Preset["effects"] {
 	return effects
-		.filter((e) => !isGeneratorEffect(e.defId))
+		.filter((e) => !isCarrierEffect(e.defId))
 		.map((e) => ({
 			defId: e.defId,
 			enabled: e.enabled,
@@ -195,7 +196,7 @@ export function isPresetsChange(key: string | null): boolean {
 
 export function applyPreset(preset: Preset): EffectInstance[] {
 	return preset.effects
-		.filter((pe) => getDefinition(pe.defId) && !isGeneratorEffect(pe.defId))
+		.filter((pe) => getDefinition(pe.defId) && !isCarrierEffect(pe.defId))
 		.map((pe) => {
 			const links = pe.volumeLinks && hydrateLinks(pe.defId, pe.volumeLinks);
 			const keys = hydrateParamKeys(pe.defId, pe.keys);

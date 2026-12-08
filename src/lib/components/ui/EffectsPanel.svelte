@@ -55,6 +55,7 @@
 	import { canReroll, isMoshable, rerollEffect } from "../../editor/mosh";
 	import { keepLockedInPreset } from "../../editor/sequence";
 	import { isGeneratorEffect, randomizeGenerator } from "../../generators/live";
+	import { isCarrierEffect } from "../../effects/carriers";
 	import EffectItem from "./EffectItem.svelte";
 	import { showToast, UNDO_TOAST_MS } from "./toast.svelte";
 	import { ParamTakes } from "../../effects/param-take";
@@ -220,7 +221,7 @@
 	}
 
 	let liveCount = $derived(
-		effects.filter((e) => e.enabled && !isGeneratorEffect(e.defId)).length,
+		effects.filter((e) => e.enabled && !isCarrierEffect(e.defId)).length,
 	);
 
 	let presets: Preset[] = $state(loadPresets());
