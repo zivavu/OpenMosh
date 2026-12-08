@@ -8,7 +8,7 @@ import {
 } from "../effects";
 import { generateMosh, type MoshOptions } from "./mosh";
 import { isMaskEffect } from "../effects/catalog/mask";
-import { isGeneratorEffect } from "../generators/live";
+import { isCarrierEffect } from "../effects/carriers";
 import { mulberry32 } from "../rng";
 
 export type ChainMode = "static" | "interval";
@@ -69,7 +69,7 @@ export function cleanEffects(): EffectInstance[] {
 
 /** Label for a hand-built chain: what it switches on. */
 export function handBuiltLabel(effects: EffectInstance[]): string {
-	const on = effects.filter((e) => e.enabled && !isGeneratorEffect(e.defId));
+	const on = effects.filter((e) => e.enabled && !isCarrierEffect(e.defId));
 	if (on.length === 0) return "clean";
 	const first = (getDefinition(on[0].defId)?.name ?? on[0].defId).toLowerCase();
 	return on.length === 1 ? first : `${first} +${on.length - 1}`;

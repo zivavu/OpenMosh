@@ -13,17 +13,18 @@ import { hasVolumeLinks, setAllLinkBands } from "../effects/link-bands";
 import type { ChainClip } from "./chain-clip";
 import { handBuiltLabel, isHandBuiltLabel, isHeld } from "./sequence";
 import { isGeneratorEffect } from "../generators/live";
+import { isCarrierEffect } from "../effects/carriers";
 
 export type ChainFields = Pick<
 	ChainClip,
 	"effects" | "label" | "presetName" | "modified"
 >;
 
-/** The effects a chain switches on, in order. A live generator's settings are its
- * picture's, so two clips differing only there still match. */
+/** The effects a chain switches on, in order. A live generator's settings and a
+ * text clip's motion are the clip's own, so two clips differing only there match. */
 function liveSignature(effects: EffectInstance[]): string {
 	return effects
-		.filter((e) => e.enabled && !isGeneratorEffect(e.defId))
+		.filter((e) => e.enabled && !isCarrierEffect(e.defId))
 		.map((e) => e.defId)
 		.join(",");
 }

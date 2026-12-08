@@ -25,6 +25,7 @@ import {
 	type TextStyle,
 	type TextTimeline,
 } from "./types";
+import { textMotionEffect } from "./motion";
 
 function laneWith(spans: [number, number][], text = "hi"): TextLane {
 	const lane = createTextLane("Text 1");
@@ -530,5 +531,73 @@ describe("moveClips", () => {
 			[1, 2],
 			[2, 3],
 		]);
+	});
+});
+
+describe("a text clip's motion", () => {
+	function movingLane(values: Record<string, number>): TextLane {
+		const lane = laneWith([[0, 4]]);
+		const motion = { ...textMotionEffect("m"), values };
+		const clip = lane.clips[0];
+		return {
+			...lane,
+			clips: [{ ...clip, effects: [motion, ...clip.effects] }],
+		};
+	}
+
+	it("moves the text and fades it with the lane's opacity", () => {
+		const [layer] = resolveTextLayersAt(
+			timelineOf([
+				movingLane({
+					moveX: 0.2,
+					moveY: 0,
+					scale: 1.5,
+					rotate: 10,
+					opacity: 0.5,
+				}),
+			]),
+			1,
+		);
+		expect(layer.style.move).toEqual({
+			dx: 0.2,
+			dy: 0,
+			scale: 1.5,
+			rotation: 10,
+		});
+		expect(layer.style.opacity).toBeCloseTo(DEFAULT_TEXT_STYLE.opacity * 0.5);
+	});
+
+	it("follows its keys over the clip", () => {
+		const lane = movingLane({
+			moveX: 0,
+			moveY: 0,
+			scale: 1,
+			rotate: 0,
+			opacity: 1,
+		});
+		const motion = lane.clips[0].effects[0];
+		motion.keys = {
+			moveX: [
+				{ t: 0, v: 0 },
+				{ t: 2, v: 0.4 },
+			],
+		};
+		const at = (t: number) =>
+			resolveTextLayersAt(timelineOf([lane]), t)[0].style.move?.dx ?? 0;
+		expect(at(0)).toBeCloseTo(0);
+		expect(at(1)).toBeCloseTo(0.2);
+		expect(at(3)).toBeCloseTo(0.4);
+	});
+
+	it("leaves a still clip's style as the lane's", () => {
+		const lane = movingLane({
+			moveX: 0,
+			moveY: 0,
+			scale: 1,
+			rotate: 0,
+			opacity: 1,
+		});
+		const [layer] = resolveTextLayersAt(timelineOf([lane]), 1);
+		expect(layer.style).toBe(lane.style);
 	});
 });

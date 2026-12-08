@@ -27,6 +27,7 @@
 	import FadeRows from "../timeline/FadeRows.svelte";
 	import type { FadeCurve } from "../../timeline/fade-curve";
 	import LayerCompositeRows from "../timeline/LayerCompositeRows.svelte";
+	import { withTextMotion } from "../../text/motion";
 
 	interface Props {
 		lane: TextLane | null;
@@ -166,6 +167,13 @@
 			fadeCurve: curve === "linear" ? undefined : curve,
 		});
 	}
+
+	/** The clip as its chain shows: its motion up front. */
+	let chainClip = $derived.by(() => {
+		if (!clip) return null;
+		const effects = withTextMotion(clip.effects, clip.id);
+		return effects === clip.effects ? clip : { ...clip, effects };
+	});
 
 	let opaqueNames = $derived(
 		(clip?.effects ?? [])
@@ -403,9 +411,9 @@
 	{/snippet}
 
 	{#snippet chain()}
-		{#if clip}
+		{#if chainClip}
 			<ClipChainSection
-				{clip}
+				clip={chainClip}
 				{onClipChange}
 				{onBeforeEdit}
 				{hasTrack}

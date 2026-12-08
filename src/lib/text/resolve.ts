@@ -8,6 +8,8 @@ import {
 	updateClipsIn,
 	updateLaneIn,
 } from "../timeline/clips";
+import type { TextMove } from "../text-overlay/draw";
+import { isStillMotion, textMotionOf } from "./motion";
 import {
 	createTextTimeline,
 	textClipPosition,
@@ -41,9 +43,12 @@ export interface ResolvedTextLayer {
 	/** Order among all layers, text and media alike. Higher sits on top. */
 	z: number;
 	text: string;
-	style: TextStyle;
+	style: ResolvedTextStyle;
 	effects: EffectInstance[];
 }
+
+/** A lane's style as one clip draws it at one moment. */
+export type ResolvedTextStyle = TextStyle & { move?: TextMove };
 
 export type TextChainSource = (
 	clip: TextClip,
@@ -123,16 +128,33 @@ export function resolveTextLayersAt(
 		// a fading clip reuses the lane's texture frame after frame.
 		const weight = textClipWeight(clip, time);
 		if (weight <= 0) continue;
+		const effects = chains
+			? chains(clip, time)
+			: chainAtKeyTime(clip.effects, time - clip.start, time);
+		const motion = textMotionOf(effects);
 		const fontFamily = fontAtBeat(lane.style, beat, lane.id);
 		const { x, y } = textClipPosition(clip, lane.style);
-		let style = lane.style;
+		let style: ResolvedTextStyle = lane.style;
+		const still = isStillMotion(motion);
 		if (
 			weight < 1 ||
+			motion.opacity < 1 ||
+			!still ||
 			fontFamily !== style.fontFamily ||
 			x !== style.x ||
 			y !== style.y
 		) {
-			style = { ...style, fontFamily, x, y, opacity: style.opacity * weight };
+			style = {
+				...style,
+				fontFamily,
+				x,
+				y,
+				opacity: style.opacity * weight * motion.opacity,
+			};
+			if (!still) {
+				const { dx, dy, scale, rotation } = motion;
+				style.move = { dx, dy, scale, rotation };
+			}
 		}
 		layers.push({
 			key: clip.id,
@@ -141,9 +163,7 @@ export function resolveTextLayersAt(
 			z: lane.z,
 			text: clip.text,
 			style,
-			effects: chains
-				? chains(clip, time)
-				: chainAtKeyTime(clip.effects, time - clip.start, time),
+			effects,
 		});
 	}
 	return layers;
