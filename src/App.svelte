@@ -50,6 +50,8 @@
 	import { onLoadLosses, type LoadLosses } from "./lib/effects/load-report";
 	import { parseRoute, routeHash, type View } from "./lib/route";
 	import { recordingRunning } from "./lib/editor/recording-state.svelte";
+	import { onIncomingFiles } from "./lib/incoming-files";
+	import { projectFileModeOf } from "./lib/project-file/manifest";
 
 	// The editors are the bulk of the bundle and none of it is needed to paint the
 	// upload screen, so they load with the route instead of with the app.
@@ -456,6 +458,23 @@
 		}
 	}
 
+	/** Opened or shared with the installed app, waiting for the upload screen. */
+	let incomingFiles = $state<File[]>([]);
+
+	function receiveFiles(files: File[]) {
+		const project = files.find((f) => projectFileModeOf(f.name) !== null);
+		if (project) {
+			void openProjectFromFile(project);
+			return;
+		}
+		if (recordingRunning()) {
+			showToast("Cancel or wait for the export to finish first", "error");
+			return;
+		}
+		if (editorOpen()) exitToUpload();
+		incomingFiles = files;
+	}
+
 	function exitToUpload() {
 		navigateTo("upload");
 		resetFiles();
@@ -506,6 +525,7 @@
 		};
 		window.addEventListener("popstate", onPopState);
 
+		onIncomingFiles(receiveFiles);
 		scheduleWarm();
 		prefetchEditors();
 		void probeCapabilities();
@@ -672,6 +692,8 @@
 			onaudio={(f: File) => (pendingAudioFile = f)}
 			{warmCanvas}
 			{warmRenderer}
+			incoming={incomingFiles}
+			onIncomingTaken={() => (incomingFiles = [])}
 		/>
 	{/if}
 
