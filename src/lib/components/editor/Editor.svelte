@@ -2342,12 +2342,18 @@
 		soloMediaLaneId = soloMediaLaneId === laneId ? null : laneId;
 	}
 
-	/** Every lane on the stack, whatever kind: the fold-all control works on the lot. */
+	/** Every lane on screen, whatever kind: the fold-all control works on the lot. */
 	let laneIds = $derived([
-		...mediaState.timeline.lanes.map((lane) => lane.id),
-		...(mediaState.timeline.audioLanes ?? []).map((lane) => lane.id),
-		...textState.timeline.lanes.map((lane) => lane.id),
-		...fxState.lanes.map((lane) => lane.id),
+		...(mediaState.timeline.enabled ? mediaState.timeline.lanes : []).map(
+			(lane) => lane.id,
+		),
+		...(isSequenceMode ? (mediaState.timeline.audioLanes ?? []) : []).map(
+			(lane) => lane.id,
+		),
+		...(textState.timeline.enabled ? textState.timeline.lanes : []).map(
+			(lane) => lane.id,
+		),
+		...(isSequenceMode ? fxState.lanes : []).map((lane) => lane.id),
 	]);
 
 	let allLanesFolded = $derived(laneFolds.allFolded(laneIds));
