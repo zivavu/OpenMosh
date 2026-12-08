@@ -6,7 +6,11 @@ import {
 } from "../audio/auto-range";
 import { downloadBlob, recordVideo } from "../recorder";
 import { cycleClock } from "../effects/cycle-clock.svelte";
-import { getExportFormat, getExportQuality } from "../export-format.svelte";
+import {
+	getExportFormat,
+	getExportQuality,
+	getExportTransparent,
+} from "../export-format.svelte";
 import { preloadCaptionFonts } from "../caption";
 import {
 	createTextChainSource,
@@ -406,6 +410,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 			onFinalizing,
 			onNotice: ctx.onNotice,
 			container,
+			transparent: getExportTransparent(),
 			quality: getExportQuality(),
 			signal,
 			...(ctx.sequence?.mix && { audioMix: ctx.sequence.mix }),

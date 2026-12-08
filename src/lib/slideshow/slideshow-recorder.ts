@@ -2,7 +2,11 @@ import type { MoshOptions } from "../editor/mosh";
 import type { EffectInstance } from "../effects";
 import type { GlRenderer } from "../gl/renderer";
 import { downloadBlob, recordVideo } from "../recorder";
-import { getExportFormat, getExportQuality } from "../export-format.svelte";
+import {
+	getExportFormat,
+	getExportQuality,
+	getExportTransparent,
+} from "../export-format.svelte";
 import { preloadCaptionFonts } from "../caption";
 import { createTextChainSource, preloadTextTimelineFonts } from "../text";
 import { SlideshowFrameDriver } from "./frame-driver";
@@ -146,6 +150,7 @@ export async function executeSlideshowRecording(
 		blob = await recordVideo({
 			onNotice: ctx.onNotice,
 			container,
+			transparent: getExportTransparent(),
 			quality: getExportQuality(),
 			duration,
 			fps,

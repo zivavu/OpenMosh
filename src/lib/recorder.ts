@@ -68,6 +68,8 @@ export interface RecordOptions {
 	signal?: AbortSignal;
 	/** Defaults to WebM. */
 	container?: VideoContainer;
+	/** Keep the frame's alpha, so what's see-through stays so. WebM only. */
+	transparent?: boolean;
 	/** Defaults to standard. */
 	quality?: ExportQuality;
 	/** Decoded to drive effects during recording; it is also muxed. */
@@ -371,6 +373,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		onNotice,
 		signal,
 		container = "webm",
+		transparent = false,
 		quality = DEFAULT_EXPORT_QUALITY,
 		audioFile,
 		audioStart = 0,
@@ -445,6 +448,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 	}
 
 	const mp4 = container === "mp4";
+	const keepAlpha = transparent && !mp4;
 	// Moov at the end: the target seeks, so nothing is held in memory for fast start.
 	const outputFormat = mp4
 		? new mb.Mp4OutputFormat({ fastStart: false })
@@ -453,9 +457,18 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 	const containerCodecs = outputFormat.getSupportedVideoCodecs();
 
 	// Prefer a hardware encoder (VP9/AV1 on most modern GPUs): far faster than software VP8.
-	// MP4 sticks to H.264, the one codec every player and upload site takes.
-	const hwOrder: VideoCodec[] = mp4 ? ["avc"] : ["vp9", "av1"];
-	const swOrder: VideoCodec[] = mp4 ? ["avc"] : ["vp8", "vp9", "av1"];
+	// MP4 sticks to H.264, the one codec every player and upload site takes. Alpha rides
+	// beside VP9 or VP8 in WebM, the pair browsers play see-through.
+	const hwOrder: VideoCodec[] = mp4
+		? ["avc"]
+		: keepAlpha
+			? ["vp9"]
+			: ["vp9", "av1"];
+	const swOrder: VideoCodec[] = mp4
+		? ["avc"]
+		: keepAlpha
+			? ["vp9", "vp8"]
+			: ["vp8", "vp9", "av1"];
 	const hwCandidates = hwOrder.filter((c) => containerCodecs.includes(c));
 	const swCandidates = swOrder.filter((c) => containerCodecs.includes(c));
 	const size = { width: canvas.width, height: canvas.height };
@@ -563,6 +576,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		const videoSource = new mb.CanvasSource(canvas, {
 			codec: selectedCodec,
 			bitrate,
+			...(keepAlpha && { alpha: "keep" as const }),
 			...(hardware
 				? { hardwareAcceleration: "prefer-hardware" as const }
 				: { latencyMode: "realtime" as const }),
@@ -575,7 +589,10 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 				notifyPacket();
 			},
 		});
-		output.addVideoTrack(videoSource);
+		output.addVideoTrack(
+			videoSource,
+			keepAlpha ? { canBeTransparent: true } : undefined,
+		);
 		const queue: Promise<void>[] = [];
 		let queueError: Error | null = null;
 		let rejectQueueError: ((err: Error) => void) | null = null;
@@ -722,7 +739,8 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 	let sink: FrameSink | null = null;
 	let finished = false;
 	try {
-		if (!hardware && selectedCodec === "vp8") {
+		// The pool's encoders drop alpha.
+		if (!hardware && selectedCodec === "vp8" && !keepAlpha) {
 			try {
 				sink = await makePoolSink();
 			} catch {

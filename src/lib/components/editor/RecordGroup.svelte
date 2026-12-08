@@ -7,8 +7,10 @@
 		isMp4Supported,
 		probeMp4,
 		getExportQuality,
+		getExportTransparent,
 		setExportFormat,
 		setExportQuality,
+		setExportTransparent,
 		type VideoContainer,
 	} from "../../export-format.svelte";
 	import type { ExportQuality } from "../../export-quality";
@@ -67,6 +69,22 @@
 			hint: "Up to four times Standard's size, for YouTube or editing later.",
 		},
 	];
+	type Background = "solid" | "transparent";
+	const BACKGROUNDS: { value: Background; label: string; hint: string }[] = [
+		{
+			value: "solid",
+			label: "Solid",
+			hint: "Empty parts of the frame come out black.",
+		},
+		{
+			value: "transparent",
+			label: "Transparent",
+			hint: "Empty parts of the frame stay see-through, so you can lay the video over another in an editor. WebM only.",
+		},
+	];
+	const NO_ALPHA_IN_MP4 =
+		"MP4 can't store transparency. Switch to WebM to use it.";
+
 	const MP4_UNSUPPORTED =
 		"This browser can't encode H.264, so MP4 is off here. Chrome and Edge can.";
 
@@ -135,6 +153,16 @@
 				QUALITIES,
 				getExportQuality(),
 				setExportQuality,
+			)}
+			{@render choiceRow(
+				"Background",
+				BACKGROUNDS,
+				getExportTransparent() ? "transparent" : "solid",
+				(v) => setExportTransparent(v === "transparent"),
+				(v) =>
+					v === "transparent" && getExportFormat() === "mp4"
+						? NO_ALPHA_IN_MP4
+						: null,
 			)}
 		</div>
 	{/if}
