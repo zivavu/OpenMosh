@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
-import { modeToggle, selectMode } from "./app";
+import { modeToggle, PREVIEW_CANVAS, selectMode } from "./app";
+import { pngBytes, RED } from "./fixtures";
 
 test("switching modes moves neither the tabs nor the panel", async ({
 	page,
@@ -24,4 +25,35 @@ test("the corner demo toggle is clickable", async ({ page }) => {
 	await expect(stop).toBeVisible();
 	await stop.click();
 	await expect(animate).toBeVisible();
+});
+
+test("images the installed app is opened with go to the selected mode", async ({
+	page,
+}) => {
+	// What the browser hands an installed app picked from "Open with".
+	await page.addInitScript(
+		(base64s: string[]) => {
+			const handles = base64s.map((b64, i) => ({
+				getFile: async () =>
+					new File(
+						[Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))],
+						`opened-${i}.png`,
+						{ type: "image/png" },
+					),
+			}));
+			// Chromium has its own, which only a real launch fills.
+			Object.defineProperty(window, "launchQueue", {
+				value: {
+					setConsumer: (take: (p: { files: unknown[] }) => void) =>
+						Object.assign(window, { launch: () => take({ files: handles }) }),
+				},
+			});
+		},
+		[pngBytes(RED).toString("base64"), pngBytes(RED).toString("base64")],
+	);
+	await page.goto("/");
+	await selectMode(page, "Slideshow");
+	await page.evaluate(() => (window as unknown as { launch(): void }).launch());
+	await expect(page.locator(PREVIEW_CANVAS)).toBeAttached({ timeout: 30_000 });
+	await expect(page).toHaveURL(/#slideshow/);
 });

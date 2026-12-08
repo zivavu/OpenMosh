@@ -14,6 +14,9 @@
 		/** Pre-warmed context, borrowed for the demo until the editor claims it. */
 		warmCanvas?: HTMLCanvasElement | null;
 		warmRenderer?: GlRenderer | null;
+		/** Files the app was opened or shared with, taken like a drop. */
+		incoming?: File[];
+		onIncomingTaken?: () => void;
 	}
 
 	import {
@@ -33,6 +36,7 @@
 		Upload,
 		X,
 	} from "lucide-svelte";
+	import { untrack } from "svelte";
 	import type { GlRenderer } from "../../gl/renderer";
 	import { lazy } from "../../lazy";
 	import { isMeshFile, MESH_ACCEPT } from "../../mesh";
@@ -97,6 +101,8 @@
 		onaudio,
 		warmCanvas = null,
 		warmRenderer = null,
+		incoming = [],
+		onIncomingTaken,
 	}: Props = $props();
 
 	// Work already done, offered as a way back in that skips picking media: painted
@@ -543,6 +549,15 @@
 			handleSingleFile(media);
 		}
 	}
+
+	$effect(() => {
+		if (incoming.length === 0) return;
+		const files = incoming;
+		untrack(() => {
+			onIncomingTaken?.();
+			takeFiles(files);
+		});
+	});
 
 	function onDragOver(_e: DragEvent) {
 		dragging = true;

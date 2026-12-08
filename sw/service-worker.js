@@ -25,8 +25,19 @@ self.addEventListener("activate", (event) => {
 	);
 });
 
+// Files shared to the installed app; the page reads and clears them on load. Not
+// prefixed "openmosh-", which activate would clear.
+const SHARED = "shared-files";
+
 self.addEventListener("fetch", (event) => {
 	const request = event.request;
+	if (
+		request.method === "POST" &&
+		new URL(request.url).pathname === "/share-target"
+	) {
+		event.respondWith(keepShared(request));
+		return;
+	}
 	if (request.method !== "GET") return;
 	if (new URL(request.url).origin !== self.location.origin) return;
 
@@ -41,6 +52,31 @@ self.addEventListener("fetch", (event) => {
 		caches.match(request).then((hit) => hit ?? fetchAndKeep(request)),
 	);
 });
+
+/** The share sheet posts here (the manifest's share_target); there's no server to take it. */
+async function keepShared(request) {
+	try {
+		const files = (await request.formData())
+			.getAll("media")
+			.filter((f) => f instanceof File);
+		await caches.delete(SHARED);
+		const cache = await caches.open(SHARED);
+		await Promise.all(
+			files.map((file, i) =>
+				cache.put(
+					`/shared-files/${i}`,
+					// The body carries the file's type, or none when it has none.
+					new Response(file, {
+						headers: { "x-file-name": encodeURIComponent(file.name) },
+					}),
+				),
+			),
+		);
+		return Response.redirect("/?shared", 303);
+	} catch {
+		return Response.redirect("/", 303);
+	}
+}
 
 /** The precached page for a path: the app, a static page, or the 404. */
 async function offlinePage(path) {
