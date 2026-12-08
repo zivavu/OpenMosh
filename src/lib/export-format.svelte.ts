@@ -46,6 +46,20 @@ export function setExportFormat(value: VideoContainer) {
 	writeRaw(KEY, value);
 }
 
+const TRANSPARENT_KEY = "openmosh-export-transparent";
+let transparent = $state(readRaw(TRANSPARENT_KEY) === "1");
+
+/** Whether the export keeps what's see-through in the frame. Only WebM can: H.264
+ * MP4 has no alpha. */
+export function getExportTransparent(): boolean {
+	return transparent && getExportFormat() === "webm";
+}
+
+export function setExportTransparent(value: boolean) {
+	transparent = value;
+	writeRaw(TRANSPARENT_KEY, value ? "1" : "0");
+}
+
 export function isMp4Supported(): boolean | null {
 	return mp4Supported;
 }
