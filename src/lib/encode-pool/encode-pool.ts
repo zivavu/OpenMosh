@@ -100,7 +100,7 @@ export class EncoderPool {
 		durationS: number,
 	): Promise<void> {
 		this.throwIfFailed();
-		if (this.inFlight >= this.maxInFlight) {
+		while (this.inFlight + this.pending.size >= this.maxInFlight) {
 			await this.waitUnlessFailed((resolve) => this.slotWaiters.push(resolve));
 			this.throwIfFailed();
 		}
@@ -161,7 +161,6 @@ export class EncoderPool {
 	private handleMessage(msg: EncodeWorkerResponse) {
 		if (msg.type === "packet" || msg.type === "dropped") {
 			this.inFlight--;
-			this.slotWaiters.shift()?.();
 			if (msg.type === "packet") {
 				this.pending.set(msg.frameIndex, {
 					data: new Uint8Array(msg.data),
@@ -174,6 +173,7 @@ export class EncoderPool {
 				this.dropped.add(msg.frameIndex);
 			}
 			this.emitInOrder();
+			this.wakeSlotWaiters();
 			this.checkFlushed();
 		} else if (msg.type === "flushed") {
 			this.flushedCount++;
@@ -195,6 +195,15 @@ export class EncoderPool {
 			this.pending.delete(index);
 			this.nextEmitIndex++;
 			this.opts.onPacket(packet);
+		}
+	}
+
+	private wakeSlotWaiters() {
+		while (
+			this.slotWaiters.length > 0 &&
+			this.inFlight + this.pending.size < this.maxInFlight
+		) {
+			this.slotWaiters.shift()?.();
 		}
 	}
 

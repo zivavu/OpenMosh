@@ -555,24 +555,18 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			resolveWait = null;
 			rejectWait = null;
 		};
-		const never = new Promise<never>(() => {});
-		const abortPromise = signal
-			? new Promise<never>((_, reject) => {
-					if (signal.aborted) {
-						reject(new DOMException("Recording cancelled", "AbortError"));
-						return;
-					}
-					signal.addEventListener(
-						"abort",
-						() => {
-							reject(new DOMException("Recording cancelled", "AbortError"));
-							abortWait();
-						},
-						{ once: true },
-					);
-				})
-			: null;
-		const abortOrNever = abortPromise ?? never;
+		let activeReject: ((reason?: unknown) => void) | null = null;
+		const cancelActive = (reason: unknown) => {
+			const r = activeReject;
+			activeReject = null;
+			r?.(reason);
+		};
+		const onAbort = () => {
+			const err = new DOMException("Recording cancelled", "AbortError");
+			cancelActive(err);
+			abortWait(err);
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
 		const videoSource = new mb.CanvasSource(canvas, {
 			codec: selectedCodec,
 			bitrate,
@@ -595,10 +589,27 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		);
 		const queue: Promise<void>[] = [];
 		let queueError: Error | null = null;
-		let rejectQueueError: ((err: Error) => void) | null = null;
-		const queueErrorPromise = new Promise<never>((_, reject) => {
-			rejectQueueError = reject;
-		});
+		const guard = <T>(p: Promise<T>): Promise<T> => {
+			if (queueError) return Promise.reject(queueError);
+			if (signal?.aborted) {
+				return Promise.reject(
+					new DOMException("Recording cancelled", "AbortError"),
+				);
+			}
+			return new Promise<T>((resolve, reject) => {
+				activeReject = reject;
+				p.then(
+					(v) => {
+						if (activeReject === reject) activeReject = null;
+						resolve(v);
+					},
+					(e) => {
+						if (activeReject === reject) activeReject = null;
+						reject(e);
+					},
+				);
+			});
+		};
 		return {
 			label: hardware ? "hardware" : "software",
 			async submit(frameIndex, time) {
@@ -609,43 +620,49 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 				addPromise.catch((err) => {
 					if (queueError) return;
 					queueError = err instanceof Error ? err : new Error(String(err));
-					rejectQueueError?.(queueError);
+					cancelActive(queueError);
 					abortWait(queueError);
 				});
 				// Chromium hardware encoders can emit frame 1 as the keyframe with frame 0 as a
 				// delta after it, which the muxer rejects; hold frame 1 until frame 0's packet is out.
 				if (frameIndex === 0) {
-					await Promise.race([
-						firstPacket,
-						new Promise<void>((r) => setTimeout(r, 1000)),
-						abortOrNever,
-						queueErrorPromise,
-					]);
+					let timer: ReturnType<typeof setTimeout> | null = null;
+					await guard(
+						Promise.race([
+							firstPacket,
+							new Promise<void>((r) => {
+								timer = setTimeout(r, 1000);
+							}),
+						]),
+					).finally(() => {
+						if (timer !== null) clearTimeout(timer);
+					});
 				}
 				if (queue.length >= 8) {
-					await Promise.race([queue.shift()!, abortOrNever, queueErrorPromise]);
+					await guard(queue.shift()!);
 				}
 				while (frameIndex - encodedThrough > MAX_BACKLOG) {
 					checkAbort(signal);
 					if (queueError) throw queueError;
-					await Promise.race([
+					await guard(
 						new Promise<void>((resolve, reject) => {
 							resolveWait = resolve;
 							rejectWait = reject;
 						}),
-						abortOrNever,
-					]);
+					);
 				}
 			},
 			async finish() {
 				try {
 					await Promise.all(queue);
 				} finally {
+					signal?.removeEventListener("abort", onAbort);
 					queue.length = 0;
 					videoSource.close();
 				}
 			},
 			dispose() {
+				signal?.removeEventListener("abort", onAbort);
 				videoSource.close();
 			},
 		};
@@ -671,6 +688,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			throw new Error("Too short, or too big, for the encode pool");
 		let packetSource: InstanceType<typeof mb.EncodedVideoPacketSource>;
 		let drain: Promise<void> = Promise.resolve();
+		let drainDepth = 0;
 		let drainError: unknown = null;
 		let first = true;
 		let encoded = 0;
@@ -695,6 +713,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 						}
 					: undefined;
 				first = false;
+				drainDepth++;
 				drain = drain
 					.then(() =>
 						packetSource.add(
@@ -703,8 +722,12 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 						),
 					)
 					.then(
-						() => reportEncoded(++encoded),
+						() => {
+							drainDepth--;
+							reportEncoded(++encoded);
+						},
 						(err) => {
+							drainDepth--;
 							drainError = err;
 						},
 					);
@@ -713,25 +736,34 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		// Init before adding the track: on worker failure we fall back to the canvas sink.
 		await pool.init();
 		// A frame parked on a full pool would otherwise only notice Cancel once a slot freed.
-		signal?.addEventListener(
-			"abort",
-			() => pool.abort(new DOMException("Recording cancelled", "AbortError")),
-			{ once: true },
-		);
+		const onPoolAbort = () =>
+			pool.abort(new DOMException("Recording cancelled", "AbortError"));
+		signal?.addEventListener("abort", onPoolAbort, { once: true });
 		packetSource = new mb.EncodedVideoPacketSource("vp8");
 		output.addVideoTrack(packetSource);
 		return {
 			label: `worker-pool x${workerCount}`,
-			submit: (frameIndex, time) =>
-				pool.submit(canvas, frameIndex, time, frameDuration),
-			async finish() {
-				await pool.flush();
-				await drain;
+			async submit(frameIndex, time) {
 				if (drainError) throw drainError;
-				packetSource.close();
+				if (drainDepth >= CHUNK_SIZE) await untilAborted(drain, signal);
+				if (drainError) throw drainError;
+				await pool.submit(canvas, frameIndex, time, frameDuration);
+			},
+			async finish() {
+				try {
+					await pool.flush();
+					await drain;
+					if (drainError) throw drainError;
+				} finally {
+					signal?.removeEventListener("abort", onPoolAbort);
+					packetSource.close();
+					pool.dispose();
+				}
+			},
+			dispose() {
+				signal?.removeEventListener("abort", onPoolAbort);
 				pool.dispose();
 			},
-			dispose: () => pool.dispose(),
 		};
 	};
 
@@ -797,6 +829,8 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			await audioSource.add(audioBufferForMux);
 			audioSource.close();
 		}
+		// Release the decoded PCM buffer before video encoding allocates frames.
+		audioBufferForMux = null;
 
 		// Otherwise the output's first seconds depend on where the preview was scrubbed.
 		resetAutoRange();
@@ -880,6 +914,8 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			await sink.submit(i, time);
 		}
 
+		// Free per-frame FFT buffers before muxing and final blob assembly.
+		frameAudioData.length = 0;
 		// Encoders flush their remaining pipeline here; packet callbacks drive progress to 100%.
 		await sink.finish();
 		checkAbort(signal);
