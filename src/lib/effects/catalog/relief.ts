@@ -34,6 +34,7 @@ export const shader: EffectShaderDef = {
 uniform float u_angle;
 
 void main() {
+  if (u_amount <= 0.0001) { outColor = texture(u_texture, v_uv); return; }
   vec3 lum = vec3(0.299, 0.587, 0.114);
 
   float rad = u_angle * 3.14159265 / 180.0;
@@ -59,6 +60,7 @@ void main() {
       float t = (prevRayH - prevSurfH) / max((surfH - prevSurfH) - (rayH - prevRayH), 0.0001);
       hitPos = mix(prevPos, pos, clamp(t, 0.0, 1.0));
       found  = true;
+      break;
     }
     prevPos   = pos;
     prevSurfH = surfH;

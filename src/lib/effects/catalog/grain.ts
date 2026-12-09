@@ -54,19 +54,26 @@ vec3 blendSoftLight(vec3 base, vec3 blend) {
 }
 void main() {
   vec4 c = texture(u_texture, v_uv);
+  if (u_amount <= 0.0001) { outColor = c; return; }
   // Per-pixel noise, then a gaussian blur sized in effect-frame pixels: soft grains with
   // no hard pixel edges, so a scaled preview can't beat them into a grid, and the grain
   // keeps its size in an export.
   float scale = 1.0 / (abs(dFdx(v_uv.x)) * u_resolution.x);
   float sigma = clamp(0.7 * scale, 0.7, 1.2);
+  float inv2s2 = -0.5 / (sigma * sigma);
+  float w1 = exp(inv2s2);
+  float w2 = exp(4.0 * inv2s2);
   uint frame = uint(max(floor(u_time * 24.0), 0.0));
   ivec2 px = ivec2(gl_FragCoord.xy) + 4;
   vec3 sum = vec3(0.0);
   float wSum = 0.0;
   float w2Sum = 0.0;
   for (int y = -2; y <= 2; y++) {
+    int ay = abs(y);
+    float wy = ay == 0 ? 1.0 : (ay == 1 ? w1 : w2);
     for (int x = -2; x <= 2; x++) {
-      float w = exp(-float(x * x + y * y) / (2.0 * sigma * sigma));
+      int ax = abs(x);
+      float w = wy * (ax == 0 ? 1.0 : (ax == 1 ? w1 : w2));
       uvec3 h = pcg3d(uvec3(uvec2(px + ivec2(x, y)), frame));
       sum += w * vec3(h) * (1.0 / 4294967296.0);
       wSum += w;

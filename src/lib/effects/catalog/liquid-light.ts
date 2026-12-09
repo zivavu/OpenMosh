@@ -79,12 +79,10 @@ void main() {
   // Refract through the cell surface, one sample per channel at different strengths.
   vec2 dir = n * min(slope * 16.0, 1.0) * u_refraction * 0.3;
   float d = u_dispersion * 0.7;
-  vec3 fresh;
-  fresh.r = texture(u_texture, clamp(v_uv - dir * (1.0 + d), vec2(0.0), vec2(1.0))).r;
-  fresh.g = texture(u_texture, clamp(v_uv - dir, vec2(0.0), vec2(1.0))).g;
-  fresh.b = texture(u_texture, clamp(v_uv - dir * (1.0 - d), vec2(0.0), vec2(1.0))).b;
-  float freshA = max(texture(u_texture, clamp(v_uv - dir * (1.0 + d), vec2(0.0), vec2(1.0))).a,
-                     texture(u_texture, clamp(v_uv - dir * (1.0 - d), vec2(0.0), vec2(1.0))).a);
+  vec4 sR = texture(u_texture, clamp(v_uv - dir * (1.0 + d), vec2(0.0), vec2(1.0)));
+  vec4 sB = texture(u_texture, clamp(v_uv - dir * (1.0 - d), vec2(0.0), vec2(1.0)));
+  vec3 fresh = vec3(sR.r, texture(u_texture, clamp(v_uv - dir, vec2(0.0), vec2(1.0))).g, sB.b);
+  float freshA = max(sR.a, sB.a);
 
   // Thin-film iridescence riding the field value, strongest on the rims.
   float rim = min(slope * 24.0, 1.0);

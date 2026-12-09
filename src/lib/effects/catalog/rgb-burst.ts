@@ -54,11 +54,13 @@ void main() {
   float f = fract(u_time);
   // Decay is the share of the cycle the burst takes to fade to ~5%.
   float env = exp(-3.0 * f / u_decay) * (0.6 + 0.4 * h.x);
+  float ampEnv = u_amplitude * env;
+  vec4 c = texture(u_texture, v_uv);
+  if (ampEnv <= 0.0001) { outColor = c; return; }
   vec2 center = 0.5 + (h.yz - 0.5) * 0.3;
   float a = h.w * 6.2831853;
   vec2 offset = ((v_uv - center) * 0.06 + vec2(cos(a), sin(a)) * 0.01)
-              * u_amplitude * env;
-  vec4 c = texture(u_texture, v_uv);
+              * ampEnv;
   float r = 0.0, b = 0.0;
   for (int i = 1; i <= TAPS; i++) {
     float t = float(i) / float(TAPS);
