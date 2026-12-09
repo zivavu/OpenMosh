@@ -8,7 +8,7 @@
 		Repeat1,
 		X,
 	} from "lucide-svelte";
-	import { untrack, type Snippet } from "svelte";
+	import { onDestroy, untrack, type Snippet } from "svelte";
 	import DragReadout from "../timeline/DragReadout.svelte";
 	import { formatTime, formatTimeMs } from "../../audio/audio-utils";
 	import { PlayheadMotion } from "../../timeline/playhead-motion";
@@ -177,9 +177,10 @@
 		if (trackDuration <= 0 || !Number.isFinite(vp.viewEnd)) return [];
 		const step = tickStep(vp.viewDuration);
 		const first = Math.ceil(vp.viewStart / step) * step;
-		const out: { pct: number; label: string }[] = [];
+		const out: { key: number; pct: number; label: string }[] = [];
 		for (let t = first; t <= vp.viewEnd + 1e-6; t += step) {
 			out.push({
+				key: Math.round(t * 1000),
 				pct: vp.toPct(t),
 				// Sub-second steps need the decimal; whole seconds read as m:ss.
 				label: step < 1 ? `${t.toFixed(step < 0.25 ? 1 : 2)}s` : formatTime(t),
@@ -267,22 +268,29 @@
 		return stack.lane(node);
 	}
 
+	let cleanupDrag: (() => void) | null = null;
+	onDestroy(() => cleanupDrag?.());
+
 	function beginScrub(e: PointerEvent) {
 		if (!onSeek || trackDuration <= 0 || e.button !== 0) return;
 		e.preventDefault();
 		e.stopPropagation();
+		cleanupDrag?.();
 		scrubbing = true;
 		stack.seekTo(vp.clientXToTime(e.clientX));
 		const onMove = (ev: PointerEvent) => {
 			ev.preventDefault();
 			stack.seekTo(vp.clientXToTime(ev.clientX));
 		};
-		const onUp = () => {
+		const teardown = () => {
+			if (cleanupDrag === teardown) cleanupDrag = null;
 			scrubbing = false;
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
 		};
+		const onUp = () => teardown();
+		cleanupDrag = teardown;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
@@ -295,6 +303,7 @@
 		if (!from || !onRepeatRangeChange || e.button !== 0) return;
 		e.preventDefault();
 		e.stopPropagation();
+		cleanupDrag?.();
 		const grab = vp.clientXToTime(e.clientX);
 		const length = from.end - from.start;
 		let moved = false;
@@ -331,13 +340,18 @@
 			onRepeatRangeChange?.(range);
 			stack.confirmSnap([part === "start" ? range.start : range.end]);
 		};
-		const onUp = () => {
+		const teardown = () => {
+			if (cleanupDrag === teardown) cleanupDrag = null;
 			stack.endSnap();
-			if (!moved && part === "body") stack.seekStatic(grab);
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
 		};
+		const onUp = () => {
+			teardown();
+			if (!moved && part === "body") stack.seekStatic(grab);
+		};
+		cleanupDrag = teardown;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
@@ -348,18 +362,22 @@
 		if (!onSeek || trackDuration <= 0 || e.button !== 0) return;
 		e.preventDefault();
 		e.stopPropagation();
+		cleanupDrag?.();
 		staticDragging = true;
 		stack.seekStatic(vp.clientXToTime(e.clientX));
 		const onMove = (ev: PointerEvent) => {
 			ev.preventDefault();
 			stack.seekStatic(vp.clientXToTime(ev.clientX));
 		};
-		const onUp = () => {
+		const teardown = () => {
+			if (cleanupDrag === teardown) cleanupDrag = null;
 			staticDragging = false;
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
 		};
+		const onUp = () => teardown();
+		cleanupDrag = teardown;
 		window.addEventListener("pointermove", onMove);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
@@ -458,7 +476,7 @@
 
 		{#if trackDuration > 0}
 			<div class="tl-grid-layer">
-				{#each ticks as tick (tick.pct)}
+				{#each ticks as tick (tick.key)}
 					<span class="tl-tick" style="left: {tick.pct}%">
 						<span class="tl-tick-label">{tick.label}</span>
 					</span>

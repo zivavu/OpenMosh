@@ -3,6 +3,7 @@
 	import type { MixSegment } from "../../mix/plan";
 	import { PEAKS_PER_SEC } from "../../mix/source-audio.svelte";
 	import { clipFadeWeight } from "../../timeline/clips";
+	import { uiPrefs } from "../../ui-prefs.svelte";
 
 	/** A lane's sound drawn across the visible window, one canvas per lane: clips
 	 * zoomed wide would otherwise each want a canvas thousands of pixels across. */
@@ -21,6 +22,9 @@
 	let canvas = $state<HTMLCanvasElement | null>(null);
 	let width = $state(0);
 	let height = $state(0);
+	let waveColor = $state("");
+
+	let sorted = $derived([...segments].sort((a, b) => a.start - b.start));
 
 	$effect(() => {
 		const el = canvas;
@@ -35,29 +39,46 @@
 
 	$effect(() => {
 		const el = canvas;
+		uiPrefs.highContrast;
+		if (!el) return;
+		waveColor = getComputedStyle(el).color;
+	});
+
+	$effect(() => {
+		const el = canvas;
 		const w = width;
 		const h = height;
 		const start = vp.viewStart;
 		const span = vp.viewDuration;
+		const color = waveColor;
+		const segs = sorted;
 		version;
 		if (!el || w <= 0 || h <= 0 || span <= 0) return;
 		const dpr = window.devicePixelRatio || 1;
-		el.width = Math.round(w * dpr);
-		el.height = Math.round(h * dpr);
+		const pw = Math.round(w * dpr);
+		const ph = Math.round(h * dpr);
+		if (el.width !== pw) el.width = pw;
+		if (el.height !== ph) el.height = ph;
 		const g = el.getContext("2d");
 		if (!g) return;
 		g.setTransform(dpr, 0, 0, dpr, 0, 0);
 		g.clearRect(0, 0, w, h);
-		g.fillStyle = getComputedStyle(el).color;
-		const sorted = [...segments].sort((a, b) => a.start - b.start);
+		g.fillStyle = color || getComputedStyle(el).color;
 		const perPx = span / w;
 		let si = 0;
+		let cachedSeg: MixSegment | null = null;
+		let cachedPeaks: Float32Array | null = null;
+		const fadeSpan = { id: "", start: 0, end: 0 };
 		for (let x = 0; x < w; x++) {
 			const t = start + (x + 0.5) * perPx;
-			while (si < sorted.length && sorted[si].end <= t) si++;
-			const seg = sorted[si];
+			while (si < segs.length && segs[si].end <= t) si++;
+			const seg = segs[si];
 			if (!seg || seg.start > t) continue;
-			const peaks = peaksOf(seg.sourceId);
+			if (seg !== cachedSeg) {
+				cachedSeg = seg;
+				cachedPeaks = peaksOf(seg.sourceId);
+			}
+			const peaks = cachedPeaks;
 			if (!peaks) continue;
 			// The stretch of source this pixel covers; a bounce's way back walks it downward.
 			const walked = (t - seg.start) * seg.rate;
@@ -75,8 +96,11 @@
 			for (let i = Math.max(0, i0); i < i1; i++) {
 				if (peaks[i] > peak) peak = peaks[i];
 			}
+			fadeSpan.id = seg.clipId;
+			fadeSpan.start = seg.fade.start;
+			fadeSpan.end = seg.fade.end;
 			const weight = clipFadeWeight(
-				{ id: seg.clipId, start: seg.fade.start, end: seg.fade.end },
+				fadeSpan,
 				seg.fade.fadeIn,
 				seg.fade.fadeOut,
 				t,

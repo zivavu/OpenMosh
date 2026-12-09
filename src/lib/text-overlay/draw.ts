@@ -1,6 +1,7 @@
 /** Drawing text onto a 2D canvas, shared by the text-timeline lanes and the caption
  * effect, so the two have to agree pixel for pixel. */
 
+import { fontsVersion } from "./font-registry";
 import { revealUnitMap, type RevealUnit } from "./reveal-units";
 
 /** The part of a text style that reaches the canvas. Opacity and blend mode are
@@ -71,10 +72,48 @@ function wrapWidthRatio(style: CanvasTextStyle): number {
 	return Math.min(MAX_WIDTH_RATIO, Math.max(MIN_WIDTH_RATIO, room));
 }
 
+interface WrappedBlock {
+	lines: string[];
+	widths: number[];
+	widest: number;
+}
+
+const MAX_WRAP_CACHE = 64;
+const wrapCache = new Map<string, WrappedBlock>();
+
+const MAX_PREFIX_CACHE = 64;
+const prefixWidthCache = new Map<string, Map<number, number>>();
+
+function prefixWidth(
+	ctx: CanvasRenderingContext2D,
+	lineKey: string,
+	line: string,
+	from: number,
+): number {
+	let widths = prefixWidthCache.get(lineKey);
+	if (widths) {
+		const cached = widths.get(from);
+		if (cached !== undefined) return cached;
+	} else {
+		widths = new Map();
+		if (prefixWidthCache.size >= MAX_PREFIX_CACHE) {
+			const oldest = prefixWidthCache.keys().next().value;
+			if (oldest !== undefined) prefixWidthCache.delete(oldest);
+		}
+		prefixWidthCache.set(lineKey, widths);
+	}
+	const w = ctx.measureText(line.slice(0, from)).width;
+	widths.set(from, w);
+	return w;
+}
+
 /** Where the wrapped lines land, with the context already set up to draw them.
  * Both the draw and the box measurement come through here. */
 interface TextLayout {
 	lines: string[];
+	lineWidths: number[];
+	widest: number;
+	fontKey: string;
 	lineHeight: number;
 	/** The anchor every line is drawn at; `align` decides which side it sits on. */
 	x: number;
@@ -93,15 +132,20 @@ function layoutText(
 	style: CanvasTextStyle,
 ): TextLayout | null {
 	const fontSize = Math.max(4, Math.round(height * style.size));
-	ctx.font = `${fontSize}px ${style.fontFamily}`;
-	const lines = wrapLines(ctx, text, width * wrapWidthRatio(style));
-	if (lines.length === 0) return null;
+	const font = `${fontSize}px ${style.fontFamily}`;
+	ctx.font = font;
+	const fontKey = `${fontsVersion()}\0${font}`;
+	const wrapped = wrapLines(ctx, fontKey, text, width * wrapWidthRatio(style));
+	if (wrapped.lines.length === 0) return null;
 	const lineHeight = fontSize * LINE_HEIGHT;
 	return {
-		lines,
+		lines: wrapped.lines,
+		lineWidths: wrapped.widths,
+		widest: wrapped.widest,
+		fontKey,
 		lineHeight,
 		x: width * style.x,
-		firstY: height * style.y - ((lines.length - 1) * lineHeight) / 2,
+		firstY: height * style.y - ((wrapped.lines.length - 1) * lineHeight) / 2,
 		// Align names the side of Position X the text sits on, so "left" puts the text
 		// left of the anchor, the inverse of the canvas' edge-naming.
 		align:
@@ -138,7 +182,7 @@ export function drawOverlayText(
 	ctx.save();
 	const move = style.move;
 	if (!isStill(move)) {
-		const [cx, cy] = blockCentre(ctx, layout);
+		const [cx, cy] = blockCentre(layout);
 		ctx.translate(cx + move.dx * width, cy + move.dy * height);
 		ctx.rotate((move.rotation * Math.PI) / 180);
 		ctx.scale(move.scale, move.scale);
@@ -215,36 +259,39 @@ function drawRevealing(
 	ctx.textAlign = "left";
 	let y = layout.firstY;
 	layout.lines.forEach((line, i) => {
-		const width = ctx.measureText(line).width;
-		const left = blockLeft(layout, width);
+		const left = blockLeft(layout, layout.lineWidths[i]);
 		const runs = lines?.[i] ?? [{ from: 0, to: line.length, alpha: 1 }];
-		const pass = (paint: (piece: string, x: number) => void) => {
-			for (const run of runs) {
-				if (run.alpha <= 0) continue;
-				ctx.globalAlpha = run.alpha;
-				const x = left + ctx.measureText(line.slice(0, run.from)).width;
-				paint(line.slice(run.from, run.to), x);
-			}
-		};
+		const lineKey = `${layout.fontKey}\0${line}`;
+		const painted: { piece: string; x: number; alpha: number }[] = [];
+		for (const run of runs) {
+			if (run.alpha <= 0) continue;
+			const offset =
+				run.from === 0 ? 0 : prefixWidth(ctx, lineKey, line, run.from);
+			painted.push({
+				piece: line.slice(run.from, run.to),
+				x: left + offset,
+				alpha: run.alpha,
+			});
+		}
 		// Every stroke before any fill, so a stroke never lands on the fill beside it.
-		if (layout.strokeWidth > 0) {
+		if (layout.strokeWidth > 0 && painted.length > 0) {
 			ctx.strokeStyle = style.outlineColor;
 			ctx.lineWidth = layout.strokeWidth * 2;
-			pass((piece, x) => ctx.strokeText(piece, x, y));
+			for (const p of painted) {
+				ctx.globalAlpha = p.alpha;
+				ctx.strokeText(p.piece, p.x, y);
+			}
 		}
-		ctx.fillStyle = style.color;
-		pass((piece, x) => ctx.fillText(piece, x, y));
+		if (painted.length > 0) {
+			ctx.fillStyle = style.color;
+			for (const p of painted) {
+				ctx.globalAlpha = p.alpha;
+				ctx.fillText(p.piece, p.x, y);
+			}
+		}
 		y += layout.lineHeight;
 	});
 	ctx.globalAlpha = 1;
-}
-
-function widestLine(ctx: CanvasRenderingContext2D, layout: TextLayout): number {
-	let widest = 0;
-	for (const line of layout.lines) {
-		widest = Math.max(widest, ctx.measureText(line).width);
-	}
-	return widest;
 }
 
 /** The left edge of the laid-out lines' box, from the side of the anchor they sit on. */
@@ -257,11 +304,8 @@ function blockLeft(layout: TextLayout, widest: number): number {
 }
 
 /** The middle of the laid-out lines, which a move turns and scales around. */
-function blockCentre(
-	ctx: CanvasRenderingContext2D,
-	layout: TextLayout,
-): [number, number] {
-	const widest = widestLine(ctx, layout);
+function blockCentre(layout: TextLayout): [number, number] {
+	const widest = layout.widest;
 	return [
 		blockLeft(layout, widest) + widest / 2,
 		layout.firstY + ((layout.lines.length - 1) * layout.lineHeight) / 2,
@@ -302,7 +346,7 @@ export function overlayTextBox(
 	if (!ctx) return null;
 	const layout = layoutText(ctx, width, height, text, style);
 	if (!layout) return null;
-	const widest = widestLine(ctx, layout);
+	const widest = layout.widest;
 	const box = {
 		x: blockLeft(layout, widest) - layout.strokeWidth,
 		y: layout.firstY - layout.lineHeight / 2 - layout.strokeWidth,
@@ -386,10 +430,32 @@ function moveSignature(
 /** Break on explicit newlines first, then wrap each part to `maxWidth`. */
 function wrapLines(
 	ctx: CanvasRenderingContext2D,
+	fontKey: string,
 	text: string,
 	maxWidth: number,
-): string[] {
-	return wrapText(text, maxWidth, (s) => ctx.measureText(s).width);
+): WrappedBlock {
+	const key = `${fontKey}\0${maxWidth}\0${text}`;
+	const cached = wrapCache.get(key);
+	if (cached) {
+		wrapCache.delete(key);
+		wrapCache.set(key, cached);
+		return cached;
+	}
+	const lines = wrapText(text, maxWidth, (s) => ctx.measureText(s).width);
+	const widths = new Array<number>(lines.length);
+	let widest = 0;
+	for (let i = 0; i < lines.length; i++) {
+		const w = ctx.measureText(lines[i]).width;
+		widths[i] = w;
+		if (w > widest) widest = w;
+	}
+	const block: WrappedBlock = { lines, widths, widest };
+	if (wrapCache.size >= MAX_WRAP_CACHE) {
+		const oldest = wrapCache.keys().next().value;
+		if (oldest !== undefined) wrapCache.delete(oldest);
+	}
+	wrapCache.set(key, block);
+	return block;
 }
 
 const wordSegmenter =
