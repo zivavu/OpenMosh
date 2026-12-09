@@ -2,9 +2,8 @@ import {
 	identity,
 	invert,
 	multiply,
+	multiplyInto,
 	rotationAxis,
-	scaling,
-	translation,
 	type Mat4,
 } from "./mat4";
 import { MeshBuilder, type Mesh, type Rig } from "./mesh";
@@ -24,6 +23,11 @@ const ARRAY_WIDTH: Record<string, number> = { d: 8, l: 8, f: 4, i: 4, b: 1 };
 /** Largest array a model may unpack: far past any real mesh. */
 const MAX_ARRAY_BYTES = 512 * 1024 * 1024;
 
+const utf8 = new TextDecoder();
+const IDENTITY = new Float32Array([
+	1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+]);
+
 /** Binary FBX: meshes with their skin, materials, an embedded texture and the
  * first animation stack. ASCII FBX and textures kept in separate files aren't read. */
 export async function parseFbx(bytes: Uint8Array): Promise<Mesh | null> {
@@ -32,7 +36,7 @@ export async function parseFbx(bytes: Uint8Array): Promise<Mesh | null> {
 }
 
 export async function readTree(bytes: Uint8Array): Promise<FbxNode | null> {
-	const head = new TextDecoder().decode(bytes.subarray(0, MAGIC.length));
+	const head = utf8.decode(bytes.subarray(0, MAGIC.length));
 	if (head !== MAGIC) return null;
 	const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	const version = dv.getUint32(23, true);
@@ -61,22 +65,41 @@ export async function readTree(bytes: Uint8Array): Promise<FbxNode | null> {
 				throw new Error("FBX array larger than its data");
 			const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
 			switch (type) {
-				case "d":
-					return Float64Array.from({ length: count }, (_, i) =>
-						view.getFloat64(i * 8, true),
-					);
-				case "f":
-					return Float32Array.from({ length: count }, (_, i) =>
-						view.getFloat32(i * 4, true),
-					);
-				case "l":
-					return Array.from({ length: count }, (_, i) =>
-						Number(view.getBigInt64(i * 8, true)),
-					);
-				case "i":
-					return Int32Array.from({ length: count }, (_, i) =>
-						view.getInt32(i * 4, true),
-					);
+				case "d": {
+					const out = new Float64Array(count);
+					if ((data.byteOffset & 7) === 0) {
+						out.set(new Float64Array(data.buffer, data.byteOffset, count));
+					} else {
+						for (let i = 0; i < count; i++)
+							out[i] = view.getFloat64(i * 8, true);
+					}
+					return out;
+				}
+				case "f": {
+					const out = new Float32Array(count);
+					if ((data.byteOffset & 3) === 0) {
+						out.set(new Float32Array(data.buffer, data.byteOffset, count));
+					} else {
+						for (let i = 0; i < count; i++)
+							out[i] = view.getFloat32(i * 4, true);
+					}
+					return out;
+				}
+				case "l": {
+					const out = new Array<number>(count);
+					for (let i = 0; i < count; i++)
+						out[i] = Number(view.getBigInt64(i * 8, true));
+					return out;
+				}
+				case "i": {
+					const out = new Int32Array(count);
+					if ((data.byteOffset & 3) === 0) {
+						out.set(new Int32Array(data.buffer, data.byteOffset, count));
+					} else {
+						for (let i = 0; i < count; i++) out[i] = view.getInt32(i * 4, true);
+					}
+					return out;
+				}
 				default:
 					return data.slice(0, count);
 			}
@@ -120,9 +143,7 @@ export async function readTree(bytes: Uint8Array): Promise<FbxNode | null> {
 					break;
 				case "S": {
 					const len = dv.getUint32(pos, true);
-					props[i] = new TextDecoder().decode(
-						bytes.subarray(pos + 4, pos + 4 + len),
-					);
+					props[i] = utf8.decode(bytes.subarray(pos + 4, pos + 4 + len));
 					pos += 4 + len;
 					break;
 				}
@@ -158,9 +179,7 @@ export async function readTree(bytes: Uint8Array): Promise<FbxNode | null> {
 		// An end at or before the start would send the walk back over the same bytes forever.
 		if (end <= start) throw new Error("bad FBX node offset");
 		pos += headerSize;
-		const name = new TextDecoder().decode(
-			bytes.subarray(pos, pos + nameLength),
-		);
+		const name = utf8.decode(bytes.subarray(pos, pos + nameLength));
 		pos += nameLength;
 		const props = readProps(count);
 		const children: FbxNode[] = [];
@@ -243,15 +262,56 @@ interface Curve {
 	values: ArrayLike<number>;
 }
 
-const ROTATION_ORDERS = ["XYZ", "XZY", "YZX", "YXZ", "ZXY", "ZYX"];
+const ROTATION_ORDERS: readonly [0 | 1 | 2, 0 | 1 | 2, 0 | 1 | 2][] = [
+	[0, 1, 2],
+	[0, 2, 1],
+	[1, 2, 0],
+	[1, 0, 2],
+	[2, 0, 1],
+	[2, 1, 0],
+];
+
+const DEG_TO_RAD = Math.PI / 180;
+const eulerTmpA = new Float32Array(16);
+const eulerTmpB = new Float32Array(16);
+
+function writeAxisRot(axis: 0 | 1 | 2, angle: number, out: Float32Array): void {
+	const c = Math.cos(angle);
+	const s = Math.sin(angle);
+	out.set(IDENTITY);
+	const i = axis === 0 ? 1 : axis === 1 ? 2 : 0;
+	const j = axis === 0 ? 2 : axis === 1 ? 0 : 1;
+	out[i * 4 + i] = c;
+	out[i * 4 + j] = s;
+	out[j * 4 + i] = -s;
+	out[j * 4 + j] = c;
+}
+
+function eulerMatrixInto(
+	rx: number,
+	ry: number,
+	rz: number,
+	order: number,
+	out: Float32Array,
+): void {
+	const axes = ROTATION_ORDERS[order] ?? ROTATION_ORDERS[0];
+	const a0 = axes[0];
+	const a1 = axes[1];
+	const a2 = axes[2];
+	const d0 = a0 === 0 ? rx : a0 === 1 ? ry : rz;
+	const d1 = a1 === 0 ? rx : a1 === 1 ? ry : rz;
+	const d2 = a2 === 0 ? rx : a2 === 1 ? ry : rz;
+	writeAxisRot(a0, d0 * DEG_TO_RAD, out);
+	writeAxisRot(a1, d1 * DEG_TO_RAD, eulerTmpA);
+	multiplyInto(eulerTmpA, out, eulerTmpB);
+	writeAxisRot(a2, d2 * DEG_TO_RAD, eulerTmpA);
+	multiplyInto(eulerTmpA, eulerTmpB, out);
+}
 
 function eulerMatrix(degrees: number[], order: number): Mat4 {
-	let m = identity();
-	for (const letter of ROTATION_ORDERS[order] ?? "XYZ") {
-		const axis = "XYZ".indexOf(letter) as 0 | 1 | 2;
-		m = multiply(rotationAxis(axis, (degrees[axis] * Math.PI) / 180), m);
-	}
-	return m;
+	const out = new Float32Array(16);
+	eulerMatrixInto(degrees[0], degrees[1], degrees[2], order, out);
+	return Array.from(out);
 }
 
 function build(root: FbxNode): Mesh | null {
@@ -330,74 +390,147 @@ function build(root: FbxNode): Mesh | null {
 	const duration = stop > start ? stop - start : 0;
 	if (!Number.isFinite(start)) start = 0;
 
-	const rest = new Map<
-		number,
-		{ values: Record<string, number[]>; order: number }
-	>();
-	for (const m of models) {
+	// Dense model table with precomputed PreRotation and invert(PostRotation).
+	const modelCount = order.length;
+	const indexOfModel = new Map<number, number>();
+	for (let i = 0; i < modelCount; i++) indexOfModel.set(order[i], i);
+	const parentIdx = new Int32Array(modelCount);
+	const modelNodeById = new Map<number, FbxNode>();
+	for (const m of models) modelNodeById.set(m.id, m.node);
+
+	interface ModelPoseData {
+		tx: number;
+		ty: number;
+		tz: number;
+		rx: number;
+		ry: number;
+		rz: number;
+		sx: number;
+		sy: number;
+		sz: number;
+		order: number;
+		preMat: Float32Array;
+		postInvMat: Float32Array;
+		tCurves: (Curve | null)[] | undefined;
+		rCurves: (Curve | null)[] | undefined;
+		sCurves: (Curve | null)[] | undefined;
+	}
+	const poseData: ModelPoseData[] = new Array(modelCount);
+	for (let i = 0; i < modelCount; i++) {
+		const id = order[i];
+		const p = parentModel.get(id);
+		parentIdx[i] =
+			p !== null && p !== undefined ? (indexOfModel.get(p) ?? -1) : -1;
+		const node = modelNodeById.get(id)!;
 		const get = (name: string, fallback: number[]) =>
-			property(m.node, name) ?? fallback;
-		rest.set(m.id, {
-			values: {
-				"Lcl Translation": get("Lcl Translation", [0, 0, 0]),
-				"Lcl Rotation": get("Lcl Rotation", [0, 0, 0]),
-				"Lcl Scaling": get("Lcl Scaling", [1, 1, 1]),
-				PreRotation: get("PreRotation", [0, 0, 0]),
-				PostRotation: get("PostRotation", [0, 0, 0]),
-			},
-			order: get("RotationOrder", [0])[0] ?? 0,
-		});
+			property(node, name) ?? fallback;
+		const lclT = get("Lcl Translation", [0, 0, 0]);
+		const lclR = get("Lcl Rotation", [0, 0, 0]);
+		const lclS = get("Lcl Scaling", [1, 1, 1]);
+		const preR = get("PreRotation", [0, 0, 0]);
+		const postR = get("PostRotation", [0, 0, 0]);
+		const rotOrder = get("RotationOrder", [0])[0] ?? 0;
+		const perModel = curves.get(id);
+		poseData[i] = {
+			tx: lclT[0],
+			ty: lclT[1],
+			tz: lclT[2],
+			rx: lclR[0],
+			ry: lclR[1],
+			rz: lclR[2],
+			sx: lclS[0],
+			sy: lclS[1],
+			sz: lclS[2],
+			order: rotOrder,
+			preMat: Float32Array.from(eulerMatrix(preR, rotOrder)),
+			postInvMat: Float32Array.from(invert(eulerMatrix(postR, rotOrder))),
+			tCurves: perModel?.get("Lcl Translation"),
+			rCurves: perModel?.get("Lcl Rotation"),
+			sCurves: perModel?.get("Lcl Scaling"),
+		};
 	}
 
 	const upAxis = globalSetting(root, "UpAxis") ?? 1;
-	const upFix = upAxis === 2 ? rotationAxis(0, -Math.PI / 2) : identity();
+	const upFix = Float32Array.from(
+		upAxis === 2 ? rotationAxis(0, -Math.PI / 2) : identity(),
+	);
 
-	const worldAt = (time: number, animated = true): Map<number, Mat4> => {
+	// Scratch matrices reused on every pose() call.
+	const worldMat = new Float32Array(modelCount * 16);
+	const matT = new Float32Array(16);
+	const matR = new Float32Array(16);
+	const matS = new Float32Array(16);
+	const matTP = new Float32Array(16);
+	const matRP = new Float32Array(16);
+	const matTPRP = new Float32Array(16);
+	const matLocal = new Float32Array(16);
+
+	const computeWorld = (time: number, animated = true): void => {
 		const t = start + time;
-		const world = new Map<number, Mat4>();
-		for (const id of order) {
-			const r = rest.get(id)!;
-			const values: Record<string, number[]> = {};
-			for (const prop of ["Lcl Translation", "Lcl Rotation", "Lcl Scaling"]) {
-				const v = r.values[prop].slice();
-				const axes = animated ? curves.get(id)?.get(prop) : undefined;
-				axes?.forEach((curve, axis) => {
-					if (curve && curve.times.length) v[axis] = sampleCurve(curve, t);
-				});
-				values[prop] = v;
+		for (let i = 0; i < modelCount; i++) {
+			const d = poseData[i];
+			let tx = d.tx,
+				ty = d.ty,
+				tz = d.tz;
+			let rx = d.rx,
+				ry = d.ry,
+				rz = d.rz;
+			let sx = d.sx,
+				sy = d.sy,
+				sz = d.sz;
+			if (animated) {
+				const tc = d.tCurves;
+				if (tc) {
+					if (tc[0]?.times.length) tx = sampleCurve(tc[0], t);
+					if (tc[1]?.times.length) ty = sampleCurve(tc[1], t);
+					if (tc[2]?.times.length) tz = sampleCurve(tc[2], t);
+				}
+				const rc = d.rCurves;
+				if (rc) {
+					if (rc[0]?.times.length) rx = sampleCurve(rc[0], t);
+					if (rc[1]?.times.length) ry = sampleCurve(rc[1], t);
+					if (rc[2]?.times.length) rz = sampleCurve(rc[2], t);
+				}
+				const sc = d.sCurves;
+				if (sc) {
+					if (sc[0]?.times.length) sx = sampleCurve(sc[0], t);
+					if (sc[1]?.times.length) sy = sampleCurve(sc[1], t);
+					if (sc[2]?.times.length) sz = sampleCurve(sc[2], t);
+				}
 			}
-			const local = multiply(
-				multiply(
-					multiply(
-						translation(
-							...(values["Lcl Translation"] as [number, number, number]),
-						),
-						eulerMatrix(r.values.PreRotation, r.order),
-					),
-					multiply(
-						eulerMatrix(values["Lcl Rotation"], r.order),
-						invert(eulerMatrix(r.values.PostRotation, r.order)),
-					),
-				),
-				scaling(...(values["Lcl Scaling"] as [number, number, number])),
-			);
-			const p = parentModel.get(id);
-			world.set(
-				id,
-				p === null || p === undefined ? local : multiply(world.get(p)!, local),
-			);
+			matT.set(IDENTITY);
+			matT[12] = tx;
+			matT[13] = ty;
+			matT[14] = tz;
+			multiplyInto(matT, d.preMat, matTP);
+			eulerMatrixInto(rx, ry, rz, d.order, matR);
+			multiplyInto(matR, d.postInvMat, matRP);
+			multiplyInto(matTP, matRP, matTPRP);
+			matS.set(IDENTITY);
+			matS[0] = sx;
+			matS[5] = sy;
+			matS[10] = sz;
+			multiplyInto(matTPRP, matS, matLocal);
+			const p = parentIdx[i];
+			const wOff = i * 16;
+			if (p < 0) {
+				worldMat.set(matLocal, wOff);
+			} else {
+				multiplyInto(worldMat, matLocal, worldMat, wOff, p * 16, 0);
+			}
 		}
-		return world;
 	};
 
-	const restWorld = worldAt(0, false);
-	const bones: { model: number; bind: Mat4 }[] = [];
+	computeWorld(0, false);
+	const restWorld = new Float32Array(worldMat);
+
+	const bones: { modelIdx: number; bind: Mat4 }[] = [];
 	const boneOf = new Map<string, number>();
 	const boneFor = (model: number, bind: Mat4, key: string) => {
 		let slot = boneOf.get(key);
 		if (slot === undefined) {
 			slot = bones.length;
-			bones.push({ model, bind });
+			bones.push({ modelIdx: indexOfModel.get(model) ?? -1, bind });
 			boneOf.set(key, slot);
 		}
 		return slot;
@@ -409,6 +542,11 @@ function build(root: FbxNode): Mesh | null {
 	const layerOf = new Map<number, number>();
 
 	for (const meshModel of models) {
+		const meshIdx = indexOfModel.get(meshModel.id);
+		const meshRestWorld =
+			meshIdx !== undefined
+				? restWorld.subarray(meshIdx * 16, meshIdx * 16 + 16)
+				: IDENTITY;
 		for (const { object: geometry } of childrenOfType(
 			meshModel.id,
 			"Geometry",
@@ -432,7 +570,7 @@ function build(root: FbxNode): Mesh | null {
 					const link = numbers(cluster.node, "TransformLink");
 					const bind = multiply(
 						invert(link.length === 16 ? Array.from(link) : identity()),
-						restWorld.get(meshModel.id) ?? identity(),
+						meshRestWorld,
 					);
 					const slot = boneFor(
 						bone.child,
@@ -548,23 +686,35 @@ function build(root: FbxNode): Mesh | null {
 	}
 	if (bones.length === 0) return null;
 
+	const boneCount = bones.length;
+	const boneModelIdx = new Int32Array(boneCount);
+	const boneBind = new Float32Array(boneCount * 16);
+	for (let b = 0; b < boneCount; b++) {
+		boneModelIdx[b] = bones[b].modelIdx;
+		boneBind.set(bones[b].bind, b * 16);
+	}
+	const boneTmp = new Float32Array(16);
+
 	const rig: Rig = {
-		bones: bones.length,
+		bones: boneCount,
 		// Only the first animation stack is read.
 		animations: duration > 0 ? [{ name: "Animation", duration }] : [],
 		pose(time, out) {
 			const t = duration > 0 ? ((time % duration) + duration) % duration : 0;
-			const world = worldAt(t);
-			bones.forEach((bone, b) => {
-				const m = multiply(
-					upFix,
-					multiply(world.get(bone.model) ?? identity(), bone.bind),
-				);
-				for (let i = 0; i < 16; i++) out[b * 16 + i] = m[i];
-			});
+			computeWorld(t, true);
+			for (let b = 0; b < boneCount; b++) {
+				const mIdx = boneModelIdx[b];
+				const bOff = b * 16;
+				if (mIdx >= 0) {
+					multiplyInto(worldMat, boneBind, boneTmp, 0, mIdx * 16, bOff);
+				} else {
+					multiplyInto(IDENTITY, boneBind, boneTmp, 0, 0, bOff);
+				}
+				multiplyInto(upFix, boneTmp, out, bOff, 0, 0);
+			}
 		},
 	};
-	const mesh = builder.buildSkinned(rig);
+	const mesh = builder.buildSkinned(rig, false);
 	if (!mesh) return null;
 	mesh.images = images;
 	if (images.length === 0) mesh.uvs = null;

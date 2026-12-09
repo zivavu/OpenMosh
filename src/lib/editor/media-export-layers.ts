@@ -22,6 +22,8 @@ export async function createMediaExportLayers(
 	/** The output's longer side: a bounce holds a chunk of frames at once, and frames
 	 * bigger than the output only cost memory. */
 	reverseMaxSide = Infinity,
+	/** Optional lookup for already-parsed 3D meshes, avoiding a second parse on export. */
+	meshOf?: (id: string) => Mesh | undefined,
 ): Promise<MediaExportLayers> {
 	const byId = new Map(sources.map((s) => [s.id, s]));
 
@@ -55,6 +57,11 @@ export async function createMediaExportLayers(
 				}
 				if (src.kind === "model") {
 					if (meshes.has(src.id)) return;
+					const cached = meshOf?.(src.id);
+					if (cached) {
+						meshes.set(src.id, cached);
+						return;
+					}
 					const { parseMesh } = await import("../mesh");
 					const mesh = await parseMesh(src.file);
 					if (mesh) meshes.set(src.id, mesh);

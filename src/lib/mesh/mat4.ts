@@ -5,28 +5,70 @@ export function identity(): Mat4 {
 	return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 }
 
+/** Write `a * b` (b acts first) into `out` at `outOff`. Safe when `out === b`. */
+export function multiplyInto(
+	a: ArrayLike<number>,
+	b: ArrayLike<number>,
+	out: Float32Array | number[],
+	outOff = 0,
+	aOff = 0,
+	bOff = 0,
+): void {
+	const a0 = a[aOff],
+		a1 = a[aOff + 1],
+		a2 = a[aOff + 2],
+		a3 = a[aOff + 3];
+	const a4 = a[aOff + 4],
+		a5 = a[aOff + 5],
+		a6 = a[aOff + 6],
+		a7 = a[aOff + 7];
+	const a8 = a[aOff + 8],
+		a9 = a[aOff + 9],
+		a10 = a[aOff + 10],
+		a11 = a[aOff + 11];
+	const a12 = a[aOff + 12],
+		a13 = a[aOff + 13],
+		a14 = a[aOff + 14],
+		a15 = a[aOff + 15];
+	for (let c = 0; c < 4; c++) {
+		const bi = bOff + c * 4;
+		const oi = outOff + c * 4;
+		const b0 = b[bi],
+			b1 = b[bi + 1],
+			b2 = b[bi + 2],
+			b3 = b[bi + 3];
+		out[oi] = a0 * b0 + a4 * b1 + a8 * b2 + a12 * b3;
+		out[oi + 1] = a1 * b0 + a5 * b1 + a9 * b2 + a13 * b3;
+		out[oi + 2] = a2 * b0 + a6 * b1 + a10 * b2 + a14 * b3;
+		out[oi + 3] = a3 * b0 + a7 * b1 + a11 * b2 + a15 * b3;
+	}
+}
+
 /** a * b: b acts first. */
 export function multiply(a: ArrayLike<number>, b: ArrayLike<number>): Mat4 {
 	const out = new Array<number>(16);
-	for (let c = 0; c < 4; c++) {
-		for (let r = 0; r < 4; r++) {
-			out[c * 4 + r] =
-				a[r] * b[c * 4] +
-				a[4 + r] * b[c * 4 + 1] +
-				a[8 + r] * b[c * 4 + 2] +
-				a[12 + r] * b[c * 4 + 3];
-		}
-	}
+	multiplyInto(a, b, out);
 	return out;
 }
 
-/** Translation, unit quaternion (x, y, z, w) and scale, applied scale first. */
-export function compose(
+/** Write TRS (scale first) into `out` at `outOff`. */
+export function composeInto(
 	t: ArrayLike<number>,
 	q: ArrayLike<number>,
 	s: ArrayLike<number>,
-): Mat4 {
-	const [x, y, z, w] = [q[0], q[1], q[2], q[3]];
+	out: Float32Array | number[],
+	outOff = 0,
+	tOff = 0,
+	qOff = 0,
+	sOff = 0,
+): void {
+	const x = q[qOff];
+	const y = q[qOff + 1];
+	const z = q[qOff + 2];
+	const w = q[qOff + 3];
+	const sx = s[sOff];
+	const sy = s[sOff + 1];
+	const sz = s[sOff + 2];
 	const xx = x * x;
 	const yy = y * y;
 	const zz = z * z;
@@ -36,24 +78,33 @@ export function compose(
 	const wx = w * x;
 	const wy = w * y;
 	const wz = w * z;
-	return [
-		(1 - 2 * (yy + zz)) * s[0],
-		2 * (xy + wz) * s[0],
-		2 * (xz - wy) * s[0],
-		0,
-		2 * (xy - wz) * s[1],
-		(1 - 2 * (xx + zz)) * s[1],
-		2 * (yz + wx) * s[1],
-		0,
-		2 * (xz + wy) * s[2],
-		2 * (yz - wx) * s[2],
-		(1 - 2 * (xx + yy)) * s[2],
-		0,
-		t[0],
-		t[1],
-		t[2],
-		1,
-	];
+	out[outOff] = (1 - 2 * (yy + zz)) * sx;
+	out[outOff + 1] = 2 * (xy + wz) * sx;
+	out[outOff + 2] = 2 * (xz - wy) * sx;
+	out[outOff + 3] = 0;
+	out[outOff + 4] = 2 * (xy - wz) * sy;
+	out[outOff + 5] = (1 - 2 * (xx + zz)) * sy;
+	out[outOff + 6] = 2 * (yz + wx) * sy;
+	out[outOff + 7] = 0;
+	out[outOff + 8] = 2 * (xz + wy) * sz;
+	out[outOff + 9] = 2 * (yz - wx) * sz;
+	out[outOff + 10] = (1 - 2 * (xx + yy)) * sz;
+	out[outOff + 11] = 0;
+	out[outOff + 12] = t[tOff];
+	out[outOff + 13] = t[tOff + 1];
+	out[outOff + 14] = t[tOff + 2];
+	out[outOff + 15] = 1;
+}
+
+/** Translation, unit quaternion (x, y, z, w) and scale, applied scale first. */
+export function compose(
+	t: ArrayLike<number>,
+	q: ArrayLike<number>,
+	s: ArrayLike<number>,
+): Mat4 {
+	const out = new Array<number>(16);
+	composeInto(t, q, s, out);
+	return out;
 }
 
 export function translation(x: number, y: number, z: number): Mat4 {
@@ -77,11 +128,8 @@ export function rotationAxis(axis: 0 | 1 | 2, angle: number): Mat4 {
 	const c = Math.cos(angle);
 	const s = Math.sin(angle);
 	const m = identity();
-	const [i, j] = [
-		[1, 2],
-		[2, 0],
-		[0, 1],
-	][axis];
+	const i = axis === 0 ? 1 : axis === 1 ? 2 : 0;
+	const j = axis === 0 ? 2 : axis === 1 ? 0 : 1;
 	m[i * 4 + i] = c;
 	m[i * 4 + j] = s;
 	m[j * 4 + i] = -s;
@@ -101,11 +149,12 @@ export function invert(m: ArrayLike<number>): Mat4 {
 		if (Math.abs(a[col * 4 + pivot]) < 1e-14) return identity();
 		if (pivot !== col) {
 			for (let k = 0; k < 4; k++) {
-				[a[k * 4 + col], a[k * 4 + pivot]] = [a[k * 4 + pivot], a[k * 4 + col]];
-				[inv[k * 4 + col], inv[k * 4 + pivot]] = [
-					inv[k * 4 + pivot],
-					inv[k * 4 + col],
-				];
+				const tc = a[k * 4 + col];
+				a[k * 4 + col] = a[k * 4 + pivot];
+				a[k * 4 + pivot] = tc;
+				const ic = inv[k * 4 + col];
+				inv[k * 4 + col] = inv[k * 4 + pivot];
+				inv[k * 4 + pivot] = ic;
 			}
 		}
 		const d = a[col * 4 + col];
@@ -126,13 +175,25 @@ export function invert(m: ArrayLike<number>): Mat4 {
 	return inv;
 }
 
-/** Spherical interpolation between unit quaternions. */
-export function slerp(
+/** Spherical interpolation between unit quaternions, written into `out` at `outOff`. */
+export function slerpInto(
 	a: ArrayLike<number>,
+	aOff: number,
 	b: ArrayLike<number>,
+	bOff: number,
 	t: number,
-): number[] {
-	let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+	out: Float32Array | number[],
+	outOff = 0,
+): void {
+	const a0 = a[aOff],
+		a1 = a[aOff + 1],
+		a2 = a[aOff + 2],
+		a3 = a[aOff + 3];
+	const b0 = b[bOff],
+		b1 = b[bOff + 1],
+		b2 = b[bOff + 2],
+		b3 = b[bOff + 3];
+	let dot = a0 * b0 + a1 * b1 + a2 * b2 + a3 * b3;
 	const sign = dot < 0 ? -1 : 1;
 	dot *= sign;
 	let wa = 1 - t;
@@ -143,7 +204,25 @@ export function slerp(
 		wa = Math.sin((1 - t) * theta) / sin;
 		wb = Math.sin(t * theta) / sin;
 	}
-	const q = [0, 1, 2, 3].map((i) => wa * a[i] + wb * sign * b[i]);
-	const len = Math.hypot(q[0], q[1], q[2], q[3]) || 1;
-	return q.map((c) => c / len);
+	const s = wb * sign;
+	const q0 = wa * a0 + s * b0;
+	const q1 = wa * a1 + s * b1;
+	const q2 = wa * a2 + s * b2;
+	const q3 = wa * a3 + s * b3;
+	const len = Math.sqrt(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) || 1;
+	out[outOff] = q0 / len;
+	out[outOff + 1] = q1 / len;
+	out[outOff + 2] = q2 / len;
+	out[outOff + 3] = q3 / len;
+}
+
+/** Spherical interpolation between unit quaternions. */
+export function slerp(
+	a: ArrayLike<number>,
+	b: ArrayLike<number>,
+	t: number,
+): number[] {
+	const out = new Array<number>(4);
+	slerpInto(a, 0, b, 0, t, out, 0);
+	return out;
 }

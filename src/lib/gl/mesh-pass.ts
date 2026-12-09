@@ -118,12 +118,22 @@ interface GpuMesh {
 	dot: number;
 	extent: [number, number, number];
 	texture: WebGLTexture | null;
-	skin: { skin: Skin; bones: WebGLTexture; matrices: Float32Array } | null;
+	skin: {
+		skin: Skin;
+		bones: WebGLTexture;
+		boneW: number;
+		boneH: number;
+		matrices: Float32Array;
+		lastTime: number;
+		lastAnim: number;
+	} | null;
 	morph: {
 		morph: Morph;
 		deltas: WebGLTexture;
 		weights: WebGLTexture;
 		values: Float32Array;
+		lastTime: number;
+		lastAnim: number;
 	} | null;
 }
 
@@ -154,6 +164,12 @@ export class MeshPass {
 
 	has(id: string): boolean {
 		return this.#meshes.has(id);
+	}
+
+	/** Whether this mesh's pose or morph weights vary with time. */
+	isAnimated(id: string): boolean {
+		const mesh = this.#meshes.get(id);
+		return !!(mesh?.skin?.skin.animations.length || mesh?.morph);
 	}
 
 	/** The uploaded model's `Mesh.extent`; null before it's uploaded. */
@@ -203,6 +219,8 @@ export class MeshPass {
 			buffers.push(layout);
 		}
 		gl.bindVertexArray(null);
+		const boneW = skin ? Math.min(skin.bones, BONE_ROW) * 4 : 0;
+		const boneH = skin ? Math.ceil(skin.bones / BONE_ROW) : 0;
 		this.#meshes.set(id, {
 			vao,
 			buffers,
@@ -213,21 +231,27 @@ export class MeshPass {
 			skin: skin
 				? {
 						skin,
-						bones: this.#boneTexture(),
+						bones: this.#boneTexture(boneW, boneH),
+						boneW,
+						boneH,
 						// Whole rows: the upload reads the texture's full width on every row.
 						matrices: new Float32Array(
 							(skin.bones > BONE_ROW
 								? Math.ceil(skin.bones / BONE_ROW) * BONE_ROW
 								: skin.bones) * 16,
 						),
+						lastTime: NaN,
+						lastAnim: -1,
 					}
 				: null,
 			morph: morph
 				? {
 						morph,
 						deltas: this.#deltaTexture(morph.deltas),
-						weights: this.#floatTexture(MORPH_WEIGHT_UNIT),
+						weights: this.#weightTexture(morph.slots),
 						values: new Float32Array(morph.slots),
+						lastTime: NaN,
+						lastAnim: -1,
 					}
 				: null,
 		});
@@ -312,14 +336,44 @@ export class MeshPass {
 		return tex;
 	}
 
+	/** Preallocated weight row updated via texSubImage2D when weights change. */
+	#weightTexture(slots: number): WebGLTexture {
+		const gl = this.#gl;
+		const tex = this.#floatTexture(MORPH_WEIGHT_UNIT);
+		gl.texImage2D(
+			gl.TEXTURE_2D,
+			0,
+			gl.R32F,
+			slots,
+			1,
+			0,
+			gl.RED,
+			gl.FLOAT,
+			null,
+		);
+		gl.activeTexture(gl.TEXTURE0);
+		return tex;
+	}
+
 	/** A bone's matrix is four RGBA32F texels, read with texelFetch: no filtering. */
-	#boneTexture(): WebGLTexture {
+	#boneTexture(width: number, height: number): WebGLTexture {
 		const gl = this.#gl;
 		const tex = gl.createTexture()!;
 		gl.activeTexture(gl.TEXTURE0 + BONE_UNIT);
 		gl.bindTexture(gl.TEXTURE_2D, tex);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+		gl.texImage2D(
+			gl.TEXTURE_2D,
+			0,
+			gl.RGBA32F,
+			width,
+			height,
+			0,
+			gl.RGBA,
+			gl.FLOAT,
+			null,
+		);
 		gl.activeTexture(gl.TEXTURE0);
 		return tex;
 	}
@@ -395,40 +449,51 @@ export class MeshPass {
 			(mesh.dot * camera.radius * camera.focal * h) / (2 * half.y),
 		);
 		if (mesh.skin) {
-			const { skin, bones, matrices } = mesh.skin;
-			skin.pose(time, matrices, animation);
+			const s = mesh.skin;
+			const poseTime = s.skin.animations.length > 0 ? time : 0;
+			const poseAnim = animation ?? 0;
 			gl.activeTexture(gl.TEXTURE0 + BONE_UNIT);
-			gl.bindTexture(gl.TEXTURE_2D, bones);
-			gl.texImage2D(
-				gl.TEXTURE_2D,
-				0,
-				gl.RGBA32F,
-				Math.min(skin.bones, BONE_ROW) * 4,
-				Math.ceil(skin.bones / BONE_ROW),
-				0,
-				gl.RGBA,
-				gl.FLOAT,
-				matrices,
-			);
+			gl.bindTexture(gl.TEXTURE_2D, s.bones);
+			if (poseTime !== s.lastTime || poseAnim !== s.lastAnim) {
+				s.skin.pose(poseTime, s.matrices, poseAnim);
+				gl.texSubImage2D(
+					gl.TEXTURE_2D,
+					0,
+					0,
+					0,
+					s.boneW,
+					s.boneH,
+					gl.RGBA,
+					gl.FLOAT,
+					s.matrices,
+				);
+				s.lastTime = poseTime;
+				s.lastAnim = poseAnim;
+			}
 		}
 		if (mesh.morph) {
-			const { morph, deltas, weights, values } = mesh.morph;
-			morph.weights(time, values, animation);
+			const m = mesh.morph;
+			const morphAnim = animation ?? 0;
 			gl.activeTexture(gl.TEXTURE0 + MORPH_DELTA_UNIT);
-			gl.bindTexture(gl.TEXTURE_2D, deltas);
+			gl.bindTexture(gl.TEXTURE_2D, m.deltas);
 			gl.activeTexture(gl.TEXTURE0 + MORPH_WEIGHT_UNIT);
-			gl.bindTexture(gl.TEXTURE_2D, weights);
-			gl.texImage2D(
-				gl.TEXTURE_2D,
-				0,
-				gl.R32F,
-				values.length,
-				1,
-				0,
-				gl.RED,
-				gl.FLOAT,
-				values,
-			);
+			gl.bindTexture(gl.TEXTURE_2D, m.weights);
+			if (time !== m.lastTime || morphAnim !== m.lastAnim) {
+				m.morph.weights(time, m.values, morphAnim);
+				gl.texSubImage2D(
+					gl.TEXTURE_2D,
+					0,
+					0,
+					0,
+					m.values.length,
+					1,
+					gl.RED,
+					gl.FLOAT,
+					m.values,
+				);
+				m.lastTime = time;
+				m.lastAnim = morphAnim;
+			}
 		}
 		if (mesh.texture) {
 			gl.activeTexture(gl.TEXTURE0 + TEXTURE_UNIT);

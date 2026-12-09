@@ -571,6 +571,8 @@ export class GlRenderer {
 	private frameStage: { tex: WebGLTexture; w: number; h: number } | null = null;
 	/** Lanes showing a 3D model, and which one; their texture is redrawn every frame. */
 	private modelLayers = new Map<string, string>();
+	/** Last drawn pose/camera key per model layer, to skip redundant redraws. */
+	private modelDrawKeys = new Map<string, string>();
 	/** A model lane's box in frame pixels, before the lane's scale; set as it draws. */
 	private modelBoxes = new Map<
 		string,
@@ -1431,7 +1433,10 @@ export class GlRenderer {
 		this.leaveGenerator(key);
 		const prev = this.modelLayers.get(key);
 		this.modelLayers.set(key, sourceId);
-		if (prev && prev !== sourceId) this.releaseMesh(prev);
+		if (prev !== sourceId) {
+			this.modelDrawKeys.delete(key);
+			if (prev) this.releaseMesh(prev);
+		}
 		this.meshPass.upload(sourceId, mesh);
 		// Sized on first draw, to the frame.
 		this.layerEntry(key);
@@ -1567,6 +1572,7 @@ export class GlRenderer {
 		const model = this.modelLayers.get(key);
 		if (!model) return;
 		this.modelLayers.delete(key);
+		this.modelDrawKeys.delete(key);
 		this.modelBoxes.delete(key);
 		this.releaseMesh(model);
 	}
@@ -3458,11 +3464,25 @@ export class GlRenderer {
 			(MODEL_MAX_TEXTURE * Math.max(this.imgW, this.imgH)) /
 				Math.max(boxW, boxH),
 		);
-		const entry = this.sizedLayer(
-			side.key,
-			Math.max(1, Math.round(boxW * cap)),
-			Math.max(1, Math.round(boxH * cap)),
-		);
+		const w = Math.max(1, Math.round(boxW * cap));
+		const h = Math.max(1, Math.round(boxH * cap));
+		const halfX = boxW / 2 / unit;
+		const halfY = boxH / 2 / unit;
+		const animated = this.meshPass.isAnimated(sourceId);
+		const animTime = animated ? side.sourceTime : 0;
+		const animIdx = animated ? (side.animation ?? 0) : 0;
+		const r = camera.rotation;
+		const drawKey = `${sourceId}|${w}|${h}|${halfX}|${halfY}|${r[0]},${r[1]},${r[2]},${r[3]},${r[4]},${r[5]},${r[6]},${r[7]},${r[8]}|${camera.radius}|${camera.distance}|${camera.focal}|${animTime}|${animIdx}`;
+		const held = this.mediaLayerTextures.get(side.key);
+		if (
+			held &&
+			held.w === w &&
+			held.h === h &&
+			this.modelDrawKeys.get(side.key) === drawKey
+		) {
+			return true;
+		}
+		const entry = this.sizedLayer(side.key, w, h);
 		if (!entry) return false;
 		const drawn = this.meshPass.draw(
 			sourceId,
@@ -3470,11 +3490,13 @@ export class GlRenderer {
 			entry.w,
 			entry.h,
 			camera,
-			{ x: boxW / 2 / unit, y: boxH / 2 / unit },
+			{ x: halfX, y: halfY },
 			side.sourceTime,
 			side.animation,
 		);
 		this.gl.bindVertexArray(this.quadVAO);
+		if (drawn) this.modelDrawKeys.set(side.key, drawKey);
+		else this.modelDrawKeys.delete(side.key);
 		return drawn;
 	}
 
@@ -3539,6 +3561,7 @@ export class GlRenderer {
 			);
 			entry.w = w;
 			entry.h = h;
+			this.modelDrawKeys.delete(key);
 		}
 		// Drawn into at its own size: whatever mip levels an upload left are stale.
 		this.mipmapLayer(entry.tex, false);
@@ -3919,6 +3942,7 @@ export class GlRenderer {
 		if (this.frameStage) this.gl.deleteTexture(this.frameStage.tex);
 		this.frameStage = null;
 		this.modelLayers.clear();
+		this.modelDrawKeys.clear();
 		this.modelBoxes.clear();
 		this.meshPass.dispose();
 		for (const live of this.generatorLayers.values())

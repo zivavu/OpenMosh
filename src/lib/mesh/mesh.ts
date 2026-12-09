@@ -1,4 +1,10 @@
-import { multiply, scaling, translation, type Mat4 } from "./mat4";
+import {
+	multiply,
+	multiplyInto,
+	scaling,
+	translation,
+	type Mat4,
+} from "./mat4";
 
 /** A triangle soup ready for the GPU: three vertices per triangle, nothing shared.
  * A point cloud has one vertex per point instead. */
@@ -122,23 +128,59 @@ export class MeshBuilder {
 		colors: Corners | null,
 		extra?: TriangleExtra,
 	) {
-		const flat = faceNormal(a, b, c);
-		const corners = [a, b, c];
+		const ux = b[0] - a[0];
+		const uy = b[1] - a[1];
+		const uz = b[2] - a[2];
+		const vx = c[0] - a[0];
+		const vy = c[1] - a[1];
+		const vz = c[2] - a[2];
+		const fnx = uy * vz - uz * vy;
+		const fny = uz * vx - ux * vz;
+		const fnz = ux * vy - uy * vx;
+		const flen = Math.sqrt(fnx * fnx + fny * fny + fnz * fnz);
+		const fx = flen > 1e-12 ? fnx / flen : 0;
+		const fy = flen > 1e-12 ? fny / flen : 0;
+		const fz = flen > 1e-12 ? fnz / flen : 1;
+
+		const to = this.#tris;
+		const withUv = this.#withUv;
+		const withSkin = this.#withSkin;
+		const uvs = extra?.uvs;
+		const joints = extra?.joints;
+		const weights = extra?.weights;
+
 		for (let k = 0; k < 3; k++) {
-			const n = normals?.[k] ?? flat;
-			const len = Math.hypot(n[0], n[1], n[2]);
-			// A zeroed normal in the file shades as flat rather than black.
-			this.#vertex(
-				this.#tris,
-				corners[k],
-				len > 1e-9 ? [n[0] / len, n[1] / len, n[2] / len] : flat,
-				colors?.[k] ?? null,
-				{
-					uv: extra?.uvs?.[k],
-					joints: extra?.joints?.[k],
-					weights: extra?.weights?.[k],
-				},
-			);
+			const p = k === 0 ? a : k === 1 ? b : c;
+			to.positions.push(p[0], p[1], p[2]);
+			const n = normals?.[k];
+			if (n) {
+				const n0 = n[0];
+				const n1 = n[1];
+				const n2 = n[2];
+				const len = Math.sqrt(n0 * n0 + n1 * n1 + n2 * n2);
+				// A zeroed normal in the file shades as flat rather than black.
+				if (len > 1e-9) to.normals.push(n0 / len, n1 / len, n2 / len);
+				else to.normals.push(fx, fy, fz);
+			} else {
+				to.normals.push(fx, fy, fz);
+			}
+			const col = colors?.[k];
+			if (col) {
+				to.hasColor = true;
+				to.colors.push(col[0], col[1], col[2]);
+			} else {
+				to.colors.push(1, 1, 1);
+			}
+			if (withUv) {
+				const uv = uvs?.[k] ?? NO_UV;
+				to.uvs.push(uv[0], uv[1], uv[2]);
+			}
+			if (withSkin) {
+				const j = joints?.[k] ?? NO_JOINTS;
+				const w = weights?.[k] ?? NO_WEIGHTS;
+				to.joints.push(j[0], j[1], j[2], j[3]);
+				to.weights.push(w[0], w[1], w[2], w[3]);
+			}
 		}
 	}
 
@@ -147,21 +189,15 @@ export class MeshBuilder {
 		color: ArrayLike<number> | null,
 		extra: VertexExtra = {},
 	) {
-		this.#vertex(this.#dots, p, NO_NORMAL, color, extra);
-	}
-
-	#vertex(
-		to: Vertices,
-		p: ArrayLike<number>,
-		n: ArrayLike<number>,
-		color: ArrayLike<number> | null,
-		extra: VertexExtra,
-	) {
+		const to = this.#dots;
 		to.positions.push(p[0], p[1], p[2]);
-		to.normals.push(n[0], n[1], n[2]);
-		if (color) to.hasColor = true;
-		const col = color ?? WHITE;
-		to.colors.push(col[0], col[1], col[2]);
+		to.normals.push(0, 0, 0);
+		if (color) {
+			to.hasColor = true;
+			to.colors.push(color[0], color[1], color[2]);
+		} else {
+			to.colors.push(1, 1, 1);
+		}
 		if (this.#withUv) {
 			const uv = extra.uv ?? NO_UV;
 			to.uvs.push(uv[0], uv[1], uv[2]);
@@ -188,7 +224,7 @@ export class MeshBuilder {
 
 	/** Like `build`, but the rig's whole motion decides the fit, so a dancer
 	 * straying from the bind pose stays inside the sphere. */
-	buildSkinned(rig: Rig): Mesh | null {
+	buildSkinned(rig: Rig, keepStaticSkin = true): Mesh | null {
 		const v = this.#drawn;
 		if (v.positions.length === 0 || !this.#withSkin) return null;
 		const bind = new Float32Array(v.positions);
@@ -197,24 +233,34 @@ export class MeshBuilder {
 		const fitted = fitRig(bind, joints, weights, rig);
 		if (!fitted) return null;
 		const { fit, extent } = fitted;
+		const poseWithFit = (
+			time: number,
+			out: Float32Array,
+			animation?: number,
+		) => {
+			rig.pose(time, out, animation);
+			for (let b = 0; b < rig.bones; b++) {
+				const off = b * 16;
+				multiplyInto(fit, out, out, off, 0, off);
+			}
+		};
+		const mats = new Float32Array(rig.bones * 16);
+		poseWithFit(0, mats);
+		const posed = new Float32Array(bind.length);
+		skinPositions(bind, joints, weights, mats, posed);
+		if (!keepStaticSkin && rig.animations.length === 0) {
+			const normals = new Float32Array(v.normals);
+			skinNormals(normals, joints, weights, mats);
+			return this.#finish(posed, null, extent, normals);
+		}
 		const skin: Skin = {
 			bindPositions: bind,
 			joints,
 			weights,
 			bones: rig.bones,
 			animations: rig.animations,
-			pose(time, out, animation) {
-				rig.pose(time, out, animation);
-				for (let b = 0; b < rig.bones; b++) {
-					const m = multiply(fit, out.subarray(b * 16, b * 16 + 16));
-					for (let i = 0; i < 16; i++) out[b * 16 + i] = m[i];
-				}
-			},
+			pose: poseWithFit,
 		};
-		const mats = new Float32Array(rig.bones * 16);
-		skin.pose(0, mats);
-		const posed = new Float32Array(bind.length);
-		skinPositions(bind, joints, weights, mats, posed);
 		return this.#finish(posed, skin, extent);
 	}
 
@@ -222,12 +268,13 @@ export class MeshBuilder {
 		positions: Float32Array,
 		skin: Skin | null,
 		extent: [number, number, number],
+		normals?: Float32Array,
 	): Mesh {
 		const v = this.#drawn;
 		const points = v === this.#dots;
 		return {
 			positions,
-			normals: new Float32Array(v.normals),
+			normals: normals ?? new Float32Array(v.normals),
 			colors: v.hasColor ? new Float32Array(v.colors) : null,
 			uvs: this.#withUv ? new Float32Array(v.uvs) : null,
 			images: [],
@@ -241,8 +288,6 @@ export class MeshBuilder {
 	}
 }
 
-const WHITE = [1, 1, 1];
-const NO_NORMAL = [0, 0, 0];
 const NO_UV = [0, 0, 0];
 const NO_JOINTS = [0, 0, 0, 0];
 const NO_WEIGHTS = [1, 0, 0, 0];
@@ -252,22 +297,6 @@ const FIT_SAMPLES = 192;
 /** The fewest poses one animation gets, however many the file has. */
 const FIT_SAMPLES_MIN = 8;
 
-function faceNormal(
-	a: ArrayLike<number>,
-	b: ArrayLike<number>,
-	c: ArrayLike<number>,
-): number[] {
-	const ux = b[0] - a[0];
-	const uy = b[1] - a[1];
-	const uz = b[2] - a[2];
-	const vx = c[0] - a[0];
-	const vy = c[1] - a[1];
-	const vz = c[2] - a[2];
-	const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-	const len = Math.hypot(n[0], n[1], n[2]);
-	return len > 1e-12 ? [n[0] / len, n[1] / len, n[2] / len] : [0, 0, 1];
-}
-
 /** Writes each vertex moved by its bones (`mats`: one column-major 4x4 per bone). */
 function skinPositions(
 	bind: Float32Array,
@@ -276,17 +305,36 @@ function skinPositions(
 	mats: Float32Array,
 	out: Float32Array,
 ) {
-	for (let v = 0; v < bind.length / 3; v++) {
-		const x = bind[v * 3];
-		const y = bind[v * 3 + 1];
-		const z = bind[v * 3 + 2];
+	const count = bind.length / 3;
+	for (let v = 0; v < count; v++) {
+		const vi = v * 3;
+		const wi = v * 4;
+		const x = bind[vi];
+		const y = bind[vi + 1];
+		const z = bind[vi + 2];
+		const w0 = weights[wi];
+		const w1 = weights[wi + 1];
+		const w2 = weights[wi + 2];
+		const w3 = weights[wi + 3];
+		if (w1 === 0 && w2 === 0 && w3 === 0) {
+			const m = joints[wi] * 16;
+			out[vi] =
+				w0 * (mats[m] * x + mats[m + 4] * y + mats[m + 8] * z + mats[m + 12]);
+			out[vi + 1] =
+				w0 *
+				(mats[m + 1] * x + mats[m + 5] * y + mats[m + 9] * z + mats[m + 13]);
+			out[vi + 2] =
+				w0 *
+				(mats[m + 2] * x + mats[m + 6] * y + mats[m + 10] * z + mats[m + 14]);
+			continue;
+		}
 		let ox = 0;
 		let oy = 0;
 		let oz = 0;
 		for (let k = 0; k < 4; k++) {
-			const w = weights[v * 4 + k];
+			const w = weights[wi + k];
 			if (w === 0) continue;
-			const m = joints[v * 4 + k] * 16;
+			const m = joints[wi + k] * 16;
 			ox +=
 				w * (mats[m] * x + mats[m + 4] * y + mats[m + 8] * z + mats[m + 12]);
 			oy +=
@@ -296,20 +344,208 @@ function skinPositions(
 				w *
 				(mats[m + 2] * x + mats[m + 6] * y + mats[m + 10] * z + mats[m + 14]);
 		}
-		out[v * 3] = ox;
-		out[v * 3 + 1] = oy;
-		out[v * 3 + 2] = oz;
+		out[vi] = ox;
+		out[vi + 1] = oy;
+		out[vi + 2] = oz;
+	}
+}
+
+/** Transforms normals in place by the linear 3x3 part of each vertex's bones. */
+function skinNormals(
+	normals: Float32Array,
+	joints: Uint16Array,
+	weights: Float32Array,
+	mats: Float32Array,
+) {
+	const count = normals.length / 3;
+	for (let v = 0; v < count; v++) {
+		const vi = v * 3;
+		const wi = v * 4;
+		const x = normals[vi];
+		const y = normals[vi + 1];
+		const z = normals[vi + 2];
+		let ox = 0;
+		let oy = 0;
+		let oz = 0;
+		for (let k = 0; k < 4; k++) {
+			const w = weights[wi + k];
+			if (w === 0) continue;
+			const m = joints[wi + k] * 16;
+			ox += w * (mats[m] * x + mats[m + 4] * y + mats[m + 8] * z);
+			oy += w * (mats[m + 1] * x + mats[m + 5] * y + mats[m + 9] * z);
+			oz += w * (mats[m + 2] * x + mats[m + 6] * y + mats[m + 10] * z);
+		}
+		const len = Math.sqrt(ox * ox + oy * oy + oz * oz);
+		if (len > 1e-9) {
+			normals[vi] = ox / len;
+			normals[vi + 1] = oy / len;
+			normals[vi + 2] = oz / len;
+		}
 	}
 }
 
 /** Largest |x|, |y| and |z| over the positions. */
 function halfExtent(positions: Float32Array): [number, number, number] {
-	const e: [number, number, number] = [0, 0, 0];
+	let ex = 0;
+	let ey = 0;
+	let ez = 0;
 	for (let i = 0; i < positions.length; i += 3) {
-		for (let k = 0; k < 3; k++)
-			e[k] = Math.max(e[k], Math.abs(positions[i + k]));
+		const ax = Math.abs(positions[i]);
+		const ay = Math.abs(positions[i + 1]);
+		const az = Math.abs(positions[i + 2]);
+		if (ax > ex) ex = ax;
+		if (ay > ey) ey = ay;
+		if (az > ez) ez = az;
 	}
-	return e;
+	return [ex, ey, ez];
+}
+
+/** Compact deduplicated skinned vertices, split into 1-bone and multi-bone groups. */
+interface CompactSkinned {
+	rigidPos: Float32Array;
+	rigidBoneOff: Int32Array;
+	rigidCount: number;
+	blendPos: Float32Array;
+	blendBoneOff: Int32Array;
+	blendWeights: Float32Array;
+	blendCount: number;
+}
+
+function compactSkinnedVertices(
+	bind: Float32Array,
+	joints: Uint16Array,
+	weights: Float32Array,
+): CompactSkinned {
+	const count = bind.length / 3;
+	const bindU32 = new Uint32Array(bind.buffer, bind.byteOffset, bind.length);
+	const weightU32 = new Uint32Array(
+		weights.buffer,
+		weights.byteOffset,
+		weights.length,
+	);
+
+	// Collect unique indices into `unique` using a flat open-addressed hash table.
+	let cap = 16;
+	while (cap < count * 2) cap <<= 1;
+	const mask = cap - 1;
+	const table = new Int32Array(cap).fill(-1);
+	const unique = new Int32Array(count);
+	let uniqueCount = 0;
+	let rigidCount = 0;
+
+	for (let v = 0; v < count; v++) {
+		const vi = v * 3;
+		const wi = v * 4;
+		const px = bindU32[vi];
+		const py = bindU32[vi + 1];
+		const pz = bindU32[vi + 2];
+		const j0 = joints[wi];
+		const j1 = joints[wi + 1];
+		const j2 = joints[wi + 2];
+		const j3 = joints[wi + 3];
+		const w0 = weightU32[wi];
+		const w1 = weightU32[wi + 1];
+		const w2 = weightU32[wi + 2];
+		const w3 = weightU32[wi + 3];
+		let h =
+			(Math.imul(px, 0x9e3779b1) ^
+				Math.imul(py, 0x85ebca77) ^
+				Math.imul(pz, 0xc2b2ae3d) ^
+				Math.imul((j0 << 16) | j1, 0x27d4eb2f) ^
+				Math.imul((j2 << 16) | j3, 0x165667b1) ^
+				w0 ^
+				w1 ^
+				w2 ^
+				w3) >>>
+			0;
+		let slot = h & mask;
+		let dup = false;
+		for (;;) {
+			const prev = table[slot];
+			if (prev < 0) {
+				table[slot] = v;
+				break;
+			}
+			const pvi = prev * 3;
+			const pwi = prev * 4;
+			if (
+				bindU32[pvi] === px &&
+				bindU32[pvi + 1] === py &&
+				bindU32[pvi + 2] === pz &&
+				joints[pwi] === j0 &&
+				joints[pwi + 1] === j1 &&
+				joints[pwi + 2] === j2 &&
+				joints[pwi + 3] === j3 &&
+				weightU32[pwi] === w0 &&
+				weightU32[pwi + 1] === w1 &&
+				weightU32[pwi + 2] === w2 &&
+				weightU32[pwi + 3] === w3
+			) {
+				dup = true;
+				break;
+			}
+			slot = (slot + 1) & mask;
+		}
+		if (!dup) {
+			unique[uniqueCount++] = v;
+			if (
+				weights[wi] === 1 &&
+				weights[wi + 1] === 0 &&
+				weights[wi + 2] === 0 &&
+				weights[wi + 3] === 0
+			) {
+				rigidCount++;
+			}
+		}
+	}
+
+	const blendCount = uniqueCount - rigidCount;
+	const rigidPos = new Float32Array(rigidCount * 3);
+	const rigidBoneOff = new Int32Array(rigidCount);
+	const blendPos = new Float32Array(blendCount * 3);
+	const blendBoneOff = new Int32Array(blendCount * 4);
+	const blendWeights = new Float32Array(blendCount * 4);
+	let ri = 0;
+	let bi = 0;
+	for (let i = 0; i < uniqueCount; i++) {
+		const v = unique[i];
+		const vi = v * 3;
+		const wi = v * 4;
+		if (
+			weights[wi] === 1 &&
+			weights[wi + 1] === 0 &&
+			weights[wi + 2] === 0 &&
+			weights[wi + 3] === 0
+		) {
+			rigidPos[ri * 3] = bind[vi];
+			rigidPos[ri * 3 + 1] = bind[vi + 1];
+			rigidPos[ri * 3 + 2] = bind[vi + 2];
+			rigidBoneOff[ri] = joints[wi] * 16;
+			ri++;
+		} else {
+			blendPos[bi * 3] = bind[vi];
+			blendPos[bi * 3 + 1] = bind[vi + 1];
+			blendPos[bi * 3 + 2] = bind[vi + 2];
+			blendBoneOff[bi * 4] = joints[wi] * 16;
+			blendBoneOff[bi * 4 + 1] = joints[wi + 1] * 16;
+			blendBoneOff[bi * 4 + 2] = joints[wi + 2] * 16;
+			blendBoneOff[bi * 4 + 3] = joints[wi + 3] * 16;
+			blendWeights[bi * 4] = weights[wi];
+			blendWeights[bi * 4 + 1] = weights[wi + 1];
+			blendWeights[bi * 4 + 2] = weights[wi + 2];
+			blendWeights[bi * 4 + 3] = weights[wi + 3];
+			bi++;
+		}
+	}
+	return {
+		rigidPos,
+		rigidBoneOff,
+		rigidCount,
+		blendPos,
+		blendBoneOff,
+		blendWeights,
+		blendCount,
+	};
 }
 
 /** The matrix that centres the rig's poses on the origin and scales the furthest
@@ -333,55 +569,193 @@ function fitRig(
 				})),
 			)
 		: [{ time: 0, animation: 0 }];
-	const mats = new Float32Array(rig.bones * 16);
-	const posed = new Float32Array(bind.length);
-	// Posed again for each pass rather than kept: every sample of a big rig would be
-	// a full copy of its vertices.
-	const eachPose = (visit: (p: Float32Array) => boolean | void) => {
-		for (const { time, animation } of samples) {
-			rig.pose(time, mats, animation);
-			skinPositions(bind, joints, weights, mats, posed);
-			if (visit(posed) === false) return false;
+
+	const stride = rig.bones * 16;
+	const allMats = new Float32Array(samples.length * stride);
+	const scratch = new Float32Array(stride);
+	for (let s = 0; s < samples.length; s++) {
+		const { time, animation } = samples[s];
+		rig.pose(time, scratch, animation);
+		allMats.set(scratch, s * stride);
+	}
+
+	const {
+		rigidPos,
+		rigidBoneOff,
+		rigidCount,
+		blendPos,
+		blendBoneOff,
+		blendWeights,
+		blendCount,
+	} = compactSkinnedVertices(bind, joints, weights);
+
+	let minX = Infinity;
+	let minY = Infinity;
+	let minZ = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	let maxZ = -Infinity;
+
+	for (let s = 0; s < samples.length; s++) {
+		const base = s * stride;
+		for (let v = 0; v < rigidCount; v++) {
+			const vi = v * 3;
+			const x = rigidPos[vi];
+			const y = rigidPos[vi + 1];
+			const z = rigidPos[vi + 2];
+			const m = base + rigidBoneOff[v];
+			const ox =
+				allMats[m] * x +
+				allMats[m + 4] * y +
+				allMats[m + 8] * z +
+				allMats[m + 12];
+			const oy =
+				allMats[m + 1] * x +
+				allMats[m + 5] * y +
+				allMats[m + 9] * z +
+				allMats[m + 13];
+			const oz =
+				allMats[m + 2] * x +
+				allMats[m + 6] * y +
+				allMats[m + 10] * z +
+				allMats[m + 14];
+			if (!Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz))
+				return null;
+			if (ox < minX) minX = ox;
+			if (ox > maxX) maxX = ox;
+			if (oy < minY) minY = oy;
+			if (oy > maxY) maxY = oy;
+			if (oz < minZ) minZ = oz;
+			if (oz > maxZ) maxZ = oz;
 		}
-		return true;
-	};
-	const min = [Infinity, Infinity, Infinity];
-	const max = [-Infinity, -Infinity, -Infinity];
-	const finite = eachPose((p) => {
-		for (let i = 0; i < p.length; i += 3) {
-			for (let k = 0; k < 3; k++) {
-				const v = p[i + k];
-				if (!Number.isFinite(v)) return false;
-				if (v < min[k]) min[k] = v;
-				if (v > max[k]) max[k] = v;
+		for (let v = 0; v < blendCount; v++) {
+			const vi = v * 3;
+			const wi = v * 4;
+			const x = blendPos[vi];
+			const y = blendPos[vi + 1];
+			const z = blendPos[vi + 2];
+			let ox = 0;
+			let oy = 0;
+			let oz = 0;
+			for (let k = 0; k < 4; k++) {
+				const w = blendWeights[wi + k];
+				if (w === 0) continue;
+				const m = base + blendBoneOff[wi + k];
+				ox +=
+					w *
+					(allMats[m] * x +
+						allMats[m + 4] * y +
+						allMats[m + 8] * z +
+						allMats[m + 12]);
+				oy +=
+					w *
+					(allMats[m + 1] * x +
+						allMats[m + 5] * y +
+						allMats[m + 9] * z +
+						allMats[m + 13]);
+				oz +=
+					w *
+					(allMats[m + 2] * x +
+						allMats[m + 6] * y +
+						allMats[m + 10] * z +
+						allMats[m + 14]);
 			}
+			if (!Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(oz))
+				return null;
+			if (ox < minX) minX = ox;
+			if (ox > maxX) maxX = ox;
+			if (oy < minY) minY = oy;
+			if (oy > maxY) maxY = oy;
+			if (oz < minZ) minZ = oz;
+			if (oz > maxZ) maxZ = oz;
 		}
-	});
-	if (!finite) return null;
-	const centre = [0, 1, 2].map((k) => (min[k] + max[k]) / 2);
-	let radius = 0;
-	eachPose((p) => {
-		for (let i = 0; i < p.length; i += 3) {
-			radius = Math.max(
-				radius,
-				Math.hypot(
-					p[i] - centre[0],
-					p[i + 1] - centre[1],
-					p[i + 2] - centre[2],
-				),
-			);
+	}
+
+	const cx = (minX + maxX) / 2;
+	const cy = (minY + maxY) / 2;
+	const cz = (minZ + maxZ) / 2;
+	let maxR2 = 0;
+
+	for (let s = 0; s < samples.length; s++) {
+		const base = s * stride;
+		for (let v = 0; v < rigidCount; v++) {
+			const vi = v * 3;
+			const x = rigidPos[vi];
+			const y = rigidPos[vi + 1];
+			const z = rigidPos[vi + 2];
+			const m = base + rigidBoneOff[v];
+			const dx =
+				allMats[m] * x +
+				allMats[m + 4] * y +
+				allMats[m + 8] * z +
+				allMats[m + 12] -
+				cx;
+			const dy =
+				allMats[m + 1] * x +
+				allMats[m + 5] * y +
+				allMats[m + 9] * z +
+				allMats[m + 13] -
+				cy;
+			const dz =
+				allMats[m + 2] * x +
+				allMats[m + 6] * y +
+				allMats[m + 10] * z +
+				allMats[m + 14] -
+				cz;
+			const r2 = dx * dx + dy * dy + dz * dz;
+			if (r2 > maxR2) maxR2 = r2;
 		}
-	});
+		for (let v = 0; v < blendCount; v++) {
+			const vi = v * 3;
+			const wi = v * 4;
+			const x = blendPos[vi];
+			const y = blendPos[vi + 1];
+			const z = blendPos[vi + 2];
+			let ox = 0;
+			let oy = 0;
+			let oz = 0;
+			for (let k = 0; k < 4; k++) {
+				const w = blendWeights[wi + k];
+				if (w === 0) continue;
+				const m = base + blendBoneOff[wi + k];
+				ox +=
+					w *
+					(allMats[m] * x +
+						allMats[m + 4] * y +
+						allMats[m + 8] * z +
+						allMats[m + 12]);
+				oy +=
+					w *
+					(allMats[m + 1] * x +
+						allMats[m + 5] * y +
+						allMats[m + 9] * z +
+						allMats[m + 13]);
+				oz +=
+					w *
+					(allMats[m + 2] * x +
+						allMats[m + 6] * y +
+						allMats[m + 10] * z +
+						allMats[m + 14]);
+			}
+			const dx = ox - cx;
+			const dy = oy - cy;
+			const dz = oz - cz;
+			const r2 = dx * dx + dy * dy + dz * dz;
+			if (r2 > maxR2) maxR2 = r2;
+		}
+	}
+
+	const radius = Math.sqrt(maxR2);
 	if (radius <= 0) return null;
 	return {
 		fit: multiply(
 			scaling(1 / radius, 1 / radius, 1 / radius),
-			translation(-centre[0], -centre[1], -centre[2]),
+			translation(-cx, -cy, -cz),
 		),
-		extent: [0, 1, 2].map((k) => (max[k] - min[k]) / 2 / radius) as [
-			number,
-			number,
-			number,
+		extent: [
+			(maxX - minX) / 2 / radius,
+			(maxY - minY) / 2 / radius,
+			(maxZ - minZ) / 2 / radius,
 		],
 	};
 }
@@ -389,33 +763,43 @@ function fitRig(
 /** Centres the bounding box on the origin and scales its furthest vertex to 1.
  * False for a mesh with no extent or a non-finite coordinate. */
 export function fitUnitSphere(positions: Float32Array): boolean {
-	const min = [Infinity, Infinity, Infinity];
-	const max = [-Infinity, -Infinity, -Infinity];
+	let minX = Infinity;
+	let minY = Infinity;
+	let minZ = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	let maxZ = -Infinity;
 	for (let i = 0; i < positions.length; i += 3) {
-		for (let k = 0; k < 3; k++) {
-			const v = positions[i + k];
-			if (!Number.isFinite(v)) return false;
-			if (v < min[k]) min[k] = v;
-			if (v > max[k]) max[k] = v;
-		}
+		const x = positions[i];
+		const y = positions[i + 1];
+		const z = positions[i + 2];
+		if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z))
+			return false;
+		if (x < minX) minX = x;
+		if (x > maxX) maxX = x;
+		if (y < minY) minY = y;
+		if (y > maxY) maxY = y;
+		if (z < minZ) minZ = z;
+		if (z > maxZ) maxZ = z;
 	}
-	const centre = [0, 1, 2].map((k) => (min[k] + max[k]) / 2);
-	let radius = 0;
+	const cx = (minX + maxX) / 2;
+	const cy = (minY + maxY) / 2;
+	const cz = (minZ + maxZ) / 2;
+	let maxR2 = 0;
 	for (let i = 0; i < positions.length; i += 3) {
-		radius = Math.max(
-			radius,
-			Math.hypot(
-				positions[i] - centre[0],
-				positions[i + 1] - centre[1],
-				positions[i + 2] - centre[2],
-			),
-		);
+		const dx = positions[i] - cx;
+		const dy = positions[i + 1] - cy;
+		const dz = positions[i + 2] - cz;
+		const r2 = dx * dx + dy * dy + dz * dz;
+		if (r2 > maxR2) maxR2 = r2;
 	}
+	const radius = Math.sqrt(maxR2);
 	if (radius <= 0) return false;
+	const invR = 1 / radius;
 	for (let i = 0; i < positions.length; i += 3) {
-		for (let k = 0; k < 3; k++) {
-			positions[i + k] = (positions[i + k] - centre[k]) / radius;
-		}
+		positions[i] = (positions[i] - cx) * invR;
+		positions[i + 1] = (positions[i + 1] - cy) * invR;
+		positions[i + 2] = (positions[i + 2] - cz) * invR;
 	}
 	return true;
 }
