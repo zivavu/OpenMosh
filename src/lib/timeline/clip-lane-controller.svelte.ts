@@ -515,16 +515,48 @@ export class ClipLaneController<
 		return true;
 	}
 
+	#releaseCleanup: (() => void) | null = null;
+
 	/** A clip changing rows re-renders and loses pointer capture, so the release can
 	 * land outside every lane; the window hears it wherever it does. */
 	#endOnRelease(): void {
-		const end = (e: PointerEvent) => {
+		this.#releaseCleanup?.();
+		const teardown = () => {
+			if (this.#releaseCleanup === teardown) this.#releaseCleanup = null;
 			window.removeEventListener("pointerup", end);
 			window.removeEventListener("pointercancel", end);
+		};
+		const end = (e: PointerEvent) => {
+			teardown();
 			this.onPointerUp(e);
 		};
+		this.#releaseCleanup = teardown;
 		window.addEventListener("pointerup", end);
 		window.addEventListener("pointercancel", end);
+	}
+
+	dispose(): void {
+		this.#releaseCleanup?.();
+		if (this.#boxStart) {
+			this.#boxStart = null;
+			this.#boxPointer = null;
+			this.marquee = null;
+			cancelAnimationFrame(this.#boxFrame);
+			removeEventListener("wheel", this.#refreshBox, { capture: true });
+			removeEventListener("scroll", this.#refreshBox, { capture: true });
+			this.stack.endDrag();
+		}
+		if (this.drag || this.#joinGroup || this.#ctrlPress) {
+			this.drag = null;
+			this.#joinGroup = null;
+			this.#pointer = null;
+			this.#ctrlPress = null;
+			this.#joinPress = null;
+			this.#pendingEditKey = null;
+			this.stack.dragReadout = null;
+			this.stack.endDrag();
+			this.stack.endSnap();
+		}
 	}
 
 	onBoundaryPointerDown(
@@ -970,6 +1002,7 @@ export class ClipLaneController<
 	}
 
 	onPointerUp(e: PointerEvent): void {
+		this.#releaseCleanup?.();
 		if (this.#boxStart) {
 			this.#endBox();
 			(e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);

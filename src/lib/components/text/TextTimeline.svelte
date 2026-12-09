@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
+	import { chainHasKeys } from "../../effects/param-keys";
 	import KeyRows from "../timeline/KeyRows.svelte";
 	import KeyRowsToggle from "../timeline/KeyRowsToggle.svelte";
 	import { clipAt } from "../../timeline/clips";
@@ -119,25 +121,29 @@
 		lyricsOpen = $bindable(false),
 	}: Props = $props();
 
+	function selectedClipOn(lane: TextLane) {
+		return (
+			lane.clips.find((c) => c.id === selectedClipId) ??
+			lane.clips.find((c) => selectedClipIds.includes(c.id))
+		);
+	}
+
 	/** The clip a lane's setting rows show: the one picked on it, else the one
 	 * under the playhead. */
 	function rowClip(lane: TextLane) {
-		return (
-			lane.clips.find((c) => c.id === selectedClipId) ??
-			lane.clips.find((c) => selectedClipIds.includes(c.id)) ??
-			clipAt(lane, playhead)
-		);
+		return selectedClipOn(lane) ?? clipAt(lane, playhead);
+	}
+
+	function keyedRowClip(lane: TextLane) {
+		const picked = selectedClipOn(lane);
+		if (picked) return chainHasKeys(picked.effects) ? picked : undefined;
+		if (!lane.clips.some((c) => chainHasKeys(c.effects))) return undefined;
+		return clipAt(lane, playhead);
 	}
 
 	/** The rows show a clip the panel edits, so its sliders key them. */
 	function rowsEditable(lane: TextLane): boolean {
-		const clip = rowClip(lane);
-		return !!clip && selectedClipIds.includes(clip.id);
-	}
-
-	function keyRowsOf(lane: TextLane): KeyRow[] {
-		const clip = rowClip(lane);
-		return clip ? chainKeyRows(clip) : [];
+		return lane.clips.some((c) => selectedClipIds.includes(c.id));
 	}
 
 	function editKeyRows(
@@ -245,6 +251,7 @@
 		stack,
 	);
 	$effect(() => ctrl.syncSelection());
+	onDestroy(() => ctrl.dispose());
 
 	// Rendered in the stack's shared selection bar, like the media lanes'.
 	let selectedClips = $derived(ctrl.selectedClips);
@@ -314,6 +321,8 @@
 
 <div class="text-tl">
 	{#each timeline.lanes as lane (lane.id)}
+		{const activeRowClip = $derived(keyedRowClip(lane))}
+		{const rows = $derived(activeRowClip ? chainKeyRows(activeRowClip) : [])}
 		<div
 			class="tl-row"
 			class:lifted={draggingLaneId === lane.id}
@@ -335,7 +344,7 @@
 				onDelete={() => ctrl.requestDeleteLane(lane)}
 			>
 				{#snippet trailing()}
-					{#if onToggleKeyRows && keyRowsOf(lane).length > 0}
+					{#if onToggleKeyRows && rows.length > 0}
 						<KeyRowsToggle
 							open={keyRowsOpen.has(lane.id)}
 							onToggle={() => onToggleKeyRows(lane.id)}
@@ -419,24 +428,21 @@
 				<ClipBoundaries {ctrl} {lane} />
 			</div>
 		</div>
-		{#if keyRowsOpen.has(lane.id)}
-			{@const rows = keyRowsOf(lane)}
-			{#if rows.length > 0}
-				<KeyRows
-					{rows}
-					laneId={lane.id}
-					order={stackIndex(layerOrder, lane.id)}
-					toPct={(t) => vp.toPct(t)}
-					viewStart={vp.viewStart}
-					viewEnd={vp.viewEnd}
-					{bpm}
-					{beatOffset}
-					onSeek={(t) => onSeek?.(t)}
-					editAt={rowsEditable(lane) ? editAt : null}
-					onTracks={(tracks, key) => editKeyRows(lane, tracks, key)}
-					onOpenRow={(row) => openKeyRow(lane, row)}
-				/>
-			{/if}
+		{#if keyRowsOpen.has(lane.id) && rows.length > 0}
+			<KeyRows
+				{rows}
+				laneId={lane.id}
+				order={stackIndex(layerOrder, lane.id)}
+				toPct={(t) => vp.toPct(t)}
+				viewStart={vp.viewStart}
+				viewEnd={vp.viewEnd}
+				{bpm}
+				{beatOffset}
+				onSeek={(t) => onSeek?.(t)}
+				editAt={rowsEditable(lane) ? editAt : null}
+				onTracks={(tracks, key) => editKeyRows(lane, tracks, key)}
+				onOpenRow={(row) => openKeyRow(lane, row)}
+			/>
 		{/if}
 	{/each}
 

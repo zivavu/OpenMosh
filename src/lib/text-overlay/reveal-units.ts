@@ -22,6 +22,9 @@ const graphemeSegmenter =
 		? new Intl.Segmenter(undefined, { granularity: "grapheme" })
 		: null;
 
+const MAX_UNIT_MAP_CACHE = 32;
+const unitMapCache = new Map<string, RevealUnitMap>();
+
 /** Each line of `text` the way the draw wraps it: spaces collapsed, blank lines gone. */
 export function revealParts(text: string): string[] {
 	return text
@@ -54,6 +57,13 @@ function graphemes(part: string): string[] {
 }
 
 export function revealUnitMap(text: string, unit: RevealUnit): RevealUnitMap {
+	const key = `${unit}\0${text}`;
+	const cached = unitMapCache.get(key);
+	if (cached) {
+		unitMapCache.delete(key);
+		unitMapCache.set(key, cached);
+		return cached;
+	}
 	const parts = revealParts(text);
 	const stream = parts.join("");
 	const unitOf = new Int32Array(stream.length).fill(-1);
@@ -105,5 +115,11 @@ export function revealUnitMap(text: string, unit: RevealUnit): RevealUnitMap {
 			mark(pending, count++);
 		}
 	}
-	return { stream, unitOf, count };
+	const result: RevealUnitMap = { stream, unitOf, count };
+	if (unitMapCache.size >= MAX_UNIT_MAP_CACHE) {
+		const oldest = unitMapCache.keys().next().value;
+		if (oldest !== undefined) unitMapCache.delete(oldest);
+	}
+	unitMapCache.set(key, result);
+	return result;
 }

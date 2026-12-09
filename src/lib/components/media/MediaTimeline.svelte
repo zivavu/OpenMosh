@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
+	import { chainHasKeys } from "../../effects/param-keys";
 	import KeyRows from "../timeline/KeyRows.svelte";
 	import KeyRowsToggle from "../timeline/KeyRowsToggle.svelte";
 	import { clipAt, type FadeEdge } from "../../timeline/clips";
@@ -179,29 +181,29 @@
 		audioVersion = 0,
 	}: Props = $props();
 
+	function selectedClipOn(lane: MediaLane) {
+		return (
+			lane.clips.find((c) => c.id === selectedClipId) ??
+			lane.clips.find((c) => selectedClipIds.includes(c.id))
+		);
+	}
+
 	/** The clip a lane's setting rows show: the one picked on it, else the one
 	 * under the playhead. */
 	function rowClip(lane: MediaLane) {
-		return (
-			lane.clips.find((c) => c.id === selectedClipId) ??
-			lane.clips.find((c) => selectedClipIds.includes(c.id)) ??
-			clipAt(lane, playhead)
-		);
+		return selectedClipOn(lane) ?? clipAt(lane, playhead);
+	}
+
+	function keyedRowClip(lane: MediaLane) {
+		const picked = selectedClipOn(lane);
+		if (picked) return chainHasKeys(picked.effects) ? picked : undefined;
+		if (!lane.clips.some((c) => chainHasKeys(c.effects))) return undefined;
+		return clipAt(lane, playhead);
 	}
 
 	/** The rows show a clip the panel edits, so its sliders key them. */
 	function rowsEditable(lane: MediaLane): boolean {
-		const clip = rowClip(lane);
-		return !!clip && selectedClipIds.includes(clip.id);
-	}
-
-	function keyRowsOf(lane: MediaLane): KeyRow[] {
-		const clip = rowClip(lane);
-		const placement = laneKeyRows(lane);
-		return [
-			...placement,
-			...(clip ? chainKeyRows(clip, placement.length) : []),
-		];
+		return lane.clips.some((c) => selectedClipIds.includes(c.id));
 	}
 
 	function editKeyRows(
@@ -414,6 +416,7 @@
 		);
 	}
 	$effect(() => ctrl.syncSelection());
+	onDestroy(() => ctrl.dispose());
 
 	// Rendered in the stack's shared selection bar, like the fx lanes'.
 	let selectedClips = $derived(ctrl.selectedClips);
@@ -795,6 +798,13 @@
 
 <div class="media-tl">
 	{#each timeline.lanes as lane (lane.id)}
+		{const activeRowClip = $derived(keyedRowClip(lane))}
+		{const laneRows = $derived(laneKeyRows(lane))}
+		{const rows = $derived(
+			activeRowClip
+				? [...laneRows, ...chainKeyRows(activeRowClip, laneRows.length)]
+				: laneRows,
+		)}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="tl-row"
@@ -843,7 +853,7 @@
 					</button>
 				{/if}
 				{#snippet trailing()}
-					{#if onToggleKeyRows && keyRowsOf(lane).length > 0}
+					{#if onToggleKeyRows && rows.length > 0}
 						<KeyRowsToggle
 							open={keyRowsOpen.has(lane.id)}
 							onToggle={() => onToggleKeyRows(lane.id)}
@@ -888,7 +898,7 @@
 					{const from = $derived(vp.viewStart)}
 					{const layerTarget = $derived(gridKeyTarget(editAt))}
 					{const easeAt = $derived(laneEaseLookup(lane))}
-					{const keyedAt = $derived(keyedLookup(laneKeyRows(lane)))}
+					{const keyedAt = $derived(keyedLookup(laneRows))}
 					<ClipKeys
 						scope="layer"
 						times={laneKeyTimes(lane).map((t) => t - from)}
@@ -1086,24 +1096,21 @@
 				<ClipBoundaries {ctrl} {lane} />
 			</div>
 		</div>
-		{#if keyRowsOpen.has(lane.id)}
-			{@const rows = keyRowsOf(lane)}
-			{#if rows.length > 0}
-				<KeyRows
-					{rows}
-					order={stackIndex(layerOrder, lane.id)}
-					toPct={(t) => vp.toPct(t)}
-					viewStart={vp.viewStart}
-					viewEnd={vp.viewEnd}
-					{bpm}
-					{beatOffset}
-					onSeek={(t) => onSeek?.(t)}
-					editAt={rowsEditable(lane) ? editAt : null}
-					onTracks={(tracks, key) => editKeyRows(lane, tracks, key)}
-					onOpenRow={(row) => openKeyRow(lane, row)}
-					laneId={lane.id}
-				/>
-			{/if}
+		{#if keyRowsOpen.has(lane.id) && rows.length > 0}
+			<KeyRows
+				{rows}
+				order={stackIndex(layerOrder, lane.id)}
+				toPct={(t) => vp.toPct(t)}
+				viewStart={vp.viewStart}
+				viewEnd={vp.viewEnd}
+				{bpm}
+				{beatOffset}
+				onSeek={(t) => onSeek?.(t)}
+				editAt={rowsEditable(lane) ? editAt : null}
+				onTracks={(tracks, key) => editKeyRows(lane, tracks, key)}
+				onOpenRow={(row) => openKeyRow(lane, row)}
+				laneId={lane.id}
+			/>
 		{/if}
 	{/each}
 
