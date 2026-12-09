@@ -69,7 +69,11 @@ import {
 import { KeyReachPass, ReachFill, setKeyPointUniforms } from "./key-pass";
 import { PlateMatte } from "./plate-matte";
 import { MeshPass } from "./mesh-pass";
-import { ShaderSpecPass } from "../generators/render";
+import {
+	ShaderSpecPass,
+	type ShaderMotion,
+	type ShaderSpec,
+} from "../generators/render";
 import {
 	isGeneratorEffect,
 	LiveMotion,
@@ -132,6 +136,25 @@ interface OverlayTexture {
 	w: number;
 	h: number;
 	sig: string;
+	mipmapped?: boolean;
+}
+
+function liveSignature(
+	w: number,
+	h: number,
+	aa: number,
+	spec: ShaderSpec,
+	motion: ShaderMotion,
+): string {
+	const c = spec.colors;
+	const base = `${w}x${h}@${aa}|${spec.gen}|${spec.seed}|${spec.offset[0]},${spec.offset[1]}|${spec.scale}|${spec.angle}|${spec.light}|${spec.contrast}|${spec.gamma}|${spec.grain}|${c[0]},${c[1]},${c[2]},${c[3]},${c[4]}`;
+	if (spec.gen === "gradient") {
+		return `${base}|${spec.mode}|${spec.warp}|${spec.spread}|${spec.thresh}|${spec.soft}|${motion.phase}`;
+	}
+	const p = spec.params;
+	const ph = motion.phases;
+	const r = motion.radii;
+	return `${base}|${spec.field}|${spec.domain}|${spec.cycles}|${spec.style ?? 0}|${p[0]},${p[1]},${p[2]},${p[3]}|${motion.anchor[0]},${motion.anchor[1]}|${ph[0]},${ph[1]},${ph[2]},${ph[3]}|${r[0]},${r[1]},${r[2]},${r[3]}|${motion.linPhase}|${motion.seedBase}`;
 }
 
 interface LiveLayer {
@@ -397,7 +420,9 @@ export class GlRenderer {
 	private gl: WebGL2RenderingContext;
 	/** Whether half-float textures can be rendered to. */
 	private floatTargets: boolean;
+	private _maxTextureSize: number;
 	private quadVAO: WebGLVertexArrayObject;
+	private quadVBO: WebGLBuffer | null = null;
 	private sourceTexture: WebGLTexture | null = null;
 	private sourceFit: SourceFit = "contain";
 	/** Second source texture, holding the outgoing media while a transition runs.
@@ -677,6 +702,7 @@ export class GlRenderer {
 		this.floatTargets =
 			!!gl.getExtension("EXT_color_buffer_float") ||
 			!!gl.getExtension("EXT_color_buffer_half_float");
+		this._maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
 		this.quadVAO = this.createQuad();
 		this.passthrough = this.compile(PASSTHROUGH_FRAG);
 		this.textBlendProgram = this.compile(TEXT_BLEND_FRAG);
@@ -718,7 +744,7 @@ export class GlRenderer {
 
 	/** The largest texture side this GPU takes. */
 	get maxTextureSize(): number {
-		return this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) as number;
+		return this._maxTextureSize;
 	}
 
 	/** The image as it can go on a texture: past the GPU's limit it would upload
@@ -797,14 +823,40 @@ export class GlRenderer {
 	private resetSource(w: number, h: number): boolean {
 		if (w === 0 || h === 0) return false;
 		const gl = this.gl;
+		const sameSize =
+			this.imgW === w &&
+			this.imgH === h &&
+			this.sourceTexture !== null &&
+			this.ppTextures !== null &&
+			this.ppFBOs !== null;
 		this.imgW = w;
 		this.imgH = h;
 		if (this.canvas.width !== w) this.canvas.width = w;
 		if (this.canvas.height !== h) this.canvas.height = h;
+		if (this.liveSource) this.liveSource.sig = "";
+
+		if (sameSize) {
+			gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
+			if (this.srcTexW !== w || this.srcTexH !== h) {
+				gl.texImage2D(
+					gl.TEXTURE_2D,
+					0,
+					gl.RGBA,
+					w,
+					h,
+					0,
+					gl.RGBA,
+					gl.UNSIGNED_BYTE,
+					null,
+				);
+				this.srcTexW = w;
+				this.srcTexH = h;
+			}
+			return true;
+		}
 
 		if (this.sourceTexture) gl.deleteTexture(this.sourceTexture);
 		this.sourceTexture = this.createTexture(w, h);
-		if (this.liveSource) this.liveSource.sig = "";
 		this.srcTexW = w;
 		this.srcTexH = h;
 
@@ -1467,7 +1519,7 @@ export class GlRenderer {
 				: this.generatorQuality === "preview"
 					? 1
 					: LIVE_GENERATOR_AA;
-		const sig = `${w}x${h}@${aa} ${JSON.stringify(motion)} ${JSON.stringify(spec)}`;
+		const sig = liveSignature(w, h, aa, spec, motion);
 		if (!fresh && sig === live.sig) return "held";
 		try {
 			this.specPass ??= new ShaderSpecPass(this.gl);
@@ -1808,12 +1860,6 @@ export class GlRenderer {
 		this.gcMediaLayers(mediaLayers);
 		const safeDt = this.frameDelta(time);
 		this.drawLiveSource(effects, safeDt);
-		this.ensurePresentBuffer();
-		const presentFBO = this.fbFBO;
-		const presentTex = this.fbTexture;
-		// Narrowed rather than asserted: createRenderTarget can genuinely fail, and
-		// there is nothing to draw into if it did.
-		if (!presentFBO || !presentTex) return;
 		// Layers run their own chains through the shared ping-pong, so they finish
 		// before the main chain starts using it.
 		// A read still on the GPU holds the next trace back: collecting it early would
@@ -1846,8 +1892,8 @@ export class GlRenderer {
 				flat,
 				time,
 				safeDt,
-				presentFBO,
-				presentTex,
+				null,
+				null,
 				true,
 				false,
 				prepared,
@@ -2102,7 +2148,10 @@ export class GlRenderer {
 		if (!stageTex || !stageFbo) {
 			stageTex = this.createTexture(this.imgW, this.imgH);
 			const fbo = this.createRenderTarget(stageTex);
-			if (!fbo) return src;
+			if (!fbo) {
+				gl.deleteTexture(stageTex);
+				return src;
+			}
 			stageFbo = fbo;
 			if (alt) {
 				this.altStageTexture = stageTex;
@@ -2218,8 +2267,8 @@ export class GlRenderer {
 		effects: EffectInstance[],
 		time: number,
 		safeDt: number,
-		finalFbo: WebGLFramebuffer,
-		finalTex: WebGLTexture,
+		finalFbo: WebGLFramebuffer | null,
+		finalTex: WebGLTexture | null,
 		toCanvas: boolean,
 		useAltSource = false,
 		layers: PreparedLayer[] = [],
@@ -2256,7 +2305,15 @@ export class GlRenderer {
 			// A text layer composites over whatever the chain holds at its slot, so effects
 			// below it distort it too. Always into an FBO; the final blit is left to presentFrame.
 			if (op.kind === "layer") {
-				const target = isLast ? finalFbo : this.ppFBOs![ppIdx];
+				let outFbo = finalFbo;
+				let outTex = finalTex;
+				if (isLast && (!outFbo || !outTex)) {
+					this.ensurePresentBuffer();
+					outFbo = this.fbFBO;
+					outTex = this.fbTexture;
+					if (!outFbo || !outTex) return null;
+				}
+				const target = isLast ? outFbo! : this.ppFBOs![ppIdx];
 				this.compositeOverlayToFBO(
 					input,
 					op.layer.tex,
@@ -2265,7 +2322,7 @@ export class GlRenderer {
 					op.layer.blendMode,
 				);
 				if (isLast) {
-					resultTex = finalTex;
+					resultTex = outTex;
 					producedOutput = true;
 				} else {
 					input = this.ppTextures![ppIdx];
@@ -2291,14 +2348,22 @@ export class GlRenderer {
 			// Tracking and captions are CPU-built 2D overlays, not shader passes.
 			// Composited over the chain input at this slot so later effects distort them.
 			if (eff.defId === TRACKING_EFFECT_ID || eff.defId === CAPTION_EFFECT_ID) {
-				const target = isLast ? finalFbo : this.ppFBOs![ppIdx];
+				let outFbo = finalFbo;
+				let outTex = finalTex;
+				if (isLast && (!outFbo || !outTex)) {
+					this.ensurePresentBuffer();
+					outFbo = this.fbFBO;
+					outTex = this.fbTexture;
+					if (!outFbo || !outTex) return null;
+				}
+				const target = isLast ? outFbo! : this.ppFBOs![ppIdx];
 				if (eff.defId === CAPTION_EFFECT_ID) {
 					this.renderCaption(eff, input, target);
 				} else {
 					this.renderTracking(eff, input, target, time);
 				}
 				if (isLast) {
-					resultTex = finalTex;
+					resultTex = outTex;
 					producedOutput = true;
 				} else {
 					input = this.ppTextures![ppIdx];
@@ -3129,7 +3194,10 @@ export class GlRenderer {
 		}
 		const live = this.generatorLayers.get(side.key);
 		if (live) {
-			if (!this.drawGenerator(side.key, live, effects, safeDt)) return false;
+			if (
+				!this.drawGenerator(side.key, live, effects, safeDt, style.scale < 0.99)
+			)
+				return false;
 			if (effects.some((e) => isGeneratorEffect(e.defId)))
 				effects = effects.filter((e) => !isGeneratorEffect(e.defId));
 		}
@@ -3416,6 +3484,7 @@ export class GlRenderer {
 		live: LiveLayer,
 		effects: EffectInstance[],
 		safeDt: number,
+		needMip = true,
 	): boolean {
 		const w = this.imgW;
 		const h = this.imgH;
@@ -3435,7 +3504,18 @@ export class GlRenderer {
 			safeDt,
 			fresh,
 		);
-		if (painted === "drawn") this.mipmapLayer(entry.tex);
+		if (painted === "drawn") {
+			if (needMip) {
+				this.mipmapLayer(entry.tex, true);
+				entry.mipmapped = true;
+			} else if (entry.mipmapped) {
+				this.mipmapLayer(entry.tex, false);
+				entry.mipmapped = false;
+			}
+		} else if (painted === "held" && needMip && !entry.mipmapped) {
+			this.mipmapLayer(entry.tex, true);
+			entry.mipmapped = true;
+		}
 		return painted !== false;
 	}
 
@@ -3462,6 +3542,7 @@ export class GlRenderer {
 		}
 		// Drawn into at its own size: whatever mip levels an upload left are stale.
 		this.mipmapLayer(entry.tex, false);
+		entry.mipmapped = false;
 		return entry;
 	}
 
@@ -3673,7 +3754,10 @@ export class GlRenderer {
 		if (this.mediaScratch) return this.mediaScratch;
 		const tex = this.createTexture(this.imgW, this.imgH);
 		const fbo = this.createRenderTarget(tex);
-		if (!fbo) return null;
+		if (!fbo) {
+			this.gl.deleteTexture(tex);
+			return null;
+		}
 		this.mediaScratch = { tex, fbo };
 		return this.mediaScratch;
 	}
@@ -3742,7 +3826,10 @@ export class GlRenderer {
 		if (existing) return existing;
 		const tex = this.createTexture(this.imgW, this.imgH);
 		const fbo = this.createRenderTarget(tex);
-		if (!fbo) return null;
+		if (!fbo) {
+			this.gl.deleteTexture(tex);
+			return null;
+		}
 		const buf = { tex, fbo };
 		this.layerBuffers[index] = buf;
 		return buf;
@@ -3768,7 +3855,10 @@ export class GlRenderer {
 		if (existing) return existing;
 		const tex = this.createTexture(this.imgW, this.imgH);
 		const fbo = this.createRenderTarget(tex);
-		if (!fbo) return null;
+		if (!fbo) {
+			this.gl.deleteTexture(tex);
+			return null;
+		}
 		const buf = { tex, fbo };
 		this.layerBlendBuffers[index] = buf;
 		return buf;
@@ -4143,6 +4233,15 @@ export class GlRenderer {
 	retire() {
 		this.warmCancelled = true;
 		this.cancelPendingPrograms();
+		const gl = this.gl;
+		if (!gl.isContextLost()) {
+			for (const entry of this.maskTextures.values())
+				gl.deleteTexture(entry.tex);
+			for (const entry of this.brushTextures.values())
+				gl.deleteTexture(entry.tex);
+			for (const entry of this.plateTextures.values())
+				gl.deleteTexture(entry.tex);
+		}
 		// A load that lands finds its entry gone and drops out.
 		this.maskTextures.clear();
 		this.brushTextures.clear();
@@ -4230,6 +4329,8 @@ export class GlRenderer {
 		this.programBySource.clear();
 		clearShaderCache(gl);
 		gl.deleteVertexArray(this.quadVAO);
+		if (this.quadVBO) gl.deleteBuffer(this.quadVBO);
+		this.quadVBO = null;
 		gl.getExtension("WEBGL_lose_context")?.loseContext();
 	}
 
@@ -4342,6 +4443,7 @@ export class GlRenderer {
 		const vao = gl.createVertexArray()!;
 		gl.bindVertexArray(vao);
 		const buf = gl.createBuffer()!;
+		this.quadVBO = buf;
 		gl.bindBuffer(gl.ARRAY_BUFFER, buf);
 		// prettier-ignore
 		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([

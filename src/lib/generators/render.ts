@@ -54,16 +54,24 @@ export function isShaderSpec(spec: GeneratedSpec): spec is ShaderSpec {
 
 /** Draws gradient and field specs supersampled on any WebGL2 context: the hidden
  * one stills render on, or the editor's renderer for a live layer. */
+const ZERO2 = new Float32Array([0, 0]);
+const ZERO4 = new Float32Array([0, 0, 0, 0]);
+const MAX_HI_TARGETS = 2;
+
+interface HiTarget {
+	tex: WebGLTexture;
+	fbo: WebGLFramebuffer;
+	w: number;
+	h: number;
+}
+
 export class ShaderSpecPass {
 	#gl: WebGL2RenderingContext;
 	#vao: WebGLVertexArrayObject;
 	#gradient: { prog: WebGLProgram; u: Uniforms };
 	#field: { prog: WebGLProgram; u: Uniforms };
 	#blit: { prog: WebGLProgram; u: Uniforms };
-	#hiTex: WebGLTexture | null = null;
-	#hiFbo: WebGLFramebuffer | null = null;
-	#hiW = 0;
-	#hiH = 0;
+	#hiTargets = new Map<string, HiTarget>();
 	#maxTex: number;
 	/** Scatter's baked vortex field, for live layers on a GPU that renders to half floats. */
 	#canBake: boolean;
@@ -113,8 +121,7 @@ export class ShaderSpecPass {
 		// Under 1× is a lighter live preview: drawn small, then scaled up below.
 		const hw = Math.max(1, Math.round(w * ss));
 		const hh = Math.max(1, Math.round(h * ss));
-		this.#ensureHi(hw, hh);
-		const blend = gl.isEnabled(gl.BLEND);
+		const hi = this.#ensureHi(hw, hh);
 		gl.disable(gl.BLEND);
 		// A live scatter walks a field baked once for the frame; a still sums it exactly.
 		const baked =
@@ -123,7 +130,7 @@ export class ShaderSpecPass {
 				: null;
 
 		// pass 1: field to hi-res buffer
-		gl.bindFramebuffer(gl.FRAMEBUFFER, this.#hiFbo);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, hi.fbo);
 		gl.viewport(0, 0, hw, hh);
 		if (spec.gen === "gradient") {
 			const { prog, u } = this.#gradient;
@@ -148,9 +155,9 @@ export class ShaderSpecPass {
 			const { prog, u } = this.#field;
 			gl.useProgram(prog);
 			setCommon(gl, u, spec, hw, hh);
-			gl.uniform2fv(u.uAnchor, motion?.anchor ?? [0, 0]);
-			gl.uniform4fv(u.uPhases, motion?.phases ?? [0, 0, 0, 0]);
-			gl.uniform4fv(u.uRadii, motion?.radii ?? [0, 0, 0, 0]);
+			gl.uniform2fv(u.uAnchor, motion?.anchor ?? ZERO2);
+			gl.uniform4fv(u.uPhases, motion?.phases ?? ZERO4);
+			gl.uniform4fv(u.uRadii, motion?.radii ?? ZERO4);
 			gl.uniform1f(u.uLinPhase, motion?.linPhase ?? 0);
 			gl.uniform1f(u.uSeedBase, motion?.seedBase ?? spec.seed);
 			gl.uniform1f(u.uCycles, spec.cycles);
@@ -167,7 +174,7 @@ export class ShaderSpecPass {
 		}
 
 		// mip chain = successive box downsamples; nothing to shrink at 1× or under.
-		gl.bindTexture(gl.TEXTURE_2D, this.#hiTex);
+		gl.bindTexture(gl.TEXTURE_2D, hi.tex);
 		if (ss > 1) gl.generateMipmap(gl.TEXTURE_2D);
 		gl.texParameteri(
 			gl.TEXTURE_2D,
@@ -187,18 +194,16 @@ export class ShaderSpecPass {
 		gl.uniform1f(u.uFlip, motion ? 1 : 0);
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 		gl.bindVertexArray(null);
-		if (blend) gl.enable(gl.BLEND);
 	}
 
-	/** Frees the supersampled buffer and the baked field; the programs stay. */
+	/** Frees the supersampled buffers and the baked field; the programs stay. */
 	releaseTarget() {
 		const gl = this.#gl;
-		if (this.#hiTex) gl.deleteTexture(this.#hiTex);
-		if (this.#hiFbo) gl.deleteFramebuffer(this.#hiFbo);
-		this.#hiTex = null;
-		this.#hiFbo = null;
-		this.#hiW = 0;
-		this.#hiH = 0;
+		for (const t of this.#hiTargets.values()) {
+			gl.deleteTexture(t.tex);
+			gl.deleteFramebuffer(t.fbo);
+		}
+		this.#hiTargets.clear();
 		if (this.#velTex) gl.deleteTexture(this.#velTex);
 		if (this.#velFbo) gl.deleteFramebuffer(this.#velFbo);
 		this.#velTex = null;
@@ -320,12 +325,25 @@ export class ShaderSpecPass {
 		return true;
 	}
 
-	#ensureHi(w: number, h: number) {
-		if (this.#hiTex && w === this.#hiW && h === this.#hiH) return;
+	#ensureHi(w: number, h: number): HiTarget {
+		const key = `${w}x${h}`;
+		const hit = this.#hiTargets.get(key);
+		if (hit) {
+			// Refresh LRU order.
+			this.#hiTargets.delete(key);
+			this.#hiTargets.set(key, hit);
+			return hit;
+		}
 		const gl = this.#gl;
-		this.releaseTarget();
-		this.#hiTex = gl.createTexture();
-		gl.bindTexture(gl.TEXTURE_2D, this.#hiTex);
+		while (this.#hiTargets.size >= MAX_HI_TARGETS) {
+			const oldestKey = this.#hiTargets.keys().next().value!;
+			const oldest = this.#hiTargets.get(oldestKey)!;
+			gl.deleteTexture(oldest.tex);
+			gl.deleteFramebuffer(oldest.fbo);
+			this.#hiTargets.delete(oldestKey);
+		}
+		const tex = gl.createTexture()!;
+		gl.bindTexture(gl.TEXTURE_2D, tex);
 		gl.texImage2D(
 			gl.TEXTURE_2D,
 			0,
@@ -345,17 +363,18 @@ export class ShaderSpecPass {
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-		this.#hiFbo = gl.createFramebuffer();
-		gl.bindFramebuffer(gl.FRAMEBUFFER, this.#hiFbo);
+		const fbo = gl.createFramebuffer()!;
+		gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
 		gl.framebufferTexture2D(
 			gl.FRAMEBUFFER,
 			gl.COLOR_ATTACHMENT0,
 			gl.TEXTURE_2D,
-			this.#hiTex,
+			tex,
 			0,
 		);
-		this.#hiW = w;
-		this.#hiH = h;
+		const entry: HiTarget = { tex, fbo, w, h };
+		this.#hiTargets.set(key, entry);
+		return entry;
 	}
 }
 
@@ -382,11 +401,6 @@ function getCtx(): Ctx {
 	return ctx;
 }
 
-function hex2rgb(hex: string): [number, number, number] {
-	const v = parseInt(hex.slice(1), 16);
-	return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
-}
-
 /** Uniforms the supersampled fields share: placement, lighting, finish, ramp. */
 function setCommon(
 	gl: WebGL2RenderingContext,
@@ -403,7 +417,15 @@ function setCommon(
 	gl.uniform1f(u.uLight, spec.light);
 	gl.uniform1f(u.uContrast, spec.contrast);
 	gl.uniform1f(u.uGamma, spec.gamma);
-	spec.colors.forEach((hex, i) => gl.uniform3fv(u[`uC${i}`], hex2rgb(hex)));
+	for (let i = 0; i < spec.colors.length; i++) {
+		const v = parseInt(spec.colors[i].slice(1), 16);
+		gl.uniform3f(
+			u[`uC${i}`],
+			((v >> 16) & 255) / 255,
+			((v >> 8) & 255) / 255,
+			(v & 255) / 255,
+		);
+	}
 }
 
 /** Draw the spec onto the shared canvas at w×h, supersampled `aa`× (capped by the GPU). */

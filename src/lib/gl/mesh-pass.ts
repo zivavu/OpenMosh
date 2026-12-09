@@ -487,7 +487,13 @@ export class MeshPass {
 		const color = gl.createRenderbuffer();
 		const depth = gl.createRenderbuffer();
 		const resolveFbo = gl.createFramebuffer();
-		if (!msFbo || !color || !depth || !resolveFbo) return null;
+		if (!msFbo || !color || !depth || !resolveFbo) {
+			if (msFbo) gl.deleteFramebuffer(msFbo);
+			if (color) gl.deleteRenderbuffer(color);
+			if (depth) gl.deleteRenderbuffer(depth);
+			if (resolveFbo) gl.deleteFramebuffer(resolveFbo);
+			return null;
+		}
 		gl.bindRenderbuffer(gl.RENDERBUFFER, color);
 		gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
 		gl.bindRenderbuffer(gl.RENDERBUFFER, depth);
