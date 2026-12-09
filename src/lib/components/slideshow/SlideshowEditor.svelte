@@ -2296,6 +2296,7 @@
 		<TimelineStack
 			bind:axis={timelineAxis}
 			onUndo={() => undoLatest(undoSources())}
+			selectionBar={false}
 			trackDuration={textDuration}
 			currentTime={textTime}
 			isPlaying={previewPlaying}
