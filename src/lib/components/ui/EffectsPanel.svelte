@@ -170,6 +170,15 @@
 		cycles = false,
 	}: Props = $props();
 
+	/** Notes the user closed, by their text, so each mode's note closes on its own. */
+	const DISMISSED_NOTES_KEY = "openmosh-dismissed-notes";
+	let dismissedNotes = $state<string[]>(readJson(DISMISSED_NOTES_KEY, []));
+
+	function dismissNote(text: string) {
+		dismissedNotes = [...dismissedNotes, text];
+		writeJson(DISMISSED_NOTES_KEY, dismissedNotes);
+	}
+
 	/** Where a key set now lands: the playhead, or the grid line nearest it. */
 	let keyAt = $derived(
 		keyTime === null ? null : (snapKeyTime?.(keyTime) ?? keyTime),
@@ -1227,8 +1236,16 @@
 			{#if note}
 				<p class="rolled-note">{note}</p>
 			{/if}
-			{#if rolledNote}
-				<p class="rolled-note">{rolledNote}</p>
+			{#if rolledNote && !dismissedNotes.includes(rolledNote)}
+				<div class="rolled-note dismissable">
+					<p>{rolledNote}</p>
+					<button
+						class="note-dismiss"
+						title="Hide this note"
+						aria-label="Hide this note"
+						onclick={() => dismissNote(rolledNote)}><X size={12} /></button
+					>
+				</div>
 			{/if}
 			{#each filteredEffects as { effect, index: i } (effect.instanceId)}
 				{@const rows = moveRows(effect)}
@@ -1679,6 +1696,31 @@
 		color: var(--text-3);
 		font-size: 0.65rem;
 		line-height: 1.35;
+	}
+
+	.rolled-note.dismissable {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.4rem;
+	}
+
+	.rolled-note.dismissable p {
+		flex: 1;
+		margin: 0;
+	}
+
+	.note-dismiss {
+		display: flex;
+		flex-shrink: 0;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--text-3);
+		cursor: pointer;
+	}
+
+	.note-dismiss:hover {
+		color: var(--text);
 	}
 
 	.hidden-header {
