@@ -504,11 +504,10 @@
 		showHidden = true;
 	}
 
-	let hiddenDefs = $derived(
-		EFFECT_DEFINITIONS.filter(
-			(def) => !effects.some((e) => e.defId === def.id),
-		),
-	);
+	let hiddenDefs = $derived.by(() => {
+		const present = new Set(effects.map((e) => e.defId));
+		return EFFECT_DEFINITIONS.filter((def) => !present.has(def.id));
+	});
 
 	let showHidden = $state(false);
 
@@ -570,11 +569,21 @@
 		];
 	});
 
+	let moveGroups = $derived.by(() => {
+		if (!liveFirst) return null;
+		const live: typeof filteredEffects = [];
+		const off: typeof filteredEffects = [];
+		for (const r of filteredEffects) {
+			if (inLiveGroup(r.effect)) live.push(r);
+			else off.push(r);
+		}
+		return { live, off };
+	});
+
 	/** The rows a move stays among: the whole list, or the effect's own group. */
 	function moveRows(effect: EffectInstance) {
-		if (!liveFirst) return filteredEffects;
-		const live = inLiveGroup(effect);
-		return filteredEffects.filter((r) => inLiveGroup(r.effect) === live);
+		if (!moveGroups) return filteredEffects;
+		return inLiveGroup(effect) ? moveGroups.live : moveGroups.off;
 	}
 
 	/** The first switched-off row under the live ones; the divider sits above it. */
@@ -970,6 +979,15 @@
 		document.addEventListener("touchend", onDocTouchEnd);
 		document.addEventListener("touchcancel", onDocTouchEnd);
 	}
+
+	onDestroy(() => {
+		stopAutoScroll();
+		if (touchDragFromIndex !== null) {
+			document.removeEventListener("touchmove", onDocTouchMove);
+			document.removeEventListener("touchend", onDocTouchEnd);
+			document.removeEventListener("touchcancel", onDocTouchEnd);
+		}
+	});
 </script>
 
 <aside class="effects-panel">

@@ -201,9 +201,12 @@ export class ChainTimelineState<
 
 	/** A lane edit reaches every lane in the selection. */
 	updateLane = (next: L) => {
-		const before = this.timeline.lanes.find((l) => l.id === next.id);
-		const snapshot = before && ($state.snapshot(before) as L);
 		const selected = this.selectedLaneIds;
+		const before =
+			selected.length > 1
+				? this.timeline.lanes.find((l) => l.id === next.id)
+				: undefined;
+		const snapshot = before ? ($state.snapshot(before) as L) : null;
 		this.timeline = {
 			...this.timeline,
 			lanes: this.timeline.lanes.map((l) => {

@@ -11,6 +11,7 @@ import {
 	type EffectDefinition,
 	type EffectInstance,
 	type EffectParam,
+	type RangeParam,
 	type VolumeLink,
 } from "./types";
 
@@ -23,8 +24,21 @@ const DEFINITIONS_BY_ID = new Map<string, EffectDefinition>(
 	),
 );
 
+const RANGE_PARAMS_BY_DEF = new Map<string, Map<string, RangeParam>>();
+for (const def of DEFINITIONS_BY_ID.values()) {
+	const ranges = new Map<string, RangeParam>();
+	for (const p of def.params) {
+		if (p.type === "range") ranges.set(p.key, p);
+	}
+	RANGE_PARAMS_BY_DEF.set(def.id, ranges);
+}
+
 export function getDefinition(defId: string): EffectDefinition | undefined {
 	return DEFINITIONS_BY_ID.get(defId);
+}
+
+export function getRangeParam(defId: string, key: string): RangeParam | null {
+	return RANGE_PARAMS_BY_DEF.get(defId)?.get(key) ?? null;
 }
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;

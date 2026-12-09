@@ -18,8 +18,10 @@ export interface SingleSessionSaveHost {
 	/** The edit has been moshed or tweaked. */
 	worked(): boolean;
 	hasText(): boolean;
-	/** The state to write; read in full, so a change to any of it re-saves. */
+	/** The state to write when a debounced save fires. */
 	state(): SingleSessionState;
+	/** Optional deep reactive read so scheduling does not clone via $state.snapshot(). */
+	track?(): void;
 	file(): File | null;
 	trackId(): string | null;
 	sessionKey: string | null;
@@ -93,7 +95,8 @@ export class SingleSessionSave {
 			this.#pending = true;
 			return;
 		}
-		host.state();
+		if (host.track) host.track();
+		else host.state();
 		host.file();
 		// Loading a different song re-keys the session, so it has to re-save.
 		host.trackId();

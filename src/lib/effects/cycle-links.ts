@@ -1,18 +1,13 @@
 /** Cycled sliders on an effect chain: setting, reading back and sampling them. */
 
-import { getDefinition } from "./hydrate";
+import { getRangeParam } from "./hydrate";
 import {
 	cycleValueAt,
 	normalizeCycleLink,
 	type CycleClock,
 	type CycleLink,
 } from "./cycle";
-import type { EffectInstance, RangeParam } from "./types";
-
-function rangeParam(defId: string, key: string): RangeParam | null {
-	const param = getDefinition(defId)?.params.find((p) => p.key === key);
-	return param?.type === "range" ? param : null;
-}
+import type { EffectInstance } from "./types";
 
 export function hasCycleLinks(effect: EffectInstance): boolean {
 	return !!effect.cycleLinks && Object.keys(effect.cycleLinks).length > 0;
@@ -43,7 +38,7 @@ export function writeCycleValues(
 	clock: CycleClock,
 ): void {
 	for (const [key, link] of Object.entries(effect.cycleLinks ?? {})) {
-		const param = rangeParam(effect.defId, key);
+		const param = getRangeParam(effect.defId, key);
 		if (param) values[key] = cycleValueAt(link, param, at, clock);
 	}
 }
@@ -72,7 +67,7 @@ export function hydrateCycleLinks(
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const kept: Record<string, CycleLink> = {};
 	for (const [key, link] of Object.entries(raw as Record<string, unknown>)) {
-		const param = rangeParam(defId, key);
+		const param = getRangeParam(defId, key);
 		const read = param && normalizeCycleLink(link, param);
 		if (read) kept[key] = read;
 	}
