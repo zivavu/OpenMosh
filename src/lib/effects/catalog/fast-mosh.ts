@@ -116,15 +116,17 @@ vec4 keyAt(vec2 uv) {
 void main() {
   vec2 px = 1.0 / u_resolution;
   vec4 color = texture(u_original, v_uv);
-  vec4 cl = texture(u_original, v_uv + vec2(-px.x, 0.0));
-  vec4 cr = texture(u_original, v_uv + vec2(px.x, 0.0));
-  vec4 ca = texture(u_original, v_uv + vec2(0.0, px.y));
-  vec4 cb = texture(u_original, v_uv + vec2(0.0, -px.y));
-  vec4 cla = texture(u_original, v_uv + vec2(-px.x, px.y));
-  vec4 cra = texture(u_original, v_uv + px);
-  vec4 clb = texture(u_original, v_uv - px);
-  vec4 crb = texture(u_original, v_uv + vec2(px.x, -px.y));
-  vec4 ring = cl + cr + ca + cb + cla + cra + clb + crb;
+  vec4 ring = vec4(0.0);
+  if (u_blur > 0.0 || u_sharpen > 0.0) {
+    ring = texture(u_original, v_uv + vec2(-px.x, 0.0))
+         + texture(u_original, v_uv + vec2(px.x, 0.0))
+         + texture(u_original, v_uv + vec2(0.0, px.y))
+         + texture(u_original, v_uv + vec2(0.0, -px.y))
+         + texture(u_original, v_uv + vec2(-px.x, px.y))
+         + texture(u_original, v_uv + px)
+         + texture(u_original, v_uv - px)
+         + texture(u_original, v_uv + vec2(px.x, -px.y));
+  }
   vec4 key = keyAt(v_uv);
   vec4 prev = texture(u_feedback, v_uv);
   vec4 diff = color - prev;

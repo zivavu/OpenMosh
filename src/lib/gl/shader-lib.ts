@@ -199,20 +199,22 @@ export function floats(...keys: string[]): EffectShaderDef["setUniforms"] {
 export const BLUR_H_FRAG = `uniform float u_radius;
 uniform vec2 u_resolution;
 void main() {
+  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }
   // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.
   vec2 px = 1.0 / u_resolution;
   float spread = u_radius * 3.0;
   float sigma = spread * 0.4;
   float invSigma2 = 1.0 / max(sigma * sigma, 0.001);
-  vec4 sum = vec4(0.0);
-  float totalW = 0.0;
+  vec4 sum = texture(u_texture, v_uv);
+  float totalW = 1.0;
   const int R = 16;
   float step = spread / float(R);
-  for (int i = -R; i <= R; i++) {
+  for (int i = 1; i <= R; i++) {
     float fi = float(i) * step;
     float w = exp(-fi * fi * invSigma2);
-    sum += texture(u_texture, v_uv + vec2(fi * px.x, 0.0)) * w;
-    totalW += w;
+    vec2 off = vec2(fi * px.x, 0.0);
+    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * w;
+    totalW += 2.0 * w;
   }
   outColor = sum / totalW;
 }`;
@@ -220,20 +222,21 @@ void main() {
 export const GLOW_VBLUR_FRAG = `uniform float u_radius;
 uniform vec2 u_resolution;
 void main() {
+  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }
   vec2 px = 1.0 / u_resolution;
   float spread = u_radius * 3.0;
   float sigma = spread * 0.4;
   float invSigma2 = 1.0 / max(sigma * sigma, 0.001);
-  vec4 bloom = vec4(0.0);
-  float totalW = 0.0;
+  vec4 bloom = texture(u_texture, v_uv);
+  float totalW = 1.0;
   const int R = 16;
   float step = spread / float(R);
-  for (int i = -R; i <= R; i++) {
+  for (int i = 1; i <= R; i++) {
     float fi = float(i) * step;
     float w = exp(-fi * fi * invSigma2);
     vec2 off = vec2(0.0, fi * px.y);
-    bloom += texture(u_texture, v_uv + off) * w;
-    totalW += w;
+    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * w;
+    totalW += 2.0 * w;
   }
   outColor = bloom / totalW;
 }`;

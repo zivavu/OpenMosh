@@ -1,10 +1,4 @@
-import {
-	H,
-	HSV_GLSL,
-	HUE_ROTATE_GLSL,
-	setFloat,
-	setInt,
-} from "../../gl/shader-lib";
+import { H, HSV_GLSL, setFloat, setInt } from "../../gl/shader-lib";
 import type { EffectShaderDef } from "../../gl/shader-lib";
 import type { EffectDefinition } from "../types";
 
@@ -77,7 +71,6 @@ export const shader: EffectShaderDef = {
 	fragment:
 		H +
 		HSV_GLSL +
-		HUE_ROTATE_GLSL +
 		`uniform int u_filter;
 uniform float u_amount;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -91,13 +84,20 @@ vec3 vibrance(vec3 c, float v) {
 vec3 gam(vec3 c, vec3 g) { return pow(max(c, 0.0), g); }
 /** Catmull-Rom curve through (0, a), (.25, b), (.5, m), (.75, d), (1, e). */
 float spline(float x, float a, float b, float m, float d, float e) {
-  float p[7] = float[7](2.0 * a - b, a, b, m, d, e, 2.0 * e - d);
   float s = clamp(x, 0.0, 1.0) * 4.0;
-  int i = min(int(s), 3);
-  float t = s - float(i);
-  float p0 = p[i], p1 = p[i + 1], p2 = p[i + 2], p3 = p[i + 3];
-  return 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
-    + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t);
+  float p0, p1, p2, p3, t;
+  if (s < 1.0) {
+    p0 = 2.0 * a - b; p1 = a; p2 = b; p3 = m; t = s;
+  } else if (s < 2.0) {
+    p0 = a; p1 = b; p2 = m; p3 = d; t = s - 1.0;
+  } else if (s < 3.0) {
+    p0 = b; p1 = m; p2 = d; p3 = e; t = s - 2.0;
+  } else {
+    p0 = m; p1 = d; p2 = e; p3 = 2.0 * e - d; t = s - 3.0;
+  }
+  float t2 = t * t;
+  return 0.5 * (2.0 * p1 + (p2 - p0) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+    + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t2 * t);
 }
 /** Per-channel tone curves, each through five points. */
 vec3 curves(vec3 c, vec3 a, vec3 b, vec3 m, vec3 d, vec3 e) {
@@ -308,6 +308,7 @@ vec3 grade(vec3 c) {
 
 void main() {
   vec4 c = texture(u_texture, v_uv);
+  if (u_amount <= 0.0001) { outColor = c; return; }
   outColor = vec4(mix(c.rgb, clamp(grade(c.rgb), 0.0, 1.0), u_amount), c.a);
 }`,
 	setUniforms: (gl, l, v) => {

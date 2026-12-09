@@ -119,11 +119,12 @@ void main() {
 
   // RGB byte misalignment: channels offset by fractions of a block
   float co = u_channelShift * 2.5 / gridW;
+  vec4 s0 = texture(u_texture, clamp(uv, vec2(0.0), vec2(1.0)));
   vec3 col;
-  col.r = texture(u_texture, clamp(uv, vec2(0.0), vec2(1.0))).r;
+  col.r = s0.r;
   col.g = texture(u_texture, clamp(uv + vec2(co, 0.0), vec2(0.0), vec2(1.0))).g;
   col.b = texture(u_texture, clamp(uv + vec2(co * 2.0, 0.0), vec2(0.0), vec2(1.0))).b;
-  float alpha = texture(u_texture, clamp(uv, vec2(0.0), vec2(1.0))).a;
+  float alpha = s0.a;
 
   if (garbage > 0.5) {
     col = floor(col * 5.0) / 5.0;

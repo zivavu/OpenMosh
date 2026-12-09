@@ -101,8 +101,12 @@ void main(){
   vec2 c=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
   vec2 p=c*uScale+uOffset;
 
-  // The flow's warp, which the blob mask below reads too: worked out once.
-  vec2 r=flowR(p,flowQ(p));
+  float spine=1.-smoothstep(0.,uSpread,abs(c.x));
+  float vfade=1.-smoothstep(0.40,0.52,abs(c.y));
+  float vf=mix(0.55,1.,vfade);
+  // fbm >= 0, so when spine alone clears uThresh+uSoft the mask is identically 1.
+  bool needBlob=spine*0.7*vf < uThresh+uSoft;
+  vec2 r=(uMode==0 || needBlob) ? flowR(p,flowQ(p)) : vec2(0.0);
   float h = uMode==0 ? fbm(p+uWarp*r) : modeScatter(p);
 
   vec2 g=vec2(dFdx(h),dFdy(h))*uRes.y;
@@ -114,11 +118,9 @@ void main(){
   v=(v-0.5)*uContrast+0.5;
   v=pow(clamp(v,0.,1.),1./uGamma);
 
-  float spine=1.-smoothstep(0.,uSpread,abs(c.x));
-  float vfade=1.-smoothstep(0.40,0.52,abs(c.y));
-  float blob=fbm(p*0.45+r*0.5+uSeed*1.7)*0.6+spine*0.7;
-  blob*=mix(0.55,1.,vfade);
-  float mask=smoothstep(uThresh-uSoft,uThresh+uSoft,blob);
+  float mask=needBlob
+    ? smoothstep(uThresh-uSoft,uThresh+uSoft,(fbm(p*0.45+r*0.5+uSeed*1.7)*0.6+spine*0.7)*vf)
+    : 1.0;
 
   outColor=vec4(max(palette(v)*mask,0.),1.);
 }`;

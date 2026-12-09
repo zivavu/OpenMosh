@@ -76,15 +76,17 @@ void main() {
   vec3 neon = hsv2rgb(vec3(hsv.x, 1.0, 1.0));
 
   vec3 glowAccum = vec3(0.0);
-  for (int x = -2; x <= 2; x++) {
-    for (int y = -2; y <= 2; y++) {
-      vec2 off = vec2(float(x), float(y)) * px * 3.0;
-      vec3 s = texture(u_texture, v_uv + off).rgb;
-      vec3 sh = rgb2hsv(s);
-      glowAccum += hsv2rgb(vec3(sh.x, 1.0, 1.0));
+  if (u_glow > 0.001 && edge > 0.0001) {
+    for (int x = -2; x <= 2; x++) {
+      for (int y = -2; y <= 2; y++) {
+        vec2 off = vec2(float(x), float(y)) * px * 3.0;
+        vec3 s = texture(u_texture, v_uv + off).rgb;
+        vec3 sh = rgb2hsv(s);
+        glowAccum += hsv2rgb(vec3(sh.x, 1.0, 1.0));
+      }
     }
+    glowAccum /= 25.0;
   }
-  glowAccum /= 25.0;
 
   vec3 bg = orig.rgb * u_bg * (1.0 - edge);
 

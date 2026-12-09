@@ -83,42 +83,44 @@ void main() {
   float fr = mod(tFrame, 997.0);
   float lineV = floor(v_uv.y * 480.0);
 
-  // Flecks: a haze of faint short dashes, the grain of the static. Every line
-  // gets its own spacing and offset each frame, so nothing lines up.
-  float fw = 0.006 + hash12(vec2(lineV, fr + 3.0)) * 0.014;
-  float fxs = v_uv.x / fw + hash12(vec2(lineV, fr + 19.0)) * 32.0;
-  vec2 fSeed = vec2(floor(fxs), lineV * 1.3 + fr * 17.0);
   vec3 fleck = vec3(0.0);
-  if (hash12(fSeed) < density * 0.35) {
-    float fx = fract(fxs);
-    vec3 tint = mix(hue(hash12(fSeed + 4.0)), vec3(1.0), 0.3);
-    fleck = tint * smoothstep(0.0, 0.3, fx) * smoothstep(1.0, 0.6, fx)
-      * (0.18 + 0.32 * hash12(fSeed + 2.0));
-  }
-
-  // Streaks: rarer bright dashes, one to three lines thick, short to long.
   float streak = 0.0;
   vec3 streakCol = vec3(0.0);
-  for (int k = 0; k < 3; k++) {
-    float owner = lineV - float(k);
-    float cw = 0.06 + hash12(vec2(owner, fr + 7.0)) * 0.12;
-    float xs = v_uv.x / cw + hash12(vec2(owner, fr + 41.0)) * 16.0;
-    vec2 sd = vec2(floor(xs), owner * 1.7 + fr * 13.0);
-    if (hash12(sd) >= density * 0.05) continue;
-    float thick = 1.0 + floor(pow(hash12(sd + 1.0), 3.0) * 3.0);
-    if (float(k) >= thick) continue;
-    float len = 0.2 + 0.8 * pow(hash12(sd + 3.0), 1.5);
-    float sx = (fract(xs) - hash12(sd + 5.0) * (1.0 - len)) / len;
-    if (sx < 0.0 || sx > 1.0) continue;
-    // White core, ragged ends that lean toward a colour of their own.
-    float core = pow(sin(sx * 3.14159), 0.6);
-    float grain = 0.7 + 0.3 * hash12(vec2(floor(v_uv.x * res.x * 0.5), owner + fr));
-    float sig = core * grain * (0.6 + 0.4 * hash12(sd + 9.0));
-    vec3 ends = mix(hue(hash12(sd + 11.0)), hue(hash12(sd + 13.0)), sx);
-    vec3 col = mix(mix(ends, vec3(1.0), 0.4), vec3(1.0), core * core);
-    if (sig > streak) {
-      streak = sig;
-      streakCol = col * sig;
+  if (u_noise > 0.0001) {
+    // Flecks: a haze of faint short dashes, the grain of the static. Every line
+    // gets its own spacing and offset each frame, so nothing lines up.
+    float fw = 0.006 + hash12(vec2(lineV, fr + 3.0)) * 0.014;
+    float fxs = v_uv.x / fw + hash12(vec2(lineV, fr + 19.0)) * 32.0;
+    vec2 fSeed = vec2(floor(fxs), lineV * 1.3 + fr * 17.0);
+    if (hash12(fSeed) < density * 0.35) {
+      float fx = fract(fxs);
+      vec3 tint = mix(hue(hash12(fSeed + 4.0)), vec3(1.0), 0.3);
+      fleck = tint * smoothstep(0.0, 0.3, fx) * smoothstep(1.0, 0.6, fx)
+        * (0.18 + 0.32 * hash12(fSeed + 2.0));
+    }
+
+    // Streaks: rarer bright dashes, one to three lines thick, short to long.
+    for (int k = 0; k < 3; k++) {
+      float owner = lineV - float(k);
+      float cw = 0.06 + hash12(vec2(owner, fr + 7.0)) * 0.12;
+      float xs = v_uv.x / cw + hash12(vec2(owner, fr + 41.0)) * 16.0;
+      vec2 sd = vec2(floor(xs), owner * 1.7 + fr * 13.0);
+      if (hash12(sd) >= density * 0.05) continue;
+      float thick = 1.0 + floor(pow(hash12(sd + 1.0), 3.0) * 3.0);
+      if (float(k) >= thick) continue;
+      float len = 0.2 + 0.8 * pow(hash12(sd + 3.0), 1.5);
+      float sx = (fract(xs) - hash12(sd + 5.0) * (1.0 - len)) / len;
+      if (sx < 0.0 || sx > 1.0) continue;
+      // White core, ragged ends that lean toward a colour of their own.
+      float core = pow(sin(sx * 3.14159), 0.6);
+      float grain = 0.7 + 0.3 * hash12(vec2(floor(v_uv.x * res.x * 0.5), owner + fr));
+      float sig = core * grain * (0.6 + 0.4 * hash12(sd + 9.0));
+      vec3 ends = mix(hue(hash12(sd + 11.0)), hue(hash12(sd + 13.0)), sx);
+      vec3 col = mix(mix(ends, vec3(1.0), 0.4), vec3(1.0), core * core);
+      if (sig > streak) {
+        streak = sig;
+        streakCol = col * sig;
+      }
     }
   }
   float shiftAmt = streak * u_noise * 4.0 * px.x;
@@ -130,30 +132,29 @@ void main() {
     * u_noise * 15.0 * px.x;
 
   float bars = 0.0;
-  for (int i = 0; i < 4; i++) {
-    float fi = float(i);
-    float speed = 0.08 + hash1(fi * 7.0 + 1.0) * 0.25;
-    float bw = 0.02 + hash1(fi * 13.0 + 3.0) * 0.06;
-    float phase = hash1(fi * 19.0 + 5.0);
-    float pos = fract(t * speed + phase + sin(t * speed * 3.7 + fi) * 0.08);
-    float dist = abs(v_uv.y - pos);
-    dist = min(dist, 1.0 - dist);
-    float strength = 0.3 + hash1(fi * 11.0 + 9.0) * 0.7;
-    bars += smoothstep(bw, 0.0, dist) * strength;
+  if (u_tracking > 0.0001) {
+    for (int i = 0; i < 4; i++) {
+      float fi = float(i);
+      float speed = 0.08 + hash1(fi * 7.0 + 1.0) * 0.25;
+      float bw = 0.02 + hash1(fi * 13.0 + 3.0) * 0.06;
+      float phase = hash1(fi * 19.0 + 5.0);
+      float pos = fract(t * speed + phase + sin(t * speed * 3.7 + fi) * 0.08);
+      float dist = abs(v_uv.y - pos);
+      dist = min(dist, 1.0 - dist);
+      float strength = 0.3 + hash1(fi * 11.0 + 9.0) * 0.7;
+      bars += smoothstep(bw, 0.0, dist) * strength;
+    }
+    bars *= u_tracking;
   }
-  bars *= u_tracking;
   float barNoise = bars * hash(vec2(colPx, row + tFrame * 31.0));
 
   float totalWarp = lineNoise + warpA + shiftAmt + bars * 25.0 * px.x;
   float rOff = totalWarp * 1.2;
   float bOff = totalWarp * -0.8;
 
-  vec4 c;
-  c.r = texture(u_texture, v_uv + vec2(rOff, 0.0)).r;
-  c.g = texture(u_texture, v_uv + vec2(totalWarp * 0.3, 0.0)).g;
-  c.b = texture(u_texture, v_uv + vec2(bOff, 0.0)).b;
-  c.a = max(texture(u_texture, v_uv + vec2(rOff, 0.0)).a,
-            texture(u_texture, v_uv + vec2(bOff, 0.0)).a);
+  vec4 sR = texture(u_texture, v_uv + vec2(rOff, 0.0));
+  vec4 sB = texture(u_texture, v_uv + vec2(bOff, 0.0));
+  vec4 c = vec4(sR.r, texture(u_texture, v_uv + vec2(totalWarp * 0.3, 0.0)).g, sB.b, max(sR.a, sB.a));
 
   // Colour grain, heaviest where the static is busy.
   vec2 grainCell = floor(v_uv * vec2(360.0, 480.0)) + fr * vec2(1.31, 2.17);

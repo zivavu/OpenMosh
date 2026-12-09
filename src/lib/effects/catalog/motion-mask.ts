@@ -97,10 +97,11 @@ void main() {
 				H +
 				`uniform float u_erode;
 void main() {
+  int r = int(min(floor(u_erode), 6.0));
+  if (r <= 0) { outColor = vec4(texture(u_texture, v_uv).r); return; }
   vec2 px = 1.0 / vec2(textureSize(u_texture, 0));
   float m = 1e9;
-  for (int i = -6; i <= 6; i++) {
-    if (abs(float(i)) > u_erode) continue;
+  for (int i = -r; i <= r; i++) {
     m = min(m, texture(u_texture, v_uv + vec2(float(i) * px.x, 0.0)).r);
   }
   outColor = vec4(m);
@@ -111,10 +112,11 @@ void main() {
 				H +
 				`uniform float u_erode;
 void main() {
+  int r = int(min(floor(u_erode), 6.0));
+  if (r <= 0) { outColor = vec4(texture(u_texture, v_uv).r); return; }
   vec2 px = 1.0 / vec2(textureSize(u_texture, 0));
   float m = 1e9;
-  for (int i = -6; i <= 6; i++) {
-    if (abs(float(i)) > u_erode) continue;
+  for (int i = -r; i <= r; i++) {
     m = min(m, texture(u_texture, v_uv + vec2(0.0, float(i) * px.y)).r);
   }
   outColor = vec4(m);
@@ -125,14 +127,14 @@ void main() {
 				H +
 				`uniform float u_blur;
 void main() {
+  int ri = int(min(floor(u_blur), 6.0));
+  if (ri <= 0) { outColor = vec4(texture(u_texture, v_uv).r); return; }
   vec2 px = 1.0 / vec2(textureSize(u_texture, 0));
-  float r = floor(u_blur);
   float sum = 0.0;
-  for (int i = -6; i <= 6; i++) {
-    if (abs(float(i)) > r) continue;
+  for (int i = -ri; i <= ri; i++) {
     sum += texture(u_texture, v_uv + vec2(float(i) * px.x, 0.0)).r;
   }
-  outColor = vec4(sum / (2.0 * r + 1.0));
+  outColor = vec4(sum / (2.0 * float(ri) + 1.0));
 }`,
 		},
 		{
@@ -140,14 +142,14 @@ void main() {
 				H +
 				`uniform float u_blur;
 void main() {
+  int ri = int(min(floor(u_blur), 6.0));
+  if (ri <= 0) { outColor = vec4(texture(u_texture, v_uv).r); return; }
   vec2 px = 1.0 / vec2(textureSize(u_texture, 0));
-  float r = floor(u_blur);
   float sum = 0.0;
-  for (int i = -6; i <= 6; i++) {
-    if (abs(float(i)) > r) continue;
+  for (int i = -ri; i <= ri; i++) {
     sum += texture(u_texture, v_uv + vec2(0.0, float(i) * px.y)).r;
   }
-  outColor = vec4(sum / (2.0 * r + 1.0));
+  outColor = vec4(sum / (2.0 * float(ri) + 1.0));
 }`,
 		},
 	],

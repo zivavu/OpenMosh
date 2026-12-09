@@ -69,8 +69,9 @@ void main() {
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
       vec2 uv = clamp(v_uv + vec2(float(x), float(y)) * px, vec2(0.0), vec2(1.0));
-      avg += texture(u_feedback, uv).rgb;
-      avgA += texture(u_feedback, uv).a;
+      vec4 fb = texture(u_feedback, uv);
+      avg += fb.rgb;
+      avgA += fb.a;
     }
   }
   avg /= 9.0;
