@@ -115,6 +115,8 @@ export interface FrameQueue {
 	takeDue(t: number): VideoFrame | null;
 	/** Queue head regardless of timestamp; null when empty. */
 	takeHead(): VideoFrame | null;
+	/** Resolves when a frame lands, the stream finishes, or timeoutMs elapses. */
+	waitForUpdate?(timeoutMs?: number): Promise<void>;
 	dispose(): void;
 }
 
@@ -133,6 +135,7 @@ export class SampleQueue implements FrameQueue {
 	#received = 0;
 	/** Resolver for a pump parked on a full queue; null when it isn't parked. */
 	#room: (() => void) | null = null;
+	#waiters: (() => void)[] = [];
 
 	constructor(sink: VideoSampleSink, depth = QUEUE_DEPTH) {
 		this.#sink = sink;
@@ -181,10 +184,35 @@ export class SampleQueue implements FrameQueue {
 		return frame;
 	}
 
+	waitForUpdate(timeoutMs?: number): Promise<void> {
+		if (this.#disposed || this.#done) return Promise.resolve();
+		return new Promise<void>((resolve) => {
+			let timer: ReturnType<typeof setTimeout> | null = null;
+			const done = () => {
+				if (timer !== null) {
+					clearTimeout(timer);
+					timer = null;
+				}
+				const idx = this.#waiters.indexOf(done);
+				if (idx !== -1) this.#waiters.splice(idx, 1);
+				resolve();
+			};
+			this.#waiters.push(done);
+			if (timeoutMs !== undefined) timer = setTimeout(done, timeoutMs);
+		});
+	}
+
 	dispose() {
 		this.#disposed = true;
 		this.#genId++;
 		this.#clear();
+		this.#notify();
+	}
+
+	#notify() {
+		if (this.#waiters.length === 0) return;
+		const list = this.#waiters.splice(0);
+		for (const fn of list) fn();
 	}
 
 	#clear() {
@@ -229,11 +257,18 @@ export class SampleQueue implements FrameQueue {
 					return;
 				}
 				this.#frames.push(frame);
+				this.#notify();
 			}
-			if (id === this.#genId) this.#done = true;
+			if (id === this.#genId) {
+				this.#done = true;
+				this.#notify();
+			}
 		} catch {
 			// Decode failure mid-stream: keep the last good frame on screen
-			if (id === this.#genId) this.#done = true;
+			if (id === this.#genId) {
+				this.#done = true;
+				this.#notify();
+			}
 		}
 	}
 }

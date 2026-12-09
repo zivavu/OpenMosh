@@ -388,10 +388,11 @@ async function convert(id: number, file: File) {
 	const stopIfCancelled = () => {
 		if (cancelled.has(id)) throw new Error("cancelled");
 	};
+	let input: Input | null = null;
 	try {
 		drawTier = 0;
 		loggedTier.clear();
-		const input = new Input({
+		input = new Input({
 			source: new BlobSource(file),
 			formats: ALL_FORMATS,
 		});
@@ -442,14 +443,15 @@ async function convert(id: number, file: File) {
 		conversions.delete(id);
 		if (!target.buffer) throw new Error("proxy produced no data");
 		const blob = new Blob([target.buffer], { type: "video/mp4" });
-		await reportProxy(blob, sourceRealtime);
 		post({ type: "done", id, blob });
+		if (import.meta.env.DEV) void reportProxy(blob, sourceRealtime);
 	} catch (error) {
 		// Cancel or a mid-stream failure, both read as "no proxy"; nothing else logs.
 		conversions.delete(id);
 		console.error(`[proxy] conversion ${id} failed`, error);
 		post({ type: "failed", id, reason: String(error) });
 	} finally {
+		input?.dispose();
 		cancelled.delete(id);
 	}
 }

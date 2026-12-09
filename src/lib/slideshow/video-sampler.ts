@@ -233,7 +233,12 @@ export class SlideVideoSampler {
 			} else if (performance.now() - lastProgress > STALL_MS) {
 				return null;
 			}
-			await sleep(5);
+			const remaining = Math.max(
+				1,
+				STALL_MS - (performance.now() - lastProgress),
+			);
+			if (this.#queue.waitForUpdate) await this.#queue.waitForUpdate(remaining);
+			else await sleep(5);
 		}
 		return null;
 	}

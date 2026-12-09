@@ -118,7 +118,8 @@ export class ReverseFrames {
 			const frame = queue.takeHead();
 			if (!frame) {
 				if (queue.done) break;
-				await sleep(4);
+				if (queue.waitForUpdate) await queue.waitForUpdate(100);
+				else await sleep(4);
 				continue;
 			}
 			if (frame.timestamp >= end) {

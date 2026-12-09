@@ -72,6 +72,7 @@ function getWorker(): Worker | null {
 			worker = null;
 			for (const resolve of opens.values()) resolve(null);
 			opens.clear();
+			for (const q of queues.values()) q.wake();
 		};
 		worker = spawned;
 		return worker;
@@ -145,6 +146,7 @@ class WorkerFrameQueue implements FrameQueue {
 	#head = 0;
 	#received = 0;
 	#disposed = false;
+	#waiters: (() => void)[] = [];
 
 	constructor(target: Worker, id: number) {
 		this.#worker = target;
@@ -202,6 +204,24 @@ class WorkerFrameQueue implements FrameQueue {
 		return frame;
 	}
 
+	waitForUpdate(timeoutMs?: number): Promise<void> {
+		if (this.#disposed || this.done) return Promise.resolve();
+		return new Promise<void>((resolve) => {
+			let timer: ReturnType<typeof setTimeout> | null = null;
+			const done = () => {
+				if (timer !== null) {
+					clearTimeout(timer);
+					timer = null;
+				}
+				const idx = this.#waiters.indexOf(done);
+				if (idx !== -1) this.#waiters.splice(idx, 1);
+				resolve();
+			};
+			this.#waiters.push(done);
+			if (timeoutMs !== undefined) timer = setTimeout(done, timeoutMs);
+		});
+	}
+
 	dispose() {
 		if (this.#disposed) return;
 		this.#disposed = true;
@@ -209,6 +229,7 @@ class WorkerFrameQueue implements FrameQueue {
 		this.#frames = [];
 		queues.delete(this.#id);
 		this.#post({ type: "close", id: this.#id });
+		this.wake();
 	}
 
 	/** A frame off the wire, or a stale one from before the last restart. */
@@ -221,10 +242,20 @@ class WorkerFrameQueue implements FrameQueue {
 		this.#head = frame.timestamp / 1e6;
 		this.#received++;
 		decodeStats.frames++;
+		this.wake();
 	}
 
 	finish(gen: number) {
-		if (gen === this.#gen) this.#done = true;
+		if (gen === this.#gen) {
+			this.#done = true;
+			this.wake();
+		}
+	}
+
+	wake() {
+		if (this.#waiters.length === 0) return;
+		const list = this.#waiters.splice(0);
+		for (const fn of list) fn();
 	}
 
 	#credit(n: number) {
