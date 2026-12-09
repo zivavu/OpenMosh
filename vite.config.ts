@@ -133,6 +133,8 @@ const OFFLINE_SKIP = new Set(["og.jpg"]);
 const OFFLINE_SKIP_SOURCES = "assets/screenshots/";
 /** Text-overlay fonts are half the build and load on demand, so the worker caches them on use. */
 const ON_USE_DIR = "fonts/";
+/** Heavy optional codec and 3D decoder chunks load on demand and cache on first use. */
+const ON_USE_ASSET = /(?:mediabunny-aac-encoder|draco_decoder|meshopt_decoder)/;
 
 function listFiles(dir: string): string[] {
 	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -158,6 +160,7 @@ function serviceWorker(): Plugin {
 			const contents = new Map<string, string | Uint8Array>();
 			for (const out of Object.values(bundle)) {
 				if (out.fileName.endsWith(".map")) continue;
+				if (ON_USE_ASSET.test(out.fileName)) continue;
 				if (
 					out.type === "asset" &&
 					out.originalFileNames.some((f) => f.startsWith(OFFLINE_SKIP_SOURCES))

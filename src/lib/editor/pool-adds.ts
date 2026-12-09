@@ -7,7 +7,7 @@ import {
 	type MediaLane,
 	type MediaTimeline,
 } from "../media";
-import { isMeshFile } from "../mesh";
+import { isMeshFile } from "../mesh/file-type";
 import {
 	diagnoseModel,
 	isOtherModelFile,

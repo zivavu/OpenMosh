@@ -8,14 +8,8 @@ import { GeneratedSizeSync, readGenerated, specRender } from "../generators";
 import { isLiveSpec, type LiveSpec } from "../generators/live";
 import { isSvgFile, rasterizeSvg } from "../media/svg";
 import { gifsToVideo } from "../media/gif";
-import {
-	asMeshFile,
-	isMeshFile,
-	parseMesh,
-	type Mesh,
-	type MeshAnimation,
-} from "../mesh";
-import { renderMeshThumb } from "../mesh/thumb";
+import { asMeshFile, isMeshFile } from "../mesh/file-type";
+import type { Mesh, MeshAnimation } from "../mesh/mesh";
 import { isCutListFile, readCutList, type CutList } from "../media/cut-list";
 import type { SourceImage } from "../gl/renderer";
 import { ImageCache } from "./image-cache";
@@ -650,11 +644,13 @@ export class SequenceSourceRegistry {
 		file: File,
 		storedThumb?: Blob | null,
 	): Promise<SequenceSource | null> {
+		const { parseMesh } = await import("../mesh");
 		const mesh = await parseMesh(file);
 		if (!mesh) return null;
 		const id = stableSourceId(file);
 		let thumb = storedThumb ?? null;
 		if (!thumb) {
+			const { renderMeshThumb } = await import("../mesh/thumb");
 			thumb = await renderMeshThumb(mesh, MODEL_THUMB_SIZE).catch(() => null);
 			if (thumb) {
 				void putMediaProbes([

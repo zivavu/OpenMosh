@@ -39,7 +39,7 @@
 	import { untrack } from "svelte";
 	import type { GlRenderer } from "../../gl/renderer";
 	import { lazy } from "../../lazy";
-	import { isMeshFile, MESH_ACCEPT } from "../../mesh";
+	import { isMeshFile, MESH_ACCEPT } from "../../mesh/file-type";
 	import { isSvgFile } from "../../media/svg";
 	import { withMediaType } from "../../media/file-type";
 	import { pastedFiles } from "../../media/paste";
@@ -61,7 +61,6 @@
 	import { showToast } from "./toast.svelte";
 	import { fmtAgo } from "../../utils";
 	import { backupJob, saveBackup } from "../../backup/backup-job.svelte";
-	import { downloadProjectFile } from "../../project-file/export";
 	import { isModalKeyboardOpen } from "../../modal-keyboard";
 	import { isInteractiveTarget } from "../../editor/shortcut-target";
 	import {
@@ -254,7 +253,9 @@
 
 	/** Save a project or edit to a file without opening it. */
 	function downloadProject(key: string, mode: ProjectFileMode) {
-		void downloadProjectFile(key, { mode });
+		void import("../../project-file/export").then(({ downloadProjectFile }) =>
+			downloadProjectFile(key, { mode }),
+		);
 	}
 
 	let dragging = $state(false);

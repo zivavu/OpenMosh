@@ -1,5 +1,5 @@
 import type { GlRenderer } from "../gl/renderer";
-import { parseMesh, type Mesh } from "../mesh";
+import type { Mesh } from "../mesh/mesh";
 import { readGenerated } from "../generators";
 import { isLiveSpec, type LiveSpec } from "../generators/live";
 import { mediaLayerSides, type ResolvedMediaLayer } from "../media";
@@ -55,6 +55,7 @@ export async function createMediaExportLayers(
 				}
 				if (src.kind === "model") {
 					if (meshes.has(src.id)) return;
+					const { parseMesh } = await import("../mesh");
 					const mesh = await parseMesh(src.file);
 					if (mesh) meshes.set(src.id, mesh);
 					return;
