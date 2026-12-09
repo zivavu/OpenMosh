@@ -1,5 +1,44 @@
 # Changelog
 
+## [1.0.11](https://github.com/zivavu/OpenMosh/compare/v1.0.10...v1.0.11) (2026-12-09)
+
+In the editor and single mode, effect sliders can cycle on the project's beat. Each runs a wave of its own length, from an eighth of a beat to 16 bars, and stays in step across cuts. Text clips move, scale, turn and fade with keys, cycles or the music, and their text can appear a word, letter or line at a time, across the clip or on the beat. There's a new Ink Fade effect that dissolves a layer's edges and an ink spill transition for layer clips, and WebM exports can keep a transparent background. The installed app opens files, and you can share photos and videos to it. In single mode, Stop freezes every effect, and the play button shows whenever something moves. Startup downloads less. Heavy effects, slider drags and timeline edits run lighter, 3D models load faster, exports use less memory, and autosave and song analysis are quicker.
+
+
+### Added
+
+* Add an Ink Fade effect that dissolves a layer's edges ([dd844d4](https://github.com/zivavu/OpenMosh/commit/dd844d4be51ed75916bcd22ac5aa36e7f741c11c))
+* Add an ink spill transition for layer clips ([9922cf8](https://github.com/zivavu/OpenMosh/commit/9922cf8bf7c898b406d6fcbbff6d31a2fa2e0009))
+* Call the Field group Generator in Generate ([3782bbd](https://github.com/zivavu/OpenMosh/commit/3782bbdda4fd36044472137a9cda8f129f682b64))
+* Close the note above the effects in random and smooth slideshows ([d4fe33f](https://github.com/zivavu/OpenMosh/commit/d4fe33f87ab323858d00bb70c78f1dcd9d49119e))
+* Cycle effect sliders on the project's beat, each wave from 1/8 beat to 16 bars long ([7301782](https://github.com/zivavu/OpenMosh/commit/73017825bdc4cea9feb35770f774c8081b88c038), [f771c69](https://github.com/zivavu/OpenMosh/commit/f771c69a58272e9fd9f8d3eb981fb36ffd0bc105), [fa44850](https://github.com/zivavu/OpenMosh/commit/fa44850e60265543d8375bb942da9d805d4ebd55))
+* Export WebM with a transparent background ([b7803d1](https://github.com/zivavu/OpenMosh/commit/b7803d11d52c759b0a762efd70faf54a739c2657))
+* Move, scale, turn and fade text clips with keys, cycles or the music, and reveal their text a word, letter or line at a time, across the clip or on the beat ([f19cad5](https://github.com/zivavu/OpenMosh/commit/f19cad56caf054d2cd7b6c5b3feab105a3edb6e6), [675a610](https://github.com/zivavu/OpenMosh/commit/675a6105f89847a62bb502ffb289bd19b8c8ae61))
+* Open files with the installed app and share photos and videos to it ([2a52557](https://github.com/zivavu/OpenMosh/commit/2a52557423fbddd955a9853b2194d0bb5a04c95e))
+* Open the library on the tab you last picked ([75b7172](https://github.com/zivavu/OpenMosh/commit/75b717262d409cd1a9bac521a3d0f62919e279df))
+* Set the mosh tab's link band from All links ([d35e3ab](https://github.com/zivavu/OpenMosh/commit/d35e3ab3b9502758f95aaeee8bb269d262e541c4))
+* Show the music link button as an icon ([2f52516](https://github.com/zivavu/OpenMosh/commit/2f525168eef6b7518bb265ee3d78bc359a5700d8))
+* Show the play button in single mode whenever something moves, and freeze every effect on Stop ([6736e9f](https://github.com/zivavu/OpenMosh/commit/6736e9ff403c225e4043ecc1116b0ecd3827120f), [8824a56](https://github.com/zivavu/OpenMosh/commit/8824a569464e2e421f2597374e57569381e30bef))
+
+
+### Fixed
+
+* Hide Fold all once the text timeline is off ([de427a2](https://github.com/zivavu/OpenMosh/commit/de427a28d5fea40ab84337ec7ffe6d4440ffe498))
+* Keep music links moving on keyed effects of layer clips ([01021e7](https://github.com/zivavu/OpenMosh/commit/01021e71dd5a376f356932858c7f213fc4b3dbaa))
+* Remove the empty row under the slideshow timeline ([ecc943a](https://github.com/zivavu/OpenMosh/commit/ecc943ae6b0cc19e1573df453a01cf52cb58c0f8))
+* Stop a held arrow key from freezing the editor ([1bafb1a](https://github.com/zivavu/OpenMosh/commit/1bafb1aa52bafc12f66212db63e9245977843ac4))
+* Stop the mosh arrows from doubling a live generator ([a108cba](https://github.com/zivavu/OpenMosh/commit/a108cba43c5683fc861d43f92a9ebdeb86bf30d2))
+
+
+### Faster
+
+* Drag sliders, roll clips and edit the timeline with less lag, and lay out text overlays with less work ([e8b13c1](https://github.com/zivavu/OpenMosh/commit/e8b13c15943dda8b98e4c0c23c928574bbb6b00f), [735af05](https://github.com/zivavu/OpenMosh/commit/735af05a9aabae4556076fc43d138c2e440097a3), [99daddf](https://github.com/zivavu/OpenMosh/commit/99daddf5880173ccada6468ceecee3b3e37fc080))
+* Draw frames with less overhead: heavy effects and gradients render faster, and the renderer no longer leaks GPU memory ([e0c2878](https://github.com/zivavu/OpenMosh/commit/e0c287875d09e0145fb6de36248bb0dc04b9888b), [de6c6d8](https://github.com/zivavu/OpenMosh/commit/de6c6d8731919ed345f09e68e6468cac452c9ece))
+* Export with less memory, and decode video without polling ([c5e295c](https://github.com/zivavu/OpenMosh/commit/c5e295ca8936f85d2d6ab75d334039b977fbc548))
+* Load 3D models faster and skin animated ones with less work ([916f518](https://github.com/zivavu/OpenMosh/commit/916f51854ac03df85eaaf1abd615033ccb2f3b54))
+* Speed up autosave, song analysis and media tools ([6876a21](https://github.com/zivavu/OpenMosh/commit/6876a21ca681e8b53261d92910b239999c773e84))
+* Start up faster with a smaller first download and offline cache, and warm shaders without holding up the page ([1d09750](https://github.com/zivavu/OpenMosh/commit/1d0975085e09f0e99eb60c69a30a301149a0a381), [907249a](https://github.com/zivavu/OpenMosh/commit/907249ae5afb2514b7cb6a173e8d16ed39dceabb))
+
 ## [1.0.10](https://github.com/zivavu/OpenMosh/compare/v1.0.9...v1.0.10) (2026-12-04)
 
 Edit media has a fourth tool, Motion, that removes a video's still background. It works out the background from the video and cuts every frame against it, and where it gets a spot wrong, a brush fixes it: Remove counts what's under it as background, Keep makes sure it's never cut. Clips speed up to 8×. Generated images render several at a time and a batch can be stopped mid-render, and live generators preview at full quality again unless you turn on Optimize live generators in Settings. Projects reopen faster: the editor skips decoding media it has seen before, opens large videos on their preview copy and starts the preview as soon as the timeline's media is in. The Storage window shows a glitchy loader while it reads, and the upload screen's demo starts off in Firefox and its Stop button can be clicked.
