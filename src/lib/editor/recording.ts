@@ -31,6 +31,7 @@ import type { MoshOptions } from "./mosh";
 import { createMediaExportLayers } from "./media-export-layers";
 import { createMediaChainSource, laneSourceIds } from "../media";
 import type { MediaTimeline, ResolvedMediaLayer, SourceEdit } from "../media";
+import type { Mesh } from "../mesh/mesh";
 import type { SequenceSource } from "./sequence-sources.svelte";
 
 const SEEK_FAILED =
@@ -91,6 +92,8 @@ export interface RecordingContext {
 	moshOptions?: MoshOptions;
 	/** The pool the media lanes draw from. Both modes have one. */
 	layerSources?: SequenceSource[];
+	/** Lookup for already-parsed 3D meshes, so export doesn't parse them again. */
+	meshOf?: (id: string) => Mesh | undefined;
 	/** Per-source edits: the rate each clip walks its media at. */
 	sourceEdits?: Record<string, SourceEdit>;
 	/** Master-clock time the export's frame 0 lands on. */
@@ -136,6 +139,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 		moshOptions,
 		sourceEdits = {},
 		layerSources = [],
+		meshOf,
 		textTimeOffset = 0,
 		textTimeScale = 1,
 		bpm = 0,
@@ -356,6 +360,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 				laneSources,
 				renderer,
 				Math.max(canvas.width, canvas.height),
+				meshOf,
 			);
 		}
 		const modelIds = new Set(

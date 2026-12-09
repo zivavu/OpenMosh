@@ -3016,6 +3016,7 @@
 						: null,
 					moshOptions: getMoshOptions(),
 					layerSources: sourceRegistry.sources,
+					meshOf: (id) => sourceRegistry.mesh(id),
 					sourceEdits: $state.snapshot(sourceRegistry.edits) as Record<
 						string,
 						SourceEdit

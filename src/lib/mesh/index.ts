@@ -67,19 +67,31 @@ const MAX_TEXTURE_SIDE = 2048;
 const TEXTURE_BUDGET = 64 * 1024 * 1024;
 
 /** Every picture decoded and scaled to one size; one that won't decode becomes
- * white, so it shows its material colour. Empty when none decode. Read one at a
- * time, sized first and then decoded straight to that size, so a model with many
- * large maps never holds them all at full size. */
+ * white, so it shows its material colour. Empty when none decode. Keeps the first
+ * decode whenever memory allows and only resizes maps whose size differs. */
 async function decodeTextures(images: Mesh["images"]): Promise<ImageBitmap[]> {
-	const blobOf = (image: Mesh["images"][number]) =>
-		new Blob([image.bytes as BlobPart], { type: image.mime });
+	const blobs = images.map(
+		(image) => new Blob([image.bytes as BlobPart], { type: image.mime }),
+	);
 	const sizes: ({ width: number; height: number } | null)[] = [];
-	for (const image of images) {
-		const bitmap = await createImageBitmap(blobOf(image), DECODE).catch(
-			() => null,
-		);
-		sizes.push(bitmap && { width: bitmap.width, height: bitmap.height });
-		bitmap?.close();
+	const held: (ImageBitmap | null)[] = [];
+	let heldPixels = 0;
+	for (const blob of blobs) {
+		const bitmap = await createImageBitmap(blob, DECODE).catch(() => null);
+		if (!bitmap) {
+			sizes.push(null);
+			held.push(null);
+			continue;
+		}
+		sizes.push({ width: bitmap.width, height: bitmap.height });
+		const px = bitmap.width * bitmap.height;
+		if (heldPixels + px <= TEXTURE_BUDGET) {
+			heldPixels += px;
+			held.push(bitmap);
+		} else {
+			bitmap.close();
+			held.push(null);
+		}
 	}
 	const ok = sizes.filter((s) => s !== null);
 	if (ok.length === 0) return [];
@@ -90,14 +102,26 @@ async function decodeTextures(images: Mesh["images"]): Promise<ImageBitmap[]> {
 		h = Math.ceil(h / 2);
 	}
 	const sized = { ...DECODE, resizeWidth: w, resizeHeight: h } as const;
-	const white = new ImageData(1, 1);
-	white.data.fill(255);
+	let white: ImageData | null = null;
+	const whiteBitmap = () => {
+		if (!white) {
+			white = new ImageData(1, 1);
+			white.data.fill(255);
+		}
+		return createImageBitmap(white, sized);
+	};
 	const out: ImageBitmap[] = [];
-	for (const [i, image] of images.entries()) {
+	for (let i = 0; i < images.length; i++) {
+		const existing = held[i];
+		if (existing && existing.width === w && existing.height === h) {
+			out.push(existing);
+			continue;
+		}
+		existing?.close();
 		const bitmap = sizes[i]
-			? await createImageBitmap(blobOf(image), sized).catch(() => null)
+			? await createImageBitmap(blobs[i], sized).catch(() => null)
 			: null;
-		out.push(bitmap ?? (await createImageBitmap(white, sized)));
+		out.push(bitmap ?? (await whiteBitmap()));
 	}
 	return out;
 }

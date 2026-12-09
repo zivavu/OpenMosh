@@ -1,4 +1,10 @@
-import { compose, identity, multiply, slerp, type Mat4 } from "./mat4";
+import {
+	composeInto,
+	identity,
+	multiplyInto,
+	slerpInto,
+	type Mat4,
+} from "./mat4";
 import { MeshBuilder, type Mesh, type Morph, type Rig } from "./mesh";
 
 interface GltfNode {
@@ -98,6 +104,11 @@ const COMPONENTS: Record<string, number> = {
 	MAT4: 16,
 };
 
+const utf8 = new TextDecoder();
+const IDENTITY = new Float32Array([
+	1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+]);
+
 /** Zero floats accessors with no buffer view may ask for between them, at most, and
  * per byte of the file: the count is only a claim, so it can't size the allocation. */
 const MAX_ZERO_ACCESSOR = 1 << 24;
@@ -117,7 +128,7 @@ export function readGlb(
 ): { json: Gltf; bin: Uint8Array } | null {
 	const chunks = readChunks(bytes);
 	if (!chunks) return null;
-	const json = JSON.parse(new TextDecoder().decode(chunks.json)) as Gltf;
+	const json = JSON.parse(utf8.decode(chunks.json)) as Gltf;
 	return { json, bin: chunks.bin };
 }
 
@@ -180,37 +191,78 @@ export function parseGltf(
 		) {
 			throw new Error("accessor runs past its view");
 		}
-		const data = new Float32Array(acc.count * size);
+		const total = acc.count * size;
+		const data = new Float32Array(total);
+		const tight = stride === width * size;
+		const byteStart = bytes.byteOffset + start;
+		if (tight && acc.componentType === 5126 && (byteStart & 3) === 0) {
+			data.set(new Float32Array(bytes.buffer, byteStart, total));
+			return { data, size };
+		}
 		const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 		const norm = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 }[
 			acc.componentType
 		];
-		for (let i = 0; i < acc.count; i++) {
-			for (let c = 0; c < size; c++) {
-				const at = start + i * stride + c * width;
-				let v: number;
-				switch (acc.componentType) {
-					case 5120:
-						v = dv.getInt8(at);
-						break;
-					case 5121:
-						v = dv.getUint8(at);
-						break;
-					case 5122:
-						v = dv.getInt16(at, true);
-						break;
-					case 5123:
-						v = dv.getUint16(at, true);
-						break;
-					case 5125:
-						v = dv.getUint32(at, true);
-						break;
-					default:
-						v = dv.getFloat32(at, true);
+		const scale = acc.normalized && norm ? 1 / norm : 0;
+		const count = acc.count;
+		switch (acc.componentType) {
+			case 5120:
+				for (let i = 0; i < count; i++) {
+					const row = start + i * stride;
+					const dst = i * size;
+					for (let c = 0; c < size; c++) {
+						const v = dv.getInt8(row + c);
+						data[dst + c] = scale ? Math.max(v * scale, -1) : v;
+					}
 				}
-				data[i * size + c] =
-					acc.normalized && norm ? Math.max(v / norm, -1) : v;
-			}
+				break;
+			case 5121:
+				for (let i = 0; i < count; i++) {
+					const row = start + i * stride;
+					const dst = i * size;
+					for (let c = 0; c < size; c++) {
+						const v = bytes[row + c];
+						data[dst + c] = scale ? v * scale : v;
+					}
+				}
+				break;
+			case 5122:
+				for (let i = 0; i < count; i++) {
+					const row = start + i * stride;
+					const dst = i * size;
+					for (let c = 0; c < size; c++) {
+						const v = dv.getInt16(row + c * 2, true);
+						data[dst + c] = scale ? Math.max(v * scale, -1) : v;
+					}
+				}
+				break;
+			case 5123:
+				for (let i = 0; i < count; i++) {
+					const row = start + i * stride;
+					const dst = i * size;
+					for (let c = 0; c < size; c++) {
+						const v = dv.getUint16(row + c * 2, true);
+						data[dst + c] = scale ? v * scale : v;
+					}
+				}
+				break;
+			case 5125:
+				for (let i = 0; i < count; i++) {
+					const row = start + i * stride;
+					const dst = i * size;
+					for (let c = 0; c < size; c++) {
+						data[dst + c] = dv.getUint32(row + c * 4, true);
+					}
+				}
+				break;
+			default:
+				for (let i = 0; i < count; i++) {
+					const row = start + i * stride;
+					const dst = i * size;
+					for (let c = 0; c < size; c++) {
+						data[dst + c] = dv.getFloat32(row + c * 4, true);
+					}
+				}
 		}
 		return { data, size };
 	};
@@ -250,6 +302,7 @@ export function parseGltf(
 	const morphDeltas: number[] = [];
 	const weightSlots = new Map<number, { base: number; defaults: number[] }>();
 	let slots = 0;
+	let emittedTriVerts = 0;
 	/** Image index to texture layer. */
 	const layerOf = new Map<number, number>();
 	const imageOf = (material: number | undefined) => {
@@ -258,6 +311,33 @@ export function parseGltf(
 				?.index;
 		return tex === undefined ? undefined : json.textures?.[tex]?.source;
 	};
+
+	// Reusable corner scratch buffers to avoid millions of tiny allocations on big meshes.
+	const p0 = [0, 0, 0],
+		p1 = [0, 0, 0],
+		p2 = [0, 0, 0];
+	const n0 = [0, 0, 0],
+		n1 = [0, 0, 0],
+		n2 = [0, 0, 0];
+	const uv0 = [0, 0, 0],
+		uv1 = [0, 0, 0],
+		uv2 = [0, 0, 0];
+	const j0 = [0, 0, 0, 0],
+		j1 = [0, 0, 0, 0],
+		j2 = [0, 0, 0, 0];
+	const w0 = [1, 0, 0, 0],
+		w1 = [1, 0, 0, 0],
+		w2 = [1, 0, 0, 0];
+	const c0 = [1, 1, 1],
+		c1 = [1, 1, 1],
+		c2 = [1, 1, 1];
+	const ps = [p0, p1, p2];
+	const ns: [number[], number[], number[]] = [n0, n1, n2];
+	const uvs: [number[], number[], number[]] = [uv0, uv1, uv2];
+	const js: [number[], number[], number[]] = [j0, j1, j2];
+	const ws: [number[], number[], number[]] = [w0, w1, w2];
+	const cs: [number[], number[], number[]] = [c0, c1, c2];
+	const triExtra = { uvs, joints: js, weights: ws };
 
 	for (const nodeIndex of order) {
 		const node = nodes[nodeIndex];
@@ -325,19 +405,89 @@ export function parseGltf(
 						),
 					)
 				: [boneFor(`n${nodeIndex}`, nodeIndex, identity())];
+			const defaultJoint = slotOfJoint[0];
+			const uvTex = uv ? textured : 0;
+			const f0 = factor[0],
+				f1 = factor[1],
+				f2 = factor[2];
+			const vcolData = vcol?.data ?? null;
+			const vcolSize = vcol?.size ?? 0;
 
-			const corner = (v: number) => ({
-				p: pos.subarray(v * 3, v * 3 + 3),
-				n: nrm?.subarray(v * 3, v * 3 + 3) ?? null,
-				uv: [uv?.[v * 2] ?? 0, uv?.[v * 2 + 1] ?? 0, uv ? textured : 0],
-				j: [0, 1, 2, 3].map((k) =>
-					jnt ? (slotOfJoint[jnt[v * 4 + k]] ?? 0) : slotOfJoint[0],
-				),
-				w: weightsAt(wgt, v),
-				col: vcol
-					? [0, 1, 2].map((k) => factor[k] * vcol.data[v * vcol.size + k])
-					: [factor[0], factor[1], factor[2]],
-			});
+			const fillCorner = (k: number, v: number) => {
+				const p = ps[k];
+				const v3 = v * 3;
+				p[0] = pos[v3];
+				p[1] = pos[v3 + 1];
+				p[2] = pos[v3 + 2];
+				if (nrm) {
+					const n = ns[k];
+					n[0] = nrm[v3];
+					n[1] = nrm[v3 + 1];
+					n[2] = nrm[v3 + 2];
+				}
+				const u = uvs[k];
+				if (uv) {
+					const v2 = v * 2;
+					u[0] = uv[v2];
+					u[1] = uv[v2 + 1];
+					u[2] = uvTex;
+				} else {
+					u[0] = 0;
+					u[1] = 0;
+					u[2] = 0;
+				}
+				const j = js[k];
+				if (jnt) {
+					const v4 = v * 4;
+					j[0] = slotOfJoint[jnt[v4]] ?? 0;
+					j[1] = slotOfJoint[jnt[v4 + 1]] ?? 0;
+					j[2] = slotOfJoint[jnt[v4 + 2]] ?? 0;
+					j[3] = slotOfJoint[jnt[v4 + 3]] ?? 0;
+				} else {
+					j[0] = defaultJoint;
+					j[1] = defaultJoint;
+					j[2] = defaultJoint;
+					j[3] = defaultJoint;
+				}
+				const w = ws[k];
+				if (wgt) {
+					const v4 = v * 4;
+					const a = wgt[v4];
+					const b = wgt[v4 + 1];
+					const c = wgt[v4 + 2];
+					const d = wgt[v4 + 3];
+					const sum = a + b + c + d;
+					if (sum > 1e-6) {
+						const inv = 1 / sum;
+						w[0] = a * inv;
+						w[1] = b * inv;
+						w[2] = c * inv;
+						w[3] = d * inv;
+					} else {
+						w[0] = 1;
+						w[1] = 0;
+						w[2] = 0;
+						w[3] = 0;
+					}
+				} else {
+					w[0] = 1;
+					w[1] = 0;
+					w[2] = 0;
+					w[3] = 0;
+				}
+				const col = cs[k];
+				if (vcolData) {
+					const vc = v * vcolSize;
+					col[0] = f0 * vcolData[vc];
+					col[1] = f1 * vcolData[vc + 1];
+					col[2] = f2 * vcolData[vc + 2];
+				} else {
+					col[0] = f0;
+					col[1] = f1;
+					col[2] = f2;
+				}
+			};
+
 			const count = index ? index.length : pos.length / 3;
 			const vertexAt = (i: number) => (index ? index[i] : i);
 			const targets = (prim.targets ?? []).map((t) =>
@@ -345,14 +495,17 @@ export function parseGltf(
 			);
 			if (mode === POINTS) {
 				for (let i = 0; i < count; i++) {
-					const c = corner(vertexAt(i));
-					builder.point(c.p, c.col, { uv: c.uv, joints: c.j, weights: c.w });
+					fillCorner(0, vertexAt(i));
+					builder.point(p0, c0, { uv: uv0, joints: j0, weights: w0 });
 				}
 				continue;
 			}
 			const tris = triangleCorners(mode, count);
-			const corners = tris.length * 3;
-			let morph = [0, 0, 0, 0];
+			const corners = tris.length;
+			let m0 = 0,
+				m1 = 0,
+				m2 = 0,
+				m3 = 0;
 			if (targets.length > 0) {
 				let slot = weightSlots.get(nodeIndex);
 				if (!slot) {
@@ -365,38 +518,37 @@ export function parseGltf(
 					weightSlots.set(nodeIndex, slot);
 					slots += targets.length;
 				}
-				const first = morphLayout.length / 4;
+				for (let z = emittedTriVerts * 4 - morphLayout.length; z > 0; z--)
+					morphLayout.push(0);
+				const first = emittedTriVerts;
 				const at = morphDeltas.length / 3;
-				morph = [at - first, slot.base, targets.length, corners];
+				m0 = at - first;
+				m1 = slot.base;
+				m2 = targets.length;
+				m3 = corners;
 				for (let n = targets.length * corners * 3; n > 0; n--)
 					morphDeltas.push(0);
 				targets.forEach((t, k) => {
 					if (!t) return;
-					tris.forEach((tri, n) =>
-						tri.forEach((i, j) => {
-							const v = vertexAt(i);
-							const to = (at + k * corners + n * 3 + j) * 3;
-							for (let c = 0; c < 3; c++) morphDeltas[to + c] = t[v * 3 + c];
-						}),
-					);
+					for (let c = 0; c < corners; c++) {
+						const v = vertexAt(tris[c]);
+						const to = (at + k * corners + c) * 3;
+						morphDeltas[to] = t[v * 3];
+						morphDeltas[to + 1] = t[v * 3 + 1];
+						morphDeltas[to + 2] = t[v * 3 + 2];
+					}
 				});
 			}
-			for (const tri of tris) {
-				morphLayout.push(...morph, ...morph, ...morph);
-				const c = tri.map((i) => corner(vertexAt(i)));
-				builder.triangle(
-					c[0].p,
-					c[1].p,
-					c[2].p,
-					c.every((x) => x.n) ? [c[0].n!, c[1].n!, c[2].n!] : null,
-					[c[0].col, c[1].col, c[2].col],
-					{
-						uvs: [c[0].uv, c[1].uv, c[2].uv],
-						joints: [c[0].j, c[1].j, c[2].j],
-						weights: [c[0].w, c[1].w, c[2].w],
-					},
-				);
+			for (let t = 0; t < corners; t += 3) {
+				if (slots > 0) {
+					morphLayout.push(m0, m1, m2, m3, m0, m1, m2, m3, m0, m1, m2, m3);
+				}
+				fillCorner(0, vertexAt(tris[t]));
+				fillCorner(1, vertexAt(tris[t + 1]));
+				fillCorner(2, vertexAt(tris[t + 2]));
+				builder.triangle(p0, p1, p2, nrm ? ns : null, cs, triExtra);
 			}
+			emittedTriVerts += corners;
 		}
 	}
 	if (bones.length === 0) return null;
@@ -410,7 +562,7 @@ export function parseGltf(
 		accessor,
 		weightSlots,
 	);
-	const mesh = builder.buildSkinned(rig);
+	const mesh = builder.buildSkinned(rig, slots > 0);
 	if (!mesh) return null;
 	if (slots > 0 && !mesh.points && rig.weights) {
 		mesh.morph = {
@@ -441,18 +593,38 @@ const TRIANGLE_FAN = 6;
 const DRAWN_MODES = new Set([POINTS, TRIANGLES, TRIANGLE_STRIP, TRIANGLE_FAN]);
 
 /** The corners of each triangle a list, strip or fan of `count` vertices draws. */
-function triangleCorners(mode: number, count: number): number[][] {
-	const tris: number[][] = [];
+function triangleCorners(mode: number, count: number): Int32Array {
 	if (mode === TRIANGLE_STRIP) {
+		const n = Math.max(0, count - 2);
+		const tris = new Int32Array(n * 3);
 		// Every other strip triangle swaps two corners to keep the winding.
-		for (let i = 0; i + 2 < count; i++) {
-			tris.push(i % 2 ? [i + 1, i, i + 2] : [i, i + 1, i + 2]);
+		for (let i = 0; i < n; i++) {
+			const o = i * 3;
+			if (i & 1) {
+				tris[o] = i + 1;
+				tris[o + 1] = i;
+			} else {
+				tris[o] = i;
+				tris[o + 1] = i + 1;
+			}
+			tris[o + 2] = i + 2;
 		}
-	} else if (mode === TRIANGLE_FAN) {
-		for (let i = 1; i + 1 < count; i++) tris.push([0, i, i + 1]);
-	} else {
-		for (let i = 0; i + 2 < count; i += 3) tris.push([i, i + 1, i + 2]);
+		return tris;
 	}
+	if (mode === TRIANGLE_FAN) {
+		const n = Math.max(0, count - 2);
+		const tris = new Int32Array(n * 3);
+		for (let i = 0; i < n; i++) {
+			const o = i * 3;
+			tris[o] = 0;
+			tris[o + 1] = i + 1;
+			tris[o + 2] = i + 2;
+		}
+		return tris;
+	}
+	const n = Math.floor(count / 3) * 3;
+	const tris = new Int32Array(n);
+	for (let i = 0; i < n; i++) tris[i] = i;
 	return tris;
 }
 
@@ -470,14 +642,6 @@ function transformUvs(uv: Float32Array, t: UvTransform | undefined) {
 		uv[i + 1] = -sin * u + cos * v + oy;
 	}
 	return uv;
-}
-
-/** Influences that add up to one; a vertex with none follows its first bone. */
-function weightsAt(wgt: Float32Array | null, v: number): number[] {
-	if (!wgt) return [1, 0, 0, 0];
-	const w = [0, 1, 2, 3].map((k) => wgt[v * 4 + k]);
-	const sum = w[0] + w[1] + w[2] + w[3];
-	return sum > 1e-6 ? w.map((x) => x / sum) : [1, 0, 0, 0];
 }
 
 function readChunks(
@@ -556,20 +720,50 @@ function buildRig(
 		return { name: anim.name || `Animation ${i + 1}`, duration, tracks };
 	});
 
-	const rest = nodes.map((n) => {
-		if (n.matrix) return { matrix: n.matrix as Mat4 };
-		return {
-			t: n.translation ?? [0, 0, 0],
-			r: n.rotation ?? [0, 0, 0, 1],
-			s: n.scale ?? [1, 1, 1],
-		};
-	});
+	const n = nodes.length;
+	const restT = new Float32Array(n * 3);
+	const restR = new Float32Array(n * 4);
+	const restS = new Float32Array(n * 3);
+	const restMat = new Float32Array(n * 16);
+	const restHasMat = new Uint8Array(n);
+	for (let i = 0; i < n; i++) {
+		const node = nodes[i];
+		restR[i * 4 + 3] = 1;
+		restS[i * 3] = 1;
+		restS[i * 3 + 1] = 1;
+		restS[i * 3 + 2] = 1;
+		if (node.matrix) {
+			restHasMat[i] = 1;
+			restMat.set(node.matrix, i * 16);
+		} else {
+			if (node.translation) restT.set(node.translation, i * 3);
+			if (node.rotation) restR.set(node.rotation, i * 4);
+			if (node.scale) restS.set(node.scale, i * 3);
+		}
+	}
+
+	const localT = new Float32Array(n * 3);
+	const localR = new Float32Array(n * 4);
+	const localS = new Float32Array(n * 3);
+	const localHasMat = new Uint8Array(n);
+	const localMat = new Float32Array(16);
+	const worldMat = new Float32Array(n * 16);
+	const parentArr = Int32Array.from(parent);
+	const orderArr = Int32Array.from(order);
+
+	const boneCount = bones.length;
+	const boneNode = new Int32Array(boneCount);
+	const boneIbm = new Float32Array(boneCount * 16);
+	for (let b = 0; b < boneCount; b++) {
+		boneNode[b] = bones[b].node;
+		boneIbm.set(bones[b].inverseBind, b * 16);
+	}
 
 	const loop = (time: number, duration: number) =>
 		duration > 0 ? ((time % duration) + duration) % duration : 0;
 
 	return {
-		bones: bones.length,
+		bones: boneCount,
 		animations: clips.map(({ name, duration }) => ({ name, duration })),
 		weights(time, out, animation = 0) {
 			for (const { base, defaults } of weightSlots.values()) {
@@ -580,7 +774,7 @@ function buildRig(
 			const t = loop(time, clip.duration);
 			for (const track of clip.tracks) {
 				if (track.path !== "weights") continue;
-				out.set(sample(track, t), weightSlots.get(track.node)!.base);
+				sampleInto(track, t, out, weightSlots.get(track.node)!.base);
 			}
 		},
 		pose(time, out, animation = 0) {
@@ -588,59 +782,88 @@ function buildRig(
 			const duration = clip?.duration ?? 0;
 			const tracks = clip?.tracks ?? [];
 			const t = loop(time, duration);
-			const local = rest.map((r) => ({
-				t: r.t?.slice(),
-				r: r.r?.slice(),
-				s: r.s?.slice(),
-				matrix: r.matrix,
-			}));
-			for (const track of tracks) {
+			localT.set(restT);
+			localR.set(restR);
+			localS.set(restS);
+			localHasMat.set(restHasMat);
+			for (let ti = 0; ti < tracks.length; ti++) {
+				const track = tracks[ti];
 				if (track.path === "weights") continue;
-				const target = local[track.node];
-				const key =
-					track.path === "translation"
-						? "t"
-						: track.path === "rotation"
-							? "r"
-							: "s";
+				const nodeIdx = track.node;
 				// An animated node takes its transform from the track, not its rest matrix.
-				target.matrix = undefined;
-				target.t ??= [0, 0, 0];
-				target.r ??= [0, 0, 0, 1];
-				target.s ??= [1, 1, 1];
-				target[key] = sample(track, t);
+				localHasMat[nodeIdx] = 0;
+				if (track.path === "translation") {
+					sampleInto(track, t, localT, nodeIdx * 3);
+				} else if (track.path === "rotation") {
+					sampleInto(track, t, localR, nodeIdx * 4);
+				} else {
+					sampleInto(track, t, localS, nodeIdx * 3);
+				}
 			}
-			const world: Mat4[] = new Array(nodes.length);
-			for (const i of order) {
-				const l = local[i];
-				const m = l.matrix ?? compose(l.t!, l.r!, l.s!);
-				world[i] = parent[i] >= 0 ? multiply(world[parent[i]], m) : m;
+			for (let oi = 0; oi < orderArr.length; oi++) {
+				const i = orderArr[oi];
+				const p = parentArr[i];
+				const wOff = i * 16;
+				if (localHasMat[i]) {
+					if (p >= 0) {
+						multiplyInto(worldMat, restMat, worldMat, wOff, p * 16, wOff);
+					} else {
+						for (let k = 0; k < 16; k++) worldMat[wOff + k] = restMat[wOff + k];
+					}
+				} else if (p >= 0) {
+					composeInto(localT, localR, localS, localMat, 0, i * 3, i * 4, i * 3);
+					multiplyInto(worldMat, localMat, worldMat, wOff, p * 16, 0);
+				} else {
+					composeInto(
+						localT,
+						localR,
+						localS,
+						worldMat,
+						wOff,
+						i * 3,
+						i * 4,
+						i * 3,
+					);
+				}
 			}
-			bones.forEach((bone, b) => {
-				const m = multiply(world[bone.node] ?? identity(), bone.inverseBind);
-				for (let i = 0; i < 16; i++) out[b * 16 + i] = m[i];
-			});
+			for (let b = 0; b < boneCount; b++) {
+				const nodeIdx = boneNode[b];
+				const outOff = b * 16;
+				if (nodeIdx >= 0 && nodeIdx < n) {
+					multiplyInto(worldMat, boneIbm, out, outOff, nodeIdx * 16, outOff);
+				} else {
+					multiplyInto(IDENTITY, boneIbm, out, outOff, 0, outOff);
+				}
+			}
 		},
 	};
 }
 
-function sample(track: Track, t: number): number[] {
-	const { times, values, size } = track;
+function sampleInto(
+	track: Track,
+	t: number,
+	dest: Float32Array,
+	destOff: number,
+): void {
+	const { times, values, size, cubic } = track;
 	const n = times.length;
-	const stride = track.cubic ? size * 3 : size;
-	// Cubic tracks hold in-tangent, value, out-tangent; the value is enough here.
-	const at = (k: number) =>
-		Array.from(
-			values.subarray(
-				k * stride + (track.cubic ? size : 0),
-				k * stride + (track.cubic ? size : 0) + size,
-			),
-		);
+	const stride = cubic ? size * 3 : size;
+	const cubicOff = cubic ? size : 0;
 	if (n === 0) {
-		return track.path === "rotation" ? [0, 0, 0, 1] : new Array(size).fill(0);
+		for (let i = 0; i < size; i++) dest[destOff + i] = 0;
+		if (track.path === "rotation") dest[destOff + 3] = 1;
+		return;
 	}
-	if (t <= times[0] || n === 1) return at(0);
-	if (t >= times[n - 1]) return at(n - 1);
+	if (t <= times[0] || n === 1) {
+		const aOff = cubicOff;
+		for (let i = 0; i < size; i++) dest[destOff + i] = values[aOff + i];
+		return;
+	}
+	if (t >= times[n - 1]) {
+		const aOff = (n - 1) * stride + cubicOff;
+		for (let i = 0; i < size; i++) dest[destOff + i] = values[aOff + i];
+		return;
+	}
 	let lo = 0;
 	let hi = n - 1;
 	while (hi - lo > 1) {
@@ -648,11 +871,19 @@ function sample(track: Track, t: number): number[] {
 		if (times[mid] <= t) lo = mid;
 		else hi = mid;
 	}
-	const a = at(lo);
-	if (track.step) return a;
+	const aOff = lo * stride + cubicOff;
+	if (track.step) {
+		for (let i = 0; i < size; i++) dest[destOff + i] = values[aOff + i];
+		return;
+	}
 	const f = (t - times[lo]) / (times[hi] - times[lo]);
-	const b = at(hi);
-	return track.path === "rotation"
-		? slerp(a, b, f)
-		: a.map((v, i) => v + (b[i] - v) * f);
+	const bOff = hi * stride + cubicOff;
+	if (track.path === "rotation") {
+		slerpInto(values, aOff, values, bOff, f, dest, destOff);
+		return;
+	}
+	for (let i = 0; i < size; i++) {
+		const a = values[aOff + i];
+		dest[destOff + i] = a + (values[bOff + i] - a) * f;
+	}
 }
