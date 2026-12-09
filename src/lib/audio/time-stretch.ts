@@ -53,6 +53,8 @@ export function stretchAudioBuffer(
 	}
 
 	const maxStart = buffer.length - frame;
+	const invOverlap = 1 / overlap;
+	const COARSE_STEP = 4;
 	let srcPos = 0;
 	for (let outPos = hop; outPos < outLength; outPos += hop) {
 		const ideal = Math.min(Math.round(outPos * rate), maxStart);
@@ -62,9 +64,22 @@ export function stretchAudioBuffer(
 			const lo = Math.max(0, ideal - search);
 			const hi = Math.min(maxStart, ideal + search);
 			let bestScore = -Infinity;
-			for (let cand = lo; cand <= hi; cand++) {
+			// Coarse-to-fine search: step by 4 first, then refine around the peak.
+			for (let cand = lo; cand <= hi; cand += COARSE_STEP) {
 				let score = 0;
-				// Decimated cross-correlation: plenty for a similarity ranking.
+				for (let j = 0; j < overlap; j += 4) {
+					score += guide[natural + j] * guide[cand + j];
+				}
+				if (score > bestScore) {
+					bestScore = score;
+					best = cand;
+				}
+			}
+			const rLo = Math.max(lo, best - (COARSE_STEP - 1));
+			const rHi = Math.min(hi, best + (COARSE_STEP - 1));
+			for (let cand = rLo; cand <= rHi; cand++) {
+				if (cand === best) continue;
+				let score = 0;
 				for (let j = 0; j < overlap; j += 4) {
 					score += guide[natural + j] * guide[cand + j];
 				}
@@ -74,16 +89,17 @@ export function stretchAudioBuffer(
 				}
 			}
 		}
+		const n = Math.min(frame, outLength - outPos);
+		const ov = Math.min(overlap, n);
 		for (let ch = 0; ch < numberOfChannels; ch++) {
 			const src = channels[ch];
 			const dst = outChannels[ch];
-			const n = Math.min(frame, outLength - outPos);
-			for (let j = 0; j < n; j++) {
-				const v = src[best + j];
-				dst[outPos + j] =
-					j < overlap
-						? dst[outPos + j] * (1 - j / overlap) + v * (j / overlap)
-						: v;
+			for (let j = 0; j < ov; j++) {
+				const a = j * invOverlap;
+				dst[outPos + j] = dst[outPos + j] * (1 - a) + src[best + j] * a;
+			}
+			if (n > ov) {
+				dst.set(src.subarray(best + ov, best + n), outPos + ov);
 			}
 		}
 		srcPos = best;

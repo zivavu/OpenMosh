@@ -8,40 +8,108 @@ export interface TempoEstimate {
 const OCTAVE_LOW = 90;
 export const FRAMES_PER_SECOND = 100;
 
-/** In-place iterative radix-2 complex FFT; `inverse` skips the 1/n scale. */
-function fft(re: Float64Array, im: Float64Array, inverse = false): void {
-	const n = re.length;
+interface FftPlan {
+	bitRev: Uint32Array;
+	wRe: Float64Array;
+	wIm: Float64Array;
+	rRe: Float64Array;
+	rIm: Float64Array;
+}
+
+const fftPlans = new Map<number, FftPlan>();
+
+function getFftPlan(n: number): FftPlan {
+	let plan = fftPlans.get(n);
+	if (plan) return plan;
+	const bitRev = new Uint32Array(n);
 	for (let i = 1, j = 0; i < n; i++) {
 		let bit = n >> 1;
 		for (; j & bit; bit >>= 1) j ^= bit;
 		j ^= bit;
-		if (i < j) {
-			[re[i], re[j]] = [re[j], re[i]];
-			[im[i], im[j]] = [im[j], im[i]];
+		bitRev[i] = j;
+	}
+	const wRe = new Float64Array(n - 1);
+	const wIm = new Float64Array(n - 1);
+	let idx = 0;
+	for (let len = 2; len <= n; len <<= 1) {
+		const angle = (-2 * Math.PI) / len;
+		const half = len >> 1;
+		for (let j = 0; j < half; j++) {
+			wRe[idx] = Math.cos(angle * j);
+			wIm[idx] = Math.sin(angle * j);
+			idx++;
 		}
 	}
-	const sign = inverse ? 1 : -1;
-	for (let len = 2; len <= n; len <<= 1) {
-		const angle = (sign * 2 * Math.PI) / len;
-		const wr = Math.cos(angle);
-		const wi = Math.sin(angle);
-		const half = len >> 1;
-		for (let i = 0; i < n; i += len) {
-			let cr = 1;
-			let ci = 0;
-			for (let j = 0; j < half; j++) {
-				const a = i + j;
-				const b = a + half;
-				const vr = re[b] * cr - im[b] * ci;
-				const vi = re[b] * ci + im[b] * cr;
-				re[b] = re[a] - vr;
-				im[b] = im[a] - vi;
-				re[a] += vr;
-				im[a] += vi;
-				const t = cr * wr - ci * wi;
-				ci = cr * wi + ci * wr;
-				cr = t;
+	// Twiddles for unpacking a 2*n real FFT from an n-point complex FFT.
+	const rRe = new Float64Array(n);
+	const rIm = new Float64Array(n);
+	const rAngle = -Math.PI / n;
+	for (let k = 0; k < n; k++) {
+		rRe[k] = Math.cos(rAngle * k);
+		rIm[k] = Math.sin(rAngle * k);
+	}
+	plan = { bitRev, wRe, wIm, rRe, rIm };
+	fftPlans.set(n, plan);
+	return plan;
+}
+
+/** In-place iterative radix-2 complex FFT; `inverse` skips the 1/n scale. */
+function fft(re: Float64Array, im: Float64Array, inverse = false): void {
+	const n = re.length;
+	const { bitRev, wRe, wIm } = getFftPlan(n);
+	for (let i = 1; i < n; i++) {
+		const j = bitRev[i];
+		if (i < j) {
+			const tr = re[i];
+			re[i] = re[j];
+			re[j] = tr;
+			const ti = im[i];
+			im[i] = im[j];
+			im[j] = ti;
+		}
+	}
+	let stageBase = 0;
+	if (inverse) {
+		for (let len = 2; len <= n; len <<= 1) {
+			const half = len >> 1;
+			for (let i = 0; i < n; i += len) {
+				for (let j = 0; j < half; j++) {
+					const a = i + j;
+					const b = a + half;
+					const cr = wRe[stageBase + j];
+					const ci = -wIm[stageBase + j];
+					const br = re[b];
+					const bi = im[b];
+					const vr = br * cr - bi * ci;
+					const vi = br * ci + bi * cr;
+					re[b] = re[a] - vr;
+					im[b] = im[a] - vi;
+					re[a] += vr;
+					im[a] += vi;
+				}
 			}
+			stageBase += half;
+		}
+	} else {
+		for (let len = 2; len <= n; len <<= 1) {
+			const half = len >> 1;
+			for (let i = 0; i < n; i += len) {
+				for (let j = 0; j < half; j++) {
+					const a = i + j;
+					const b = a + half;
+					const cr = wRe[stageBase + j];
+					const ci = wIm[stageBase + j];
+					const br = re[b];
+					const bi = im[b];
+					const vr = br * cr - bi * ci;
+					const vi = br * ci + bi * cr;
+					re[b] = re[a] - vr;
+					im[b] = im[a] - vi;
+					re[a] += vr;
+					im[a] += vi;
+				}
+			}
+			stageBase += half;
 		}
 	}
 }
@@ -59,37 +127,72 @@ function onsetEnvelopes(
 ): { full: Float64Array; low: Float64Array } {
 	const hop = sampleRate / FRAMES_PER_SECOND;
 	const frame = frameSize(sampleRate);
+	const half = frame >> 1;
+	const quarter = half >> 1;
 	const count = Math.max(0, Math.floor((samples.length - frame) / hop) + 1);
-	const bins = Math.min(frame / 2, Math.round((11000 * frame) / sampleRate));
+	const bins = Math.min(half, Math.round((11000 * frame) / sampleRate));
 	const lowBins = Math.max(2, Math.round((150 * frame) / sampleRate));
 	const window = new Float64Array(frame);
 	for (let i = 0; i < frame; i++)
 		window[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / frame);
 
-	const re = new Float64Array(frame);
-	const im = new Float64Array(frame);
+	const re = new Float64Array(half);
+	const im = new Float64Array(half);
+	const { rRe, rIm } = getFftPlan(half);
 	let prev = new Float64Array(bins);
 	let cur = new Float64Array(bins);
 	const full = new Float64Array(count);
 	const low = new Float64Array(count);
 	for (let f = 0; f < count; f++) {
 		const start = Math.round(f * hop);
-		for (let i = 0; i < frame; i++) {
-			re[i] = samples[start + i] * window[i];
-			im[i] = 0;
+		// Real-input FFT: pack even samples into re and odd into im for an N/2 complex FFT.
+		for (let i = 0; i < half; i++) {
+			const j = i << 1;
+			re[i] = samples[start + j] * window[j];
+			im[i] = samples[start + j + 1] * window[j + 1];
 		}
 		fft(re, im);
+		for (let k = 1; k <= quarter; k++) {
+			const kp = half - k;
+			const zrk = re[k];
+			const zik = im[k];
+			const zrp = re[kp];
+			const zip = im[kp];
+			const er = 0.5 * (zrk + zrp);
+			const ei = 0.5 * (zik - zip);
+			const or = 0.5 * (zik + zip);
+			const oi = -0.5 * (zrk - zrp);
+			const wr = rRe[k];
+			const wi = rIm[k];
+			const tr = wr * or - wi * oi;
+			const ti = wr * oi + wi * or;
+			if (k < bins) {
+				const xr = er + tr;
+				const xi = ei + ti;
+				cur[k] = Math.log1p(100 * Math.sqrt(xr * xr + xi * xi));
+			}
+			if (kp < bins && kp !== k) {
+				const xr = er - tr;
+				const xi = ti - ei;
+				cur[kp] = Math.log1p(100 * Math.sqrt(xr * xr + xi * xi));
+			}
+		}
 		let sum = 0;
 		let lowSum = 0;
-		for (let k = 1; k < bins; k++) {
-			cur[k] = Math.log1p(100 * Math.hypot(re[k], im[k]));
-			const rise = f > 0 ? Math.max(0, cur[k] - prev[k]) : 0;
-			sum += rise;
-			if (k <= lowBins) lowSum += rise;
+		if (f > 0) {
+			for (let k = 1; k < bins; k++) {
+				const diff = cur[k] - prev[k];
+				if (diff > 0) {
+					sum += diff;
+					if (k <= lowBins) lowSum += diff;
+				}
+			}
 		}
 		full[f] = sum;
 		low[f] = lowSum;
-		[prev, cur] = [cur, prev];
+		const tmp = prev;
+		prev = cur;
+		cur = tmp;
 	}
 	return { full: detrend(full), low: detrend(low) };
 }
@@ -144,6 +247,12 @@ function sampleAt(a: Float64Array, pos: number): number {
 	return a[i] * (1 - t) + a[i + 1] * t;
 }
 
+function meanOf(env: Float64Array): number {
+	let sum = 0;
+	for (let i = 0; i < env.length; i++) sum += env[i];
+	return sum / (env.length || 1);
+}
+
 export function estimateTempo(
 	samples: Float32Array,
 	sampleRate: number,
@@ -181,10 +290,11 @@ export function estimateTempo(
 	if (!(bestScore > 0)) throw new Error("No beat to measure");
 
 	// Refine on the whole song: a tempo even 1% off drifts out of phase with the beats.
-	let fit = gridFit(env, (fps * 60) / best);
+	const envMean = meanOf(env);
+	let fit = gridFit(env, (fps * 60) / best, envMean);
 	let refined = best;
 	for (let bpm = best * 0.98; bpm <= best * 1.02; bpm += 0.01) {
-		const f = gridFit(env, (fps * 60) / bpm);
+		const f = gridFit(env, (fps * 60) / bpm, envMean);
 		if (f.score > fit.score) {
 			fit = f;
 			refined = bpm;
@@ -218,7 +328,12 @@ function hasOnsets(env: Float64Array): boolean {
 
 function gridSum(env: Float64Array, period: number, phase: number): number {
 	let sum = 0;
-	for (let t = phase; t < env.length - 1; t += period) sum += sampleAt(env, t);
+	const limit = env.length - 1;
+	for (let t = phase; t < limit; t += period) {
+		const i = t | 0;
+		const f = t - i;
+		sum += env[i] + (env[i + 1] - env[i]) * f;
+	}
 	return sum;
 }
 
@@ -226,18 +341,22 @@ function gridSum(env: Float64Array, period: number, phase: number): number {
 export function gridFit(
 	env: Float64Array,
 	period: number,
+	precomputedMean?: number,
 ): { score: number; phase: number } {
-	let mean = 0;
-	for (let i = 0; i < env.length; i++) mean += env[i];
-	mean /= env.length || 1;
+	const mean = precomputedMean ?? meanOf(env);
+	const invMean = 1 / (mean || 1);
+	const limit = env.length - 1;
 	let score = 0;
 	let phase = 0;
 	for (let p = 0; p < period; p += 0.5) {
 		let sum = 0;
 		let n = 0;
-		for (let t = p; t < env.length - 1; t += period, n++)
-			sum += sampleAt(env, t);
-		const s = sum / (n || 1) / (mean || 1);
+		for (let t = p; t < limit; t += period, n++) {
+			const i = t | 0;
+			const f = t - i;
+			sum += env[i] + (env[i + 1] - env[i]) * f;
+		}
+		const s = (sum / (n || 1)) * invMean;
 		if (s > score) {
 			score = s;
 			phase = p;

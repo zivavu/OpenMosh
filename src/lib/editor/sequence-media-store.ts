@@ -651,11 +651,11 @@ async function pruneNow(): Promise<void> {
 		for (const id of session.sourceIds) referenced.add(id);
 	}
 
-	// getAllSequenceMedia sorts oldest first, so the tail is what to keep.
-	const unreferenced = (await getAllSequenceMedia()).filter(
-		(m) => !referenced.has(m.id),
-	);
 	const now = Date.now();
+	// Read keys first so referenced media blobs are never deserialized during pruning.
+	const unreferenced = (
+		await readUnreferencedStamps(STORE, referenced, MAX_UNREFERENCED)
+	).sort((a, b) => a.addedAt - b.addedAt);
 	for (const entry of unreferenced.slice(0, -MAX_UNREFERENCED)) {
 		if (now - entry.addedAt < FRESH_MEDIA_MS) continue;
 		await deleteSequenceMedia(entry.id);
@@ -663,11 +663,14 @@ async function pruneNow(): Promise<void> {
 
 	// A proxy whose source is gone can never be looked up again, since its id
 	// derives from the source file.
-	const proxies = (await getAllSequenceProxies()).sort(
-		(a, b) => b.addedAt - a.addedAt,
-	);
-	const staleProxies = proxies
-		.filter((p) => !referenced.has(p.id))
+	const staleProxies = (
+		await readUnreferencedStamps(
+			PROXY_STORE,
+			referenced,
+			MAX_UNREFERENCED_PROXIES,
+		)
+	)
+		.sort((a, b) => b.addedAt - a.addedAt)
 		.slice(MAX_UNREFERENCED_PROXIES);
 	for (const entry of staleProxies) {
 		await deleteSequenceProxy(entry.id);
@@ -676,12 +679,40 @@ async function pruneNow(): Promise<void> {
 	await pruneProbes(now);
 }
 
+/** Timestamps of unreferenced records in `storeName`, skipping blob reads when at or under `keep`. */
+async function readUnreferencedStamps(
+	storeName: string,
+	referenced: Set<string>,
+	keep: number,
+): Promise<{ id: string; addedAt: number }[]> {
+	const db = await openDb();
+	return transact(db, storeName, "readonly", async (tx) => {
+		const store = tx.objectStore(storeName);
+		const keys = await request(store.getAllKeys() as IDBRequest<string[]>);
+		const unref = keys.filter((id) => !referenced.has(id));
+		if (unref.length <= keep) return [];
+		const entries = await Promise.all(
+			unref.map((id) =>
+				request(
+					store.get(id) as IDBRequest<
+						{ id: string; addedAt: number } | undefined
+					>,
+				),
+			),
+		);
+		const out: { id: string; addedAt: number }[] = [];
+		for (const e of entries) {
+			if (e) out.push({ id: e.id, addedAt: e.addedAt });
+		}
+		return out;
+	});
+}
+
 /** Probes whose media was never stored. A fresh one may still be waiting on its media. */
 async function pruneProbes(now: number) {
 	const mediaIds = await getAllSequenceMediaIds();
-	const probes = await readAll<StoredMediaProbe>(PROBE_STORE);
-	const stale = probes.filter(
-		(p) => !mediaIds.has(p.id) && now - p.addedAt >= FRESH_MEDIA_MS,
+	const stale = (await readUnreferencedStamps(PROBE_STORE, mediaIds, 0)).filter(
+		(p) => now - p.addedAt >= FRESH_MEDIA_MS,
 	);
 	if (stale.length === 0) return;
 	await write(PROBE_STORE, (store) => {

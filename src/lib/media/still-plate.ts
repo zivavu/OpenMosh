@@ -39,38 +39,58 @@ export function plateRows(
 	const r = new Int32Array(n);
 	const g = new Int32Array(n);
 	const b = new Int32Array(n);
+	const counts = new Int32Array(n);
 	const near = SAME_COLOR * SAME_COLOR;
 	for (let p = y0 * w; p < y1 * w; p++) {
 		const i = p * 4;
 		for (let f = 0; f < n; f++) {
-			r[f] = frames[f][i];
-			g[f] = frames[f][i + 1];
-			b[f] = frames[f][i + 2];
+			const fr = frames[f];
+			r[f] = fr[i];
+			g[f] = fr[i + 1];
+			b[f] = fr[i + 2];
+			counts[f] = 1;
+		}
+		// Distance is symmetric, so test each unordered pair once and count both sides.
+		for (let f = 0; f < n; f++) {
+			const rf = r[f];
+			const gf = g[f];
+			const bf = b[f];
+			let cf = counts[f];
+			for (let o = f + 1; o < n; o++) {
+				const dr = rf - r[o];
+				const d2r = dr * dr;
+				if (d2r >= near) continue;
+				const dg = gf - g[o];
+				const d2rg = d2r + dg * dg;
+				if (d2rg >= near) continue;
+				const db = bf - b[o];
+				if (d2rg + db * db < near) {
+					cf++;
+					counts[o]++;
+				}
+			}
+			counts[f] = cf;
 		}
 		let best = 0;
-		let bestCount = -1;
-		for (let f = 0; f < n; f++) {
-			let count = 0;
-			for (let o = 0; o < n; o++) {
-				const dr = r[f] - r[o];
-				const dg = g[f] - g[o];
-				const db = b[f] - b[o];
-				if (dr * dr + dg * dg + db * db < near) count++;
-			}
-			if (count > bestCount) {
-				bestCount = count;
+		let bestCount = counts[0];
+		for (let f = 1; f < n; f++) {
+			if (counts[f] > bestCount) {
+				bestCount = counts[f];
 				best = f;
 			}
 		}
 		// The winning colour's neighbours averaged, which also smooths out the grain.
+		const rb = r[best];
+		const gb = g[best];
+		const bb = b[best];
 		let sr = 0;
 		let sg = 0;
 		let sb = 0;
 		let c = 0;
 		for (let o = 0; o < n; o++) {
-			const dr = r[best] - r[o];
-			const dg = g[best] - g[o];
-			const db = b[best] - b[o];
+			const dr = rb - r[o];
+			const dg = gb - g[o];
+			const db = bb - b[o];
 			if (dr * dr + dg * dg + db * db < near) {
 				sr += r[o];
 				sg += g[o];
@@ -139,23 +159,31 @@ export function plateDab(
 	softness: number,
 ) {
 	const r = Math.max(radius, 0.5);
+	const r2 = r * r;
 	const inner = r * (1 - Math.min(1, Math.max(0, softness)));
+	const inner2 = inner * inner;
+	const invFeather = 1 / Math.max(r - inner, 1e-6);
 	const x0 = Math.max(0, Math.floor(cx - r));
 	const x1 = Math.min(w - 1, Math.ceil(cx + r));
 	const y0 = Math.max(0, Math.floor(cy - r));
 	const y1 = Math.min(h - 1, Math.ceil(cy + r));
 	for (let y = y0; y <= y1; y++) {
+		const dy = y + 0.5 - cy;
+		const dy2 = dy * dy;
+		const row = y * w;
 		for (let x = x0; x <= x1; x++) {
-			const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
-			if (d >= r) continue;
-			const k = d <= inner ? 1 : (r - d) / Math.max(r - inner, 1e-6);
-			const p = y * w + x;
+			const dx = x + 0.5 - cx;
+			const d2 = dx * dx + dy2;
+			if (d2 >= r2) continue;
+			const k = d2 <= inner2 ? 1 : (r - Math.sqrt(d2)) * invFeather;
+			const p = row + x;
 			if (k <= cover[p]) continue;
 			cover[p] = k;
 			const i = p * 4;
-			for (let c = 0; c < 4; c++) {
-				plate[i + c] = base[i + c] + (target[i + c] - base[i + c]) * k;
-			}
+			plate[i] = base[i] + (target[i] - base[i]) * k;
+			plate[i + 1] = base[i + 1] + (target[i + 1] - base[i + 1]) * k;
+			plate[i + 2] = base[i + 2] + (target[i + 2] - base[i + 2]) * k;
+			plate[i + 3] = base[i + 3] + (target[i + 3] - base[i + 3]) * k;
 		}
 	}
 }
