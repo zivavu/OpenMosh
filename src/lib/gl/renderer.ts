@@ -43,7 +43,17 @@ import {
 } from "../caption";
 import { DEFAULT_AUDIO_RESPONSE } from "../audio/auto-range";
 import { dropSpectrumBars, stepSpectrumBars } from "../audio/spectrum-bars";
-import { createProgram, getUniformLocations } from "./utils";
+import {
+	cancelPendingProgram,
+	clearShaderCache,
+	createProgram,
+	finishProgram,
+	getUniformLocations,
+	isProgramComplete,
+	startProgram,
+	type ParallelShaderCompile,
+	type PendingProgram,
+} from "./utils";
 import { effectFrameSize, PYRAMID_DOWN_FRAG } from "./shader-lib";
 import {
 	VERTEX_SHADER,
@@ -431,6 +441,8 @@ export class GlRenderer {
 	 * input and output readable while a third takes the mix. */
 	private stackTextures: WebGLTexture[] | null = null;
 	private stackFBOs: WebGLFramebuffer[] | null = null;
+	private programBySource = new Map<string, CompiledProgram>();
+	private pendingBySource = new Map<string, PendingProgram>();
 	private transitionPrograms = new Map<string, CompiledProgram>();
 	/** Private history buffers for feedback-reading effects (u_feedback), keyed by
 	 * instanceId: each feeds back its own output, so downstream effects can't loop. */
@@ -4121,8 +4133,16 @@ export class GlRenderer {
 	/** Stop the work still running in the background: shader warm-up, and decodes that
 	 * would build masks for nothing. For a renderer replaced on the same context, where
 	 * destroy()'s loseContext would take the new one down too. */
+	private cancelPendingPrograms() {
+		for (const pending of this.pendingBySource.values()) {
+			cancelPendingProgram(this.gl, pending);
+		}
+		this.pendingBySource.clear();
+	}
+
 	retire() {
 		this.warmCancelled = true;
+		this.cancelPendingPrograms();
 		// A load that lands finds its entry gone and drops out.
 		this.maskTextures.clear();
 		this.brushTextures.clear();
@@ -4145,9 +4165,6 @@ export class GlRenderer {
 		this.trackingTexture = null;
 		if (this.blocksData) gl.deleteTexture(this.blocksData);
 		this.blocksData = null;
-		for (const p of [this.blocksProgram, this.blocksPoolProgram]) {
-			if (p) gl.deleteProgram(p.program);
-		}
 		this.blocksProgram = null;
 		this.blocksPoolProgram = null;
 		if (this.ribbon) {
@@ -4170,11 +4187,7 @@ export class GlRenderer {
 		this.deleteHighlightTarget();
 		this.deleteSampleTarget();
 		this.trackingStates.clear();
-		if (this.textBlendProgram) gl.deleteProgram(this.textBlendProgram.program);
 		this.textBlendProgram = null;
-		if (this.layerTransformProgram) {
-			gl.deleteProgram(this.layerTransformProgram.program);
-		}
 		this.layerTransformProgram = null;
 		this.keyReach.dispose();
 		this.maskReach.dispose();
@@ -4192,8 +4205,6 @@ export class GlRenderer {
 		this.deleteTexturePair(this.hdrTextures);
 		this.deleteFBOPair(this.hdrFBOs);
 		this.deletePyramid();
-		if (this.pyramidDownProgram)
-			gl.deleteProgram(this.pyramidDownProgram.program);
 		this.pyramidDownProgram = null;
 		this.deleteTexturePair(this.sceneTextures);
 		this.deleteFBOPair(this.sceneFBOs);
@@ -4202,11 +4213,7 @@ export class GlRenderer {
 		this.deleteStackBuffers();
 		this.deletePickTarget();
 		this.deleteMaskBase();
-		for (const prog of this.transitionPrograms.values()) {
-			gl.deleteProgram(prog.program);
-		}
 		this.transitionPrograms.clear();
-		gl.deleteProgram(this.passthrough.program);
 		for (const pair of this.fxFeedback.values()) {
 			this.deleteTexturePair(pair.textures);
 			this.deleteFBOPair(pair.fbos);
@@ -4214,14 +4221,14 @@ export class GlRenderer {
 		this.fxFeedback.clear();
 		if (this.spectrumTexture) gl.deleteTexture(this.spectrumTexture);
 		this.spectrumTexture = null;
-		for (const entry of this.compiled.values()) {
-			gl.deleteProgram(entry.program.program);
-			if (entry.prePasses) {
-				for (const pp of entry.prePasses) gl.deleteProgram(pp.program.program);
-			}
-		}
 		this.compiled.clear();
 		this.warmCancelled = true;
+		this.cancelPendingPrograms();
+		for (const prog of this.programBySource.values()) {
+			gl.deleteProgram(prog.program);
+		}
+		this.programBySource.clear();
+		clearShaderCache(gl);
 		gl.deleteVertexArray(this.quadVAO);
 		gl.getExtension("WEBGL_lose_context")?.loseContext();
 	}
@@ -4349,10 +4356,23 @@ export class GlRenderer {
 	}
 
 	private compile(fragSource: string): CompiledProgram {
+		const cached = this.programBySource.get(fragSource);
+		if (cached) return cached;
 		const gl = this.gl;
-		const program = createProgram(gl, VERTEX_SHADER, fragSource);
-		const uniforms = getUniformLocations(gl, program);
-		return { program, uniforms };
+		const pending = this.pendingBySource.get(fragSource);
+		let program: WebGLProgram;
+		if (pending) {
+			this.pendingBySource.delete(fragSource);
+			program = finishProgram(gl, pending);
+		} else {
+			program = createProgram(gl, VERTEX_SHADER, fragSource);
+		}
+		const compiled: CompiledProgram = {
+			program,
+			uniforms: getUniformLocations(gl, program),
+		};
+		this.programBySource.set(fragSource, compiled);
+		return compiled;
 	}
 
 	/** Effects whose shader threw once already, so don't relink them every frame. */
@@ -4430,22 +4450,105 @@ export class GlRenderer {
 
 	private warmCancelled = false;
 
-	/** Link every remaining effect and transition ahead of the first real render, a few
-	 * milliseconds at a time. Yielding between slices is the point: one go blocks Firefox. */
+	/** Link remaining effects and transitions ahead of the first real render without
+	 * blocking startup or frames. Uses KHR_parallel_shader_compile when available so
+	 * LINK_STATUS never stalls the main thread. */
 	async warmShaders(sliceMs = 6): Promise<void> {
+		const nextIdle = (): Promise<void> =>
+			new Promise((resolve) => {
+				if (typeof requestIdleCallback === "function") {
+					requestIdleCallback(() => resolve(), { timeout: 120 });
+				} else {
+					setTimeout(resolve, 16);
+				}
+			});
+
+		const gl = this.gl;
+		const parallel = gl.getExtension(
+			"KHR_parallel_shader_compile",
+		) as ParallelShaderCompile | null;
+
+		if (parallel) {
+			const sources: string[] = [];
+			const seen = new Set<string>();
+			const addSource = (frag: string) => {
+				if (seen.has(frag) || this.programBySource.has(frag)) return;
+				seen.add(frag);
+				sources.push(frag);
+			};
+			for (const def of Object.values(EFFECT_SHADERS) as EffectShaderDef[]) {
+				addSource(def.fragment);
+				if (def.prePasses) {
+					for (const pp of def.prePasses) addSource(pp.fragment);
+				}
+			}
+			for (const def of Object.values(TRANSITION_SHADERS) as {
+				fragment: string;
+			}[]) {
+				addSource(def.fragment);
+			}
+
+			const BATCH = 4;
+			const inflight: string[] = [];
+			let cursor = 0;
+			while (
+				!this.warmCancelled &&
+				!gl.isContextLost() &&
+				(cursor < sources.length || inflight.length > 0)
+			) {
+				while (inflight.length < BATCH && cursor < sources.length) {
+					const frag = sources[cursor++];
+					if (this.programBySource.has(frag)) continue;
+					if (!this.pendingBySource.has(frag)) {
+						this.pendingBySource.set(
+							frag,
+							startProgram(gl, VERTEX_SHADER, frag),
+						);
+					}
+					inflight.push(frag);
+				}
+				await nextIdle();
+				if (this.warmCancelled || gl.isContextLost()) return;
+				const sliceStart = performance.now();
+				for (let i = inflight.length - 1; i >= 0; i--) {
+					const frag = inflight[i];
+					if (this.programBySource.has(frag)) {
+						inflight.splice(i, 1);
+						continue;
+					}
+					const pending = this.pendingBySource.get(frag);
+					if (!pending) {
+						inflight.splice(i, 1);
+						continue;
+					}
+					if (!isProgramComplete(gl, pending, parallel)) continue;
+					inflight.splice(i, 1);
+					this.pendingBySource.delete(frag);
+					try {
+						const program = finishProgram(gl, pending);
+						this.programBySource.set(frag, {
+							program,
+							uniforms: getUniformLocations(gl, program),
+						});
+					} catch (e) {
+						console.error("Failed to warm shader:", e);
+					}
+					if (performance.now() - sliceStart >= sliceMs) break;
+				}
+			}
+			return;
+		}
+
 		const ids = [
 			...Object.keys(EFFECT_SHADERS).map((id) => () => this.effectEntry(id)),
 			...Object.keys(TRANSITION_SHADERS).map(
 				(id) => () => this.transitionProgram(id),
 			),
 		];
-		let slice = performance.now();
 		for (const link of ids) {
-			if (this.warmCancelled) return;
+			await nextIdle();
+			if (this.warmCancelled || gl.isContextLost()) return;
 			link();
-			if (performance.now() - slice < sliceMs) continue;
-			await new Promise((r) => setTimeout(r, 0));
-			slice = performance.now();
 		}
 	}
 
