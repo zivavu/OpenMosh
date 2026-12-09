@@ -6,20 +6,27 @@
 export const MASK_SDF_RANGE = 128;
 
 /** Squared 1-D distance transform (Felzenszwalb & Huttenlocher): the lower envelope
- * of parabolas rooted at each cell. */
-function edt1d(f: Float64Array, n: number, out: Float64Array): void {
+ * of parabolas rooted at each cell. `v` and `z` are caller-provided scratch buffers. */
+function edt1d(
+	f: Float64Array,
+	n: number,
+	out: Float64Array,
+	v: Int32Array,
+	z: Float64Array,
+): void {
 	// v: parabola roots in the envelope; z: where consecutive ones intersect.
-	const v = new Int32Array(n);
-	const z = new Float64Array(n + 1);
 	let k = 0;
 	v[0] = 0;
 	z[0] = -Infinity;
 	z[1] = Infinity;
 	for (let q = 1; q < n; q++) {
-		let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+		const fq = f[q] + q * q;
+		let vk = v[k];
+		let s = (fq - (f[vk] + vk * vk)) / (2 * (q - vk));
 		while (s <= z[k]) {
 			k--;
-			s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+			vk = v[k];
+			s = (fq - (f[vk] + vk * vk)) / (2 * (q - vk));
 		}
 		k++;
 		v[k] = q;
@@ -29,9 +36,19 @@ function edt1d(f: Float64Array, n: number, out: Float64Array): void {
 	k = 0;
 	for (let q = 0; q < n; q++) {
 		while (z[k + 1] < q) k++;
-		const d = q - v[k];
-		out[q] = d * d + f[v[k]];
+		const vk = v[k];
+		const d = q - vk;
+		out[q] = d * d + f[vk];
 	}
+}
+
+interface EdtScratch {
+	col: Float64Array;
+	colOut: Float64Array;
+	row: Float64Array;
+	rowOut: Float64Array;
+	v: Int32Array;
+	z: Float64Array;
 }
 
 /** Squared euclidean distance to the nearest cell where `inside` is true. */
@@ -40,25 +57,23 @@ function edt2d(
 	w: number,
 	h: number,
 	want: 0 | 1,
+	scratch: EdtScratch,
 ): Float64Array {
 	const INF = 1e12;
 	const grid = new Float64Array(w * h);
 	for (let i = 0; i < grid.length; i++) {
 		grid[i] = inside[i] === want ? 0 : INF;
 	}
-	const col = new Float64Array(h);
-	const colOut = new Float64Array(h);
-	const row = new Float64Array(w);
-	const rowOut = new Float64Array(w);
+	const { col, colOut, row, rowOut, v, z } = scratch;
 	for (let x = 0; x < w; x++) {
 		for (let y = 0; y < h; y++) col[y] = grid[y * w + x];
-		edt1d(col, h, colOut);
+		edt1d(col, h, colOut, v, z);
 		for (let y = 0; y < h; y++) grid[y * w + x] = colOut[y];
 	}
 	for (let y = 0; y < h; y++) {
 		const base = y * w;
 		for (let x = 0; x < w; x++) row[x] = grid[base + x];
-		edt1d(row, w, rowOut);
+		edt1d(row, w, rowOut, v, z);
 		for (let x = 0; x < w; x++) grid[base + x] = rowOut[x];
 	}
 	return grid;
@@ -87,28 +102,42 @@ export function maskToSdf(
 	// Erased is "inside the shape": that is the region whose boundary moves.
 	for (let i = 0; i < n; i++) inside[i] = rgba[i * 4] < 128 ? 1 : 0;
 
-	const toInside = edt2d(inside, w, h, 1);
-	const toOutside = edt2d(inside, w, h, 0);
+	const maxDim = Math.max(w, h);
+	const scratch: EdtScratch = {
+		col: new Float64Array(h),
+		colOut: new Float64Array(h),
+		row: new Float64Array(w),
+		rowOut: new Float64Array(w),
+		v: new Int32Array(maxDim),
+		z: new Float64Array(maxDim + 1),
+	};
+	const toInside = edt2d(inside, w, h, 1, scratch);
+	const toOutside = edt2d(inside, w, h, 0, scratch);
 
 	let sx = 0;
 	let sy = 0;
 	let count = 0;
+	const invRange = 1 / (2 * MASK_SDF_RANGE);
 	const out = new Uint8ClampedArray(n * 4);
-	for (let i = 0; i < n; i++) {
-		if (inside[i]) {
-			sx += i % w;
-			sy += (i / w) | 0;
-			count++;
+	for (let y = 0, i = 0; y < h; y++) {
+		for (let x = 0; x < w; x++, i++) {
+			const isIn = inside[i];
+			if (isIn) {
+				sx += x;
+				sy += y;
+				count++;
+			}
+			// Positive outside the erased shape (kept), negative within it. Both legs measure
+			// to the *other* region, so the contour lands between the two pixels.
+			const d = isIn ? -Math.sqrt(toOutside[i]) : Math.sqrt(toInside[i]);
+			const enc = 0.5 + d * invRange;
+			const o = i * 4;
+			const cov = rgba[o];
+			out[o] = cov;
+			out[o + 1] = cov;
+			out[o + 2] = cov;
+			out[o + 3] = enc <= 0 ? 0 : enc >= 1 ? 255 : Math.round(enc * 255);
 		}
-		// Positive outside the erased shape (kept), negative within it. Both legs measure
-		// to the *other* region, so the contour lands between the two pixels.
-		const d = inside[i] ? -Math.sqrt(toOutside[i]) : Math.sqrt(toInside[i]);
-		const enc = 0.5 + d / (2 * MASK_SDF_RANGE);
-		const cov = rgba[i * 4];
-		out[i * 4] = cov;
-		out[i * 4 + 1] = cov;
-		out[i * 4 + 2] = cov;
-		out[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, enc)) * 255);
 	}
 	return {
 		data: out,

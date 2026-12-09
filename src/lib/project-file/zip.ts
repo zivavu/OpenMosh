@@ -18,19 +18,49 @@ const VERSION_ZIP64 = 45;
 /** The end record is 22 bytes plus a comment of at most 64 KB. */
 const EOCD_MAX = 22 + 0xffff;
 
-const CRC_TABLE = (() => {
-	const table = new Uint32Array(256);
+const [CRC_T0, CRC_T1, CRC_T2, CRC_T3] = (() => {
+	const t0 = new Uint32Array(256);
+	const t1 = new Uint32Array(256);
+	const t2 = new Uint32Array(256);
+	const t3 = new Uint32Array(256);
 	for (let n = 0; n < 256; n++) {
 		let c = n;
 		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-		table[n] = c >>> 0;
+		t0[n] = c >>> 0;
 	}
-	return table;
+	for (let n = 0; n < 256; n++) {
+		const c1 = (t0[n] >>> 8) ^ t0[t0[n] & 0xff];
+		const c2 = (c1 >>> 8) ^ t0[c1 & 0xff];
+		const c3 = (c2 >>> 8) ^ t0[c2 & 0xff];
+		t1[n] = c1 >>> 0;
+		t2[n] = c2 >>> 0;
+		t3[n] = c3 >>> 0;
+	}
+	return [t0, t1, t2, t3] as const;
 })();
 
+const utf8Encoder = new TextEncoder();
+const utf8Decoder = new TextDecoder();
+
 function crc32Update(crc: number, bytes: Uint8Array): number {
-	for (let i = 0; i < bytes.length; i++) {
-		crc = (crc >>> 8) ^ CRC_TABLE[(crc ^ bytes[i]) & 0xff];
+	let i = 0;
+	const end4 = bytes.length - 3;
+	while (i < end4) {
+		const c =
+			crc ^
+			(bytes[i] |
+				(bytes[i + 1] << 8) |
+				(bytes[i + 2] << 16) |
+				(bytes[i + 3] << 24));
+		crc =
+			CRC_T3[c & 0xff] ^
+			CRC_T2[(c >>> 8) & 0xff] ^
+			CRC_T1[(c >>> 16) & 0xff] ^
+			CRC_T0[c >>> 24];
+		i += 4;
+	}
+	for (; i < bytes.length; i++) {
+		crc = (crc >>> 8) ^ CRC_T0[(crc ^ bytes[i]) & 0xff];
 	}
 	return crc;
 }
@@ -235,7 +265,7 @@ function endRecords(count: number, cdOffset: number, cdSize: number) {
 /** Build the archive. Header bytes and the media blobs go into one Blob, so the
  * media is never copied through memory. */
 export async function writeZip(entries: ZipEntryInput[]): Promise<Blob> {
-	const encoder = new TextEncoder();
+	const encoder = utf8Encoder;
 	const stamp = dosStamp(new Date());
 	const parts: BlobPart[] = [];
 	const prepared: PreparedEntry[] = [];
@@ -359,8 +389,13 @@ export async function readZip(file: Blob): Promise<ReadZipEntry[]> {
 	const cd = new Uint8Array(
 		await file.slice(cdOffset, cdOffset + cdSize).arrayBuffer(),
 	);
-	const decoder = new TextDecoder();
-	const entries: ReadZipEntry[] = [];
+	const raw: {
+		name: string;
+		crc: number;
+		compSize: number;
+		uncompSize: number;
+		localOffset: number;
+	}[] = [];
 	let at = 0;
 	for (let i = 0; i < count; i++) {
 		if (at + 46 > cd.length) throw new Error("Corrupt zip");
@@ -375,7 +410,7 @@ export async function readZip(file: Blob): Promise<ReadZipEntry[]> {
 		const extraLen = view.getUint16(30, true);
 		const commentLen = view.getUint16(32, true);
 		let localOffset = view.getUint32(42, true);
-		const name = decoder.decode(cd.subarray(at + 46, at + 46 + nameLen));
+		const name = utf8Decoder.decode(cd.subarray(at + 46, at + 46 + nameLen));
 
 		if (
 			compSize === U32_MAX ||
@@ -394,21 +429,25 @@ export async function readZip(file: Blob): Promise<ReadZipEntry[]> {
 		}
 
 		if (localOffset + 30 > file.size) throw new Error("Corrupt zip");
-		const local = new Uint8Array(
-			await file.slice(localOffset, localOffset + 30).arrayBuffer(),
-		);
-		const lv = new DataView(local.buffer);
-		if (lv.getUint32(0, true) !== LOCAL_SIG) throw new Error("Corrupt zip");
-		const dataStart =
-			localOffset + 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
-		if (dataStart + compSize > file.size) throw new Error("Corrupt zip");
-		entries.push({
-			name,
-			blob: file.slice(dataStart, dataStart + compSize),
-			size: uncompSize,
-			crc,
-		});
+		raw.push({ name, crc, compSize, uncompSize, localOffset });
 		at += 46 + nameLen + extraLen + commentLen;
 	}
-	return entries;
+	return Promise.all(
+		raw.map(async ({ name, crc, compSize, uncompSize, localOffset }) => {
+			const local = new Uint8Array(
+				await file.slice(localOffset, localOffset + 30).arrayBuffer(),
+			);
+			const lv = new DataView(local.buffer);
+			if (lv.getUint32(0, true) !== LOCAL_SIG) throw new Error("Corrupt zip");
+			const dataStart =
+				localOffset + 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
+			if (dataStart + compSize > file.size) throw new Error("Corrupt zip");
+			return {
+				name,
+				blob: file.slice(dataStart, dataStart + compSize),
+				size: uncompSize,
+				crc,
+			};
+		}),
+	);
 }

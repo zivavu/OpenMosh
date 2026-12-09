@@ -115,7 +115,9 @@ export async function saveSession(
 	) {
 		await putSession({ ...known, state });
 		rememberLastOpened({ mode, key });
-		await listSavedSessions(mode).catch(() => {});
+		if (!touchCachedSession(mode, key, sourceIds.length, Date.now())) {
+			await listSavedSessions(mode).catch(() => {});
+		}
 		return true;
 	}
 
@@ -256,4 +258,26 @@ function isSavedSession(value: unknown): value is SavedSession {
 
 function writeCache(mode: SessionMode, list: SavedSession[]): void {
 	cacheFor(mode).write(list);
+}
+
+/** Bump an already-cached session to the top without re-reading every session and track. */
+function touchCachedSession(
+	mode: SessionMode,
+	key: string,
+	sourceCount: number,
+	updatedAt: number,
+): boolean {
+	const list = readCachedSessions(mode);
+	const idx = list.findIndex((s) => s.key === key);
+	if (idx === -1) return false;
+	const prev = list[idx];
+	const next: SavedSession = {
+		...prev,
+		sourceCount,
+		updatedAt: Math.max(updatedAt, prev.updatedAt),
+	};
+	const updated = [next, ...list.slice(0, idx), ...list.slice(idx + 1)];
+	updated.sort((a, b) => b.updatedAt - a.updatedAt);
+	writeCache(mode, updated);
+	return true;
 }

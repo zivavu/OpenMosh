@@ -42,14 +42,36 @@ export function transact<T>(
 	});
 }
 
-/** A database holding a single object store keyed by `id`; each call opens and closes. */
+/** A database holding a single object store keyed by `id`, reusing one open handle. */
 export function simpleStore(dbName: string, storeName: string, version = 1) {
+	let dbPromise: Promise<IDBDatabase> | null = null;
+
 	function open(): Promise<IDBDatabase> {
+		if (dbPromise) return dbPromise;
 		const req = indexedDB.open(dbName, version);
 		req.onupgradeneeded = () => {
-			req.result.createObjectStore(storeName, { keyPath: "id" });
+			if (!req.result.objectStoreNames.contains(storeName)) {
+				req.result.createObjectStore(storeName, { keyPath: "id" });
+			}
 		};
-		return request(req);
+		const pending = request(req).then(
+			(db) => {
+				db.onversionchange = () => {
+					db.close();
+					if (dbPromise === pending) dbPromise = null;
+				};
+				db.onclose = () => {
+					if (dbPromise === pending) dbPromise = null;
+				};
+				return db;
+			},
+			(err) => {
+				if (dbPromise === pending) dbPromise = null;
+				throw err;
+			},
+		);
+		dbPromise = pending;
+		return pending;
 	}
 
 	async function run<T>(
@@ -61,8 +83,15 @@ export function simpleStore(dbName: string, storeName: string, version = 1) {
 			return await transact(db, storeName, mode, (tx) =>
 				body(tx.objectStore(storeName)),
 			);
-		} finally {
-			db.close();
+		} catch (err) {
+			if (err instanceof DOMException && err.name === "InvalidStateError") {
+				dbPromise = null;
+				const retry = await open();
+				return await transact(retry, storeName, mode, (tx) =>
+					body(tx.objectStore(storeName)),
+				);
+			}
+			throw err;
 		}
 	}
 

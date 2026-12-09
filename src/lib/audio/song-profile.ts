@@ -250,23 +250,34 @@ export function songRideRange(
 	smoothing: number,
 	punch: number,
 ): Range {
-	const key = `${freqMin}:${freqMax}:${smoothing}:${punch}`;
+	const qSmooth = Math.round(smoothing * 1000);
+	const qPunch = Math.round(punch * 1000);
+	const key = `${freqMin}:${freqMax}:${qSmooth}:${qPunch}`;
 	let range = profile.rides.get(key);
-	if (range) return range;
+	if (range) {
+		profile.rides.delete(key);
+		profile.rides.set(key, range);
+		return range;
+	}
 	const band = songBand(profile, freqMin, freqMax);
 	const { attack, release } = followerTaus(smoothing);
 	const dt = 1 / PROFILE_FPS;
 	const upK = attack > 0 ? 1 - Math.exp(-dt / attack) : 1;
 	const downK = 1 - Math.exp(-dt / release);
-	const ride = new Float32Array(band.levels.length);
+	const levels = band.levels;
+	const hitLevels = band.hitLevels;
+	const len = levels.length;
+	const ride = new Float32Array(len);
 	let env = -1;
-	band.levels.forEach((level, i) => {
-		const v = blendBand(level, band.hitLevels[i], band, punch);
+	for (let i = 0; i < len; i++) {
+		const v = blendBand(levels[i], hitLevels[i], band, punch);
 		env = env < 0 ? v : env + (v - env) * (v >= env ? upK : downK);
 		ride[i] = env;
-	});
+	}
 	range = rangeAt(loudValues(ride, band.loudFrames), RIDE_RANGE);
-	if (profile.rides.size >= MAX_RIDES) profile.rides.clear();
+	if (profile.rides.size >= MAX_RIDES) {
+		profile.rides.delete(profile.rides.keys().next().value!);
+	}
 	profile.rides.set(key, range);
 	return range;
 }
