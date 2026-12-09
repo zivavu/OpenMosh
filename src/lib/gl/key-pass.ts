@@ -26,8 +26,13 @@ export function setKeyPointUniforms(
 	key: ChromaKey | undefined,
 ) {
 	const u = prog.uniforms;
-	if (u["u_chromaOn"]) gl.uniform1f(u["u_chromaOn"], key?.enabled ? 1 : 0);
-	setKeyUniforms(gl, u, packKeys(key?.points.map(keyPointSpec) ?? []));
+	const enabled = Boolean(key?.enabled && key.points.length > 0);
+	if (u["u_chromaOn"]) gl.uniform1f(u["u_chromaOn"], enabled ? 1 : 0);
+	if (!enabled) {
+		if (u["u_keyCount"]) gl.uniform1f(u["u_keyCount"], 0);
+		return;
+	}
+	setKeyUniforms(gl, u, packKeys(key!.points.map(keyPointSpec)));
 }
 
 /** Long edge of the connected key's fill. Coarse on purpose: it only says where

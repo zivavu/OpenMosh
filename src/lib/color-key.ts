@@ -219,6 +219,7 @@ export function setKeyUniforms(
 	keys: KeyUniforms,
 ) {
 	if (l["u_keyCount"]) gl.uniform1f(l["u_keyCount"], keys.count);
+	if (keys.count === 0) return;
 	if (l["u_keyLab[0]"]) gl.uniform3fv(l["u_keyLab[0]"], keys.labs);
 	if (l["u_keyTune[0]"]) gl.uniform2fv(l["u_keyTune[0]"], keys.tunes);
 	if (l["u_keyTouch[0]"]) gl.uniform1fv(l["u_keyTouch[0]"], keys.touch);
