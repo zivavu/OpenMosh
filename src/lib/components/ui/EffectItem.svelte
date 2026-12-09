@@ -235,7 +235,7 @@
 
 	// The renderer runs a beat-synced clock free when there's no grid, so the panel shows it that way.
 	const visibleParams = $derived.by(() => {
-		if (!def) return [];
+		if (!def || !effect.expanded || rolledChain) return [];
 		if (beatSync || !(SYNC_KEY in effect.values)) {
 			return def.params.filter((p) => isParamVisible(p, effect));
 		}
@@ -375,7 +375,12 @@
 		}
 	}
 
-	const colorKeys = $derived(parseKeys(effect.values.keys));
+	const isMask = $derived(isMaskEffect(effect));
+	const colorKeys = $derived(
+		isMask && effect.expanded && !rolledChain
+			? parseKeys(effect.values.keys)
+			: [],
+	);
 	const keyIndex = $derived(
 		Math.min(maskPaint.keyIndex, Math.max(0, colorKeys.length - 1)),
 	);
@@ -408,7 +413,6 @@
 		if (maskPaint.keyIndex >= i && maskPaint.keyIndex > 0) maskPaint.keyIndex--;
 	}
 
-	const isMask = $derived(isMaskEffect(effect));
 	/** A live generator's settings: always there and always locked, one per clip. */
 	const isGenerator = $derived(isGeneratorEffect(effect.defId));
 	/** A text clip's motion: the same, for where its text goes. */
@@ -706,7 +710,9 @@
 									? cycleValueAt(cycle, param, cycleTime(seen), cycleClock())
 									: linked
 										? linkedValue(effect, param.key, seen)
-										: paramValueAt(effect, param.key, keyTime)}
+										: keyed
+											? paramValueAt(effect, param.key, seen ? keyTime : null)
+											: effect.values[param.key]}
 								{@const waiting = keyOutside && keyed}
 								{@const resettable =
 									!keyed && !linked && !cycle && +shown !== param.defaultValue}
@@ -717,9 +723,12 @@
 										? undefined
 										: keyState({
 												keyed,
-												here: keyLink
-													? !!keyNear(keyLink.keys, keyTime)
-													: !!keyAtTime(effect, param.key, keyTime),
+												here:
+													!keyed || !seen
+														? false
+														: keyLink
+															? !!keyNear(keyLink.keys, keyTime)
+															: !!keyAtTime(effect, param.key, keyTime),
 												grouped: !!keyLink,
 												recording: recordingKey === param.key,
 											})}
@@ -759,18 +768,23 @@
 										<KeyDiamond
 											label={param.label}
 											{keyed}
-											here={keyLink
-												? !!keyNear(keyLink.keys, keyAt ?? keyTime)
-												: keyed &&
-													!!keyAtTime(effect, param.key, keyAt ?? keyTime)}
+											here={!keyed || !seen
+												? false
+												: keyLink
+													? !!keyNear(keyLink.keys, keyAt ?? keyTime)
+													: !!keyAtTime(effect, param.key, keyAt ?? keyTime)}
 											startHint={KEY_START_HINT}
 											blocked={keyOutside ? KEY_OUTSIDE_HINT : null}
 											onToggle={(clear) => onKeyToggle(param.key, clear)}
-											prev={onKeySeek &&
+											prev={keyed &&
+											seen &&
+											onKeySeek &&
 											adjacentKeyTime(keys, keyTime, -1) !== null
 												? () => onKeySeek(param.key, -1)
 												: null}
-											next={onKeySeek &&
+											next={keyed &&
+											seen &&
+											onKeySeek &&
 											adjacentKeyTime(keys, keyTime, 1) !== null
 												? () => onKeySeek(param.key, 1)
 												: null}
@@ -784,10 +798,8 @@
 										/>
 									{/if}
 									{#if keyLink && onGroupRange}
-										{@const range = getDefinition(effect.defId)?.params.find(
-											(p) => p.key === param.key,
-										)}
-										{#if range?.type === "range"}
+										{@const range = param}
+										{#if range.type === "range"}
 											<div class="volume-link-row group-link-row">
 												<span
 													class="volume-link-label group-label"

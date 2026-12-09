@@ -1,26 +1,9 @@
-<script lang="ts">
-	import { ArrowUpDown, ChevronDown, X } from "lucide-svelte";
-	import DualRangeSlider from "./DualRangeSlider.svelte";
+<script module lang="ts">
 	import {
-		CYCLE_BEATS,
-		CYCLE_OFFSETS,
 		CYCLE_SHAPES,
 		shapeLevel,
-		waveLengthLabel,
-		type CycleLink,
 		type CycleShape,
 	} from "../../effects/cycle";
-	import type { RangeParam } from "../../effects/types";
-	import { formatStepped } from "../../value-field";
-
-	interface Props {
-		link: CycleLink;
-		param: RangeParam;
-		/** `drag` for a range slider's ticks, which share one undo step. */
-		onChange: (link: CycleLink | null, drag?: boolean) => void;
-	}
-
-	let { link, param, onChange }: Props = $props();
 
 	const SHAPE_HINTS: Record<CycleShape, string> = {
 		sine: "Glides up and back down",
@@ -69,6 +52,28 @@
 	const ICONS = Object.fromEntries(
 		CYCLE_SHAPES.map((s) => [s, iconPath(s)]),
 	) as Record<CycleShape, string>;
+</script>
+
+<script lang="ts">
+	import { ArrowUpDown, ChevronDown, X } from "lucide-svelte";
+	import DualRangeSlider from "./DualRangeSlider.svelte";
+	import {
+		CYCLE_BEATS,
+		CYCLE_OFFSETS,
+		waveLengthLabel,
+		type CycleLink,
+	} from "../../effects/cycle";
+	import type { RangeParam } from "../../effects/types";
+	import { formatStepped } from "../../value-field";
+
+	interface Props {
+		link: CycleLink;
+		param: RangeParam;
+		/** `drag` for a range slider's ticks, which share one undo step. */
+		onChange: (link: CycleLink | null, drag?: boolean) => void;
+	}
+
+	let { link, param, onChange }: Props = $props();
 
 	const set = (patch: Partial<CycleLink>, drag = false) =>
 		onChange({ ...link, ...patch }, drag);

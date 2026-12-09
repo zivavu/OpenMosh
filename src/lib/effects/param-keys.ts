@@ -20,14 +20,14 @@ import {
 	type KeyEase,
 	type Keyframe,
 } from "../keyframes";
-import { getDefinition } from "./hydrate";
+import { getRangeParam } from "./hydrate";
 import {
 	linkValue,
 	linkValueAt,
 	normalizeKeyLink,
 	type KeyLink,
 } from "../key-groups";
-import type { EffectInstance, ParamKeys, RangeParam } from "./types";
+import type { EffectInstance, ParamKeys } from "./types";
 import type { CycleClock } from "./cycle";
 import { cycleClock } from "./cycle-clock.svelte";
 import { chainHasCycles, hasCycleLinks, writeCycleValues } from "./cycle-links";
@@ -62,7 +62,7 @@ export function paramValueAt(
 ): number | string {
 	const link = effect.keyLinks?.[paramKey];
 	if (link && time != null) {
-		const param = rangeParam(effect.defId, paramKey);
+		const param = getRangeParam(effect.defId, paramKey);
 		const v = param && linkValueAt(link, time, param);
 		if (v != null) return v;
 	}
@@ -76,7 +76,7 @@ export function paramValueAt(
 
 /** A sampled value on the slider's own grid, as an audio link lands it. */
 function onStep(defId: string, paramKey: string, v: number): number {
-	const param = rangeParam(defId, paramKey);
+	const param = getRangeParam(defId, paramKey);
 	if (!param || !(param.step > 0)) return v;
 	const snapped =
 		Math.round((v - param.min) / param.step) * param.step + param.min;
@@ -221,7 +221,7 @@ function mapKeys(
 		let next: EffectInstance = e;
 		for (const [param, link] of Object.entries(e.keyLinks ?? {})) {
 			const mapped = map(link.keys);
-			const range = rangeParam(e.defId, param);
+			const range = getRangeParam(e.defId, param);
 			next = setKeyLink(
 				next,
 				param,
@@ -357,7 +357,7 @@ export function chainAtKeyTime(
 			if (v !== null) values[param] = onStep(e.defId, param, v);
 		}
 		for (const [param, link] of Object.entries(e.keyLinks ?? {})) {
-			const range = rangeParam(e.defId, param);
+			const range = getRangeParam(e.defId, param);
 			const v = range && linkValueAt(link, time, range);
 			if (v != null) values[param] = v;
 		}
@@ -376,11 +376,6 @@ export function sampledFrom(copy: EffectInstance): EffectInstance | undefined {
 	return samples.get(copy);
 }
 
-function rangeParam(defId: string, key: string): RangeParam | null {
-	const param = getDefinition(defId)?.params.find((p) => p.key === key);
-	return param?.type === "range" ? param : null;
-}
-
 /** Keys survive only on params that are still sliders, held to their range. */
 export function hydrateParamKeys(
 	defId: string,
@@ -389,7 +384,7 @@ export function hydrateParamKeys(
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const kept: ParamKeys = {};
 	for (const [key, track] of Object.entries(raw as Record<string, unknown>)) {
-		const param = rangeParam(defId, key);
+		const param = getRangeParam(defId, key);
 		if (!param) continue;
 		const keys = normalizeTrack(
 			track,
@@ -415,7 +410,7 @@ export function copyParamKeys(keys: ParamKeys): ParamKeys {
 
 /** How far a recorded pass may stray from its keys once thinned: 1% of the slider. */
 export function paramTolerance(defId: string, paramKey: string): number {
-	const param = rangeParam(defId, paramKey);
+	const param = getRangeParam(defId, paramKey);
 	return param ? (param.max - param.min) * 0.01 : 0.01;
 }
 
@@ -427,7 +422,7 @@ export function hydrateKeyLinks(
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
 	const kept: Record<string, KeyLink> = {};
 	for (const [key, link] of Object.entries(raw as Record<string, unknown>)) {
-		const param = rangeParam(defId, key);
+		const param = getRangeParam(defId, key);
 		const read = param && normalizeKeyLink(link, param);
 		if (read) kept[key] = read;
 	}

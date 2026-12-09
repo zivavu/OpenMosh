@@ -53,6 +53,8 @@
 	import { generateId } from "../../effects/types";
 	import { clipKeyTime } from "../../effects/param-keys";
 	import { setCycleClock } from "../../effects/cycle-clock.svelte";
+	import { hasVolumeLinks } from "../../effects/link-bands";
+	import { touchDeep } from "../../reactive-touch";
 	import { DEFAULT_CYCLE_CLOCK } from "../../effects/cycle";
 	import { hasCycleLinks } from "../../effects/cycle-links";
 	import { isAnimatedEffect } from "../../gl/effect-shaders";
@@ -641,26 +643,30 @@
 			response: fxLaneResponse(layer.laneId),
 		})),
 		// A media lane's chain is its clip's under the playhead, read off the resolved layers.
-		...resolveMediaLayersAt(
-			mediaState.timeline,
-			clock.time,
-			sourceRegistry.edits,
-			previewMediaChains,
-			sourceDurations,
-		).map((layer) => ({
-			scope: layer.laneId,
-			effects: layer.effects,
-			response: layer.response ?? audioResponse,
-		})),
-		...resolveTextLayersAt(
-			textState.timeline,
-			clock.time,
-			previewTextChains,
-		).map((layer) => ({
-			scope: layer.laneId,
-			effects: layer.effects,
-			response: audioResponse,
-		})),
+		...(mediaMayHaveLinks
+			? resolveMediaLayersAt(
+					mediaState.timeline,
+					clock.time,
+					sourceRegistry.edits,
+					previewMediaChains,
+					sourceDurations,
+				).map((layer) => ({
+					scope: layer.laneId,
+					effects: layer.effects,
+					response: layer.response ?? audioResponse,
+				}))
+			: []),
+		...(textMayHaveLinks
+			? resolveTextLayersAt(
+					textState.timeline,
+					clock.time,
+					previewTextChains,
+				).map((layer) => ({
+					scope: layer.laneId,
+					effects: layer.effects,
+					response: audioResponse,
+				}))
+			: []),
 	];
 
 	const audio = new AudioManager({
@@ -1723,9 +1729,10 @@
 	/** The fx clip as it stood before the panel's current edit, to replay it on the rest of the selection. */
 	let fxEditBase: FxClip | null = null;
 	const panelBeforeEdit = (coalesceKey?: string) => {
-		fxEditBase = fxState.selectedClip
-			? ($state.snapshot(fxState.selectedClip) as FxClip)
-			: null;
+		fxEditBase =
+			fxState.selectedClip && fxState.selectedClipIds.length > 1
+				? ($state.snapshot(fxState.selectedClip) as FxClip)
+				: null;
 		panelBurst.beforeEdit(coalesceKey);
 	};
 
@@ -1753,12 +1760,14 @@
 	function fanOutFxEdit() {
 		const clip = fxState.selectedClip;
 		const base = fxEditBase;
-		if (!clip || base?.id !== clip.id) return;
-		const after = $state.snapshot(clip) as FxClip;
-		fxEditBase = after;
+		if (!clip || base?.id !== clip.id || fxState.selectedClipIds.length < 2)
+			return;
 		const others = fxState
 			.clipsById(new Set(fxState.selectedClipIds))
 			.filter((c) => c.id !== clip.id);
+		if (others.length === 0) return;
+		const after = $state.snapshot(clip) as FxClip;
+		fxEditBase = after;
 		const fanned = fanOutEdit(base, after, $state.snapshot(others) as FxClip[]);
 		if (fanned.length === 0) return;
 		const byId = new Map(fanned.map((c) => [c.id, c]));
@@ -2333,6 +2342,27 @@
 		{ moshOptions: getMoshOptions, rollAlive, onSet: retainLaneMoshes },
 	);
 
+	const mediaMayHaveLinks = $derived(
+		mediaState.timeline.enabled &&
+			mediaState.timeline.lanes.some(
+				(l) =>
+					l.enabled &&
+					l.clips.some(
+						(c) => c.mode === "interval" || hasVolumeLinks(c.effects),
+					),
+			),
+	);
+	const textMayHaveLinks = $derived(
+		textState.timeline.enabled &&
+			textState.timeline.lanes.some(
+				(l) =>
+					l.enabled &&
+					l.clips.some(
+						(c) => c.mode === "interval" || hasVolumeLinks(c.effects),
+					),
+			),
+	);
+
 	/** Lane shown by itself on the canvas; not timeline data, so it never persists or exports. */
 	let soloMediaLaneId = $state<string | null>(null);
 
@@ -2389,6 +2419,13 @@
 		worked: () => moshSession.worked,
 		hasText: () => textState.timeline.lanes.length > 0,
 		state: singleStateNow,
+		track: () => {
+			touchDeep(effects);
+			touchDeep(textState.timeline);
+			audio.pendingSpan;
+			audio.spanStart;
+			audio.spanEnd;
+		},
 		file: () => file,
 		trackId: () => currentTrackId,
 		sessionKey: singleSessionKey,

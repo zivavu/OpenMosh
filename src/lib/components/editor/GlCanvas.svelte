@@ -324,11 +324,18 @@
 
 	$effect(() => () => cancelAnimationFrame(highlightPoll));
 
+	let cachedCanvasRect: DOMRect | null = null;
+	let cachedAreaRect: DOMRect | null = null;
+	function invalidateRects() {
+		cachedCanvasRect = null;
+		cachedAreaRect = null;
+	}
+
 	/** Where the rendered frame sits in client space and what it was scaled by. */
 	function frameFit(): { left: number; top: number; s: number } | null {
 		const cv = canvasEl;
 		if (!cv || cv.width <= 0 || cv.height <= 0) return null;
-		const cr = cv.getBoundingClientRect();
+		const cr = (cachedCanvasRect ??= cv.getBoundingClientRect());
 		const s = Math.min(cr.width / cv.width, cr.height / cv.height);
 		if (!Number.isFinite(s) || s <= 0) return null;
 		return {
@@ -373,7 +380,7 @@
 			if (outline) outline = null;
 			return;
 		}
-		const ar = previewArea.getBoundingClientRect();
+		const ar = (cachedAreaRect ??= previewArea.getBoundingClientRect());
 		const textLayer = mediaRect ? null : selectedTextLayer();
 		const anchor = textLayer && textAnchor(textLayer);
 		const next = {
@@ -432,16 +439,33 @@
 			canvasHeight,
 			fullscreen,
 		];
+		invalidateRects();
 		// Untracked: a tracked read of what this writes would re-enter the effect.
 		untrack(updateOutline);
 	});
 
 	$effect(() => {
 		const area = previewArea;
+		const cv = canvasEl;
+		invalidateRects();
 		if (!area) return;
-		const ro = new ResizeObserver(() => updateOutline());
+		const onLayout = () => {
+			invalidateRects();
+			updateOutline();
+		};
+		const ro = new ResizeObserver(onLayout);
 		ro.observe(area);
-		return () => ro.disconnect();
+		if (cv) ro.observe(cv);
+		window.addEventListener("resize", onLayout, { passive: true });
+		window.addEventListener("scroll", invalidateRects, {
+			capture: true,
+			passive: true,
+		});
+		return () => {
+			ro.disconnect();
+			window.removeEventListener("resize", onLayout);
+			window.removeEventListener("scroll", invalidateRects, true);
+		};
 	});
 
 	// Written by the draw loop, read only when a click arrives.
@@ -452,6 +476,7 @@
 
 	/** Hand the layer under the pointer to the editor; pointerdown, left button only. */
 	function pickLayerAt(e: PointerEvent) {
+		invalidateRects();
 		// A press on the preview takes focus off whatever control had it.
 		const active = document.activeElement;
 		if (active instanceof HTMLElement && !previewArea?.contains(active)) {
@@ -1024,8 +1049,8 @@
 			(!!frameSource ||
 				videoPlaying ||
 				forceAnimation ||
-				hasAnimatedLayers ||
-				hasAnimatedEffects),
+				hasAnimatedEffects ||
+				hasAnimatedLayers),
 	);
 
 	/** The time the last frame drew at, to draw it again for a held-back trace. */
@@ -1456,9 +1481,22 @@
 		if (suspended || !renderer || !imageReady || !renderSize) return;
 		if (externallyDriven || needsAnimation) return;
 		for (const e of effects) {
-			e.enabled;
-			for (const k of Object.keys(e.values)) e.values[k];
-			if (e.cycleLinks) JSON.stringify(e.cycleLinks);
+			if (!e.enabled) continue;
+			for (const k in e.values) e.values[k];
+			if (e.cycleLinks) {
+				for (const k in e.cycleLinks) {
+					const c = e.cycleLinks[k];
+					if (c) {
+						c.shape;
+						c.beats;
+						c.offset;
+						c.min;
+						c.max;
+						c.inverted;
+						c.seed;
+					}
+				}
+			}
 		}
 		const cycles = cycleClock();
 		cycles.bpm;

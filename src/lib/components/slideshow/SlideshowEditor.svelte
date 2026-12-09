@@ -144,6 +144,7 @@
 		setProxyDisabled,
 	} from "../../video/proxy-preference";
 	import { uiPrefs } from "../../ui-prefs.svelte";
+	import { touchDeep } from "../../reactive-touch";
 
 	interface Props {
 		initialFiles: File[];
@@ -637,9 +638,9 @@
 	}
 
 	$effect(() => {
-		// Deep-read, discarded: a shallow read of `slides`/`config` never re-arms the debounce.
-		$state.snapshot(slides);
-		$state.snapshot(config);
+		// Deep-read without cloning: a shallow read of `slides`/`config` never re-arms the debounce.
+		touchDeep(slides);
+		touchDeep(config);
 		audio.spanStart;
 		audio.spanEnd;
 		// Loading a different song re-keys the session, so it has to re-save.
