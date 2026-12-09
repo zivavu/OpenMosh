@@ -56,6 +56,8 @@
 		/** The lanes' own actions, one toolbar for the whole stack. */
 		toolbar?: Snippet;
 		selectionHint?: string | null;
+		/** False where no lane publishes selection controls, so the empty row goes. */
+		selectionBar?: boolean;
 		/** Tempo of the master track, when known: drags snap to its beats. */
 		bpm?: number;
 		/** Seconds to the master track's first beat, where the beat grid starts. */
@@ -88,6 +90,7 @@
 		maxLength = Infinity,
 		toolbar,
 		selectionHint = null,
+		selectionBar = true,
 		bpm = 0,
 		beatOffset = 0,
 		height = null,
@@ -579,13 +582,15 @@
 
 	<!-- Always mounted: rendering the selection bar only when something is selected
 	     made every click resize the stack. -->
-	<div class="tl-selbar">
-		{#if stack.selectionBar}
-			{@render stack.selectionBar()}
-		{:else if selectionHint}
-			<span class="tl-selbar-hint">{selectionHint}</span>
-		{/if}
-	</div>
+	{#if selectionBar}
+		<div class="tl-selbar">
+			{#if stack.selectionBar}
+				{@render stack.selectionBar()}
+			{:else if selectionHint}
+				<span class="tl-selbar-hint">{selectionHint}</span>
+			{/if}
+		</div>
+	{/if}
 </div>
 
 <style>
