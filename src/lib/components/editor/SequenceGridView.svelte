@@ -14,7 +14,7 @@
 		lightboxItem,
 		type SequenceSource,
 	} from "../../editor/sequence-sources.svelte";
-	import { MESH_ACCEPT } from "../../mesh";
+	import { MESH_ACCEPT } from "../../mesh/file-type";
 	import type { ProxyAction } from "../../video/proxy-status";
 	import { lazy } from "../../lazy";
 	import { createLightbox } from "../ui/lightbox.svelte";

@@ -1,38 +1,19 @@
 import { parseFbx } from "./fbx";
 import { parseGltf, readGlb } from "./glb";
+import { meshExtension } from "./file-type";
 import type { Mesh, MeshAnimation, Morph, Skin } from "./mesh";
 import { parseObj } from "./obj";
 import { parsePly } from "./ply";
 import { parseStl } from "./stl";
 
 export type { Mesh, MeshAnimation, Morph, Skin };
-
-export const MESH_EXTENSIONS = [".obj", ".stl", ".glb", ".fbx", ".ply"];
-/** For a file input's `accept`. */
-export const MESH_ACCEPT = MESH_EXTENSIONS.join(",");
-
-/** Browsers give these files no MIME type, or an inconsistent one, so the pool
- * keys them on this instead. */
-export const MESH_TYPE = "model/x-openmosh-mesh";
-
-function extension(name: string): string {
-	return name.slice(name.lastIndexOf(".")).toLowerCase();
-}
-
-export function isMeshFile(file: File): boolean {
-	return (
-		file.type === MESH_TYPE || MESH_EXTENSIONS.includes(extension(file.name))
-	);
-}
-
-/** The same file under MESH_TYPE; name and timestamp are kept, so its id is too. */
-export function asMeshFile(file: File): File {
-	if (file.type === MESH_TYPE) return file;
-	return new File([file], file.name, {
-		type: MESH_TYPE,
-		lastModified: file.lastModified,
-	});
-}
+export {
+	asMeshFile,
+	isMeshFile,
+	MESH_ACCEPT,
+	MESH_EXTENSIONS,
+	MESH_TYPE,
+} from "./file-type";
 
 /** Null for a file with no triangles or points to draw. */
 export async function parseMesh(file: File): Promise<Mesh | null> {
@@ -51,7 +32,7 @@ export async function parseMesh(file: File): Promise<Mesh | null> {
 }
 
 async function parseByExtension(file: File): Promise<Mesh | null> {
-	switch (extension(file.name)) {
+	switch (meshExtension(file.name)) {
 		case ".stl":
 			return parseStl(new Uint8Array(await file.arrayBuffer()));
 		case ".glb":

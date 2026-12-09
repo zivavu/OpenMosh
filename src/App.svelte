@@ -13,13 +13,9 @@
 	import { holdBootScreen, releaseBootScreen } from "./lib/boot-screen";
 
 	import { GlRenderer } from "./lib/gl/renderer";
-	import { openSavedSequence } from "./lib/editor/saved-sequences";
-	import {
-		findStoredCopy,
-		readProjectFile,
-		storeProjectFile,
-		type ProjectImportProgress,
-		type ProjectOpening,
+	import type {
+		ProjectImportProgress,
+		ProjectOpening,
 	} from "./lib/project-file/import";
 	import {
 		newSessionKey,
@@ -35,7 +31,7 @@
 	import type { SlideshowConfig } from "./lib/slideshow/types";
 	import { showToast } from "./lib/components/ui/toast.svelte";
 	import { takeRestoredNotice } from "./lib/backup/restored-notice";
-	import { gifsToVideo, gifToVideo } from "./lib/media/gif";
+	import { withMediaType } from "./lib/media/file-type";
 	import {
 		closeFeedback,
 		feedbackPrefill,
@@ -45,7 +41,7 @@
 		closeSettings,
 		isSettingsOpen,
 	} from "./lib/components/ui/settings-modal.svelte";
-	import { loadCustomFonts } from "./lib/text-overlay";
+	import { loadCustomFonts } from "./lib/text-overlay/custom-fonts.svelte";
 	import { probeCapabilities } from "./lib/capabilities.svelte";
 	import { onLoadLosses, type LoadLosses } from "./lib/effects/load-report";
 	import { parseRoute, routeHash, type View } from "./lib/route";
@@ -258,8 +254,8 @@
 				// is wanted now.
 				const files =
 					mode === "single"
-						? [await gifToVideo(opened.files[0])]
-						: await gifsToVideo(opened.files);
+						? [await convertGif(opened.files[0])]
+						: await convertGifs(opened.files);
 				// The user navigated away while it loaded: nothing failed, there's just nothing to show.
 				if (epoch !== navEpoch) return true;
 				rememberLastOpened({ mode, key });
@@ -300,6 +296,20 @@
 		}
 	}
 
+	async function convertGif(untyped: File): Promise<File> {
+		const typed = withMediaType(untyped);
+		if (typed.type !== "image/gif") return typed;
+		const { gifToVideo } = await import("./lib/media/gif");
+		return gifToVideo(typed);
+	}
+
+	async function convertGifs(files: File[]): Promise<File[]> {
+		const typed = files.map(withMediaType);
+		if (!typed.some((f) => f.type === "image/gif")) return typed;
+		const { gifsToVideo } = await import("./lib/media/gif");
+		return gifsToVideo(typed);
+	}
+
 	function filesName(files: File[]): string {
 		return files.length === 1 ? files[0].name : `${files.length} files`;
 	}
@@ -313,9 +323,11 @@
 	): Promise<boolean> {
 		return whileOpening(readProjectNames()[trackId] ?? "", async () => {
 			const epoch = navEpoch;
+			const { openSavedSequence } =
+				await import("./lib/editor/saved-sequences");
 			const opened = await openSavedSequence(trackId);
 			if (!opened) return false;
-			const files = await gifsToVideo(opened.sources);
+			const files = await convertGifs(opened.sources);
 			if (epoch !== navEpoch) return true;
 			rememberLastOpened({ mode: "sequence", key: trackId });
 			if (replacing) releaseWarm();
@@ -369,6 +381,8 @@
 			}
 		};
 		try {
+			const { findStoredCopy, readProjectFile, storeProjectFile } =
+				await import("./lib/project-file/import");
 			const project = await readProjectFile(file);
 			const mode = project.manifest.mode;
 			const copy = await findStoredCopy(project);
@@ -527,7 +541,7 @@
 
 		onIncomingFiles(receiveFiles);
 		scheduleWarm();
-		prefetchEditors();
+		if (view === "upload") prefetchEditors();
 		void probeCapabilities();
 		// Once this mount's holds are in: with none, the loader goes now.
 		queueMicrotask(releaseBootScreen);
@@ -601,7 +615,7 @@
 					initialProjectKey={sequenceProjectKey}
 					onfile={async (f: File) =>
 						(sequenceFiles = [
-							await whileOpening(f.name, () => gifToVideo(f)),
+							await whileOpening(f.name, () => convertGif(f)),
 							...sequenceFiles.slice(1),
 						])}
 					{warmCanvas}
@@ -631,7 +645,7 @@
 					initialSession={restoredSingle}
 					sessionKey={sessionKey ?? newSessionKey("single")}
 					onfile={async (f: File) =>
-						(file = await whileOpening(f.name, () => gifToVideo(f)))}
+						(file = await whileOpening(f.name, () => convertGif(f)))}
 					{warmCanvas}
 					{warmRenderer}
 					onExit={exitToUpload}
@@ -656,14 +670,14 @@
 				if (projectOpening) return;
 				forgetLastOpened();
 				sessionKey = newSessionKey("single");
-				file = await whileOpening(f.name, () => gifToVideo(f));
+				file = await whileOpening(f.name, () => convertGif(f));
 				navigateTo("single");
 			}}
 			onSequence={async (files: File[]) => {
 				if (projectOpening) return;
 				forgetLastOpened();
 				sequenceFiles = await whileOpening(filesName(files), () =>
-					gifsToVideo(files),
+					convertGifs(files),
 				);
 				navigateTo("sequence");
 			}}
@@ -685,7 +699,7 @@
 				forgetLastOpened();
 				sessionKey = newSessionKey("slideshow");
 				slideshowFiles = await whileOpening(filesName(files), () =>
-					gifsToVideo(files),
+					convertGifs(files),
 				);
 				navigateTo("slideshow");
 			}}

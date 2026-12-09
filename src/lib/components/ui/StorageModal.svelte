@@ -24,7 +24,7 @@
 		X,
 	} from "lucide-svelte";
 	import { onMount } from "svelte";
-	import { MESH_TYPE } from "../../mesh";
+	import { MESH_TYPE } from "../../mesh/file-type";
 	import {
 		deleteAllProxies,
 		deleteEverything,
@@ -57,7 +57,6 @@
 	import StorageLoader from "./StorageLoader.svelte";
 	import { showToast } from "./toast.svelte";
 	import { fmtAgo } from "../../utils";
-	import { downloadProjectFile } from "../../project-file/export";
 	import { BACKUP_EXTENSION } from "../../backup/backup";
 	import {
 		backupJob,
@@ -133,7 +132,9 @@
 
 	/** Save a project or edit to a file without opening it. */
 	function downloadProject(key: string, mode: ProjectMode = "sequence") {
-		void downloadProjectFile(key, { mode });
+		void import("../../project-file/export").then(({ downloadProjectFile }) =>
+			downloadProjectFile(key, { mode }),
+		);
 	}
 
 	/** Which backup step is running, here or from an earlier opening of this dialog. */

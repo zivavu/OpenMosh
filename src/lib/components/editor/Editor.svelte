@@ -25,10 +25,7 @@
 	import type { AudioLinkGroup } from "../../audio/audio-utils";
 	import { downloadBlob } from "../../recorder";
 	import { getExportFormat } from "../../export-format.svelte";
-	import {
-		downloadProjectFile,
-		type ProjectContent,
-	} from "../../project-file/export";
+	import type { ProjectContent } from "../../project-file/export";
 	import type { AudioResponse } from "../../audio/auto-range";
 	import { createTrackStore } from "../../audio/track-persistence";
 	import {
@@ -145,7 +142,7 @@
 		type SequenceSource,
 	} from "../../editor/sequence-sources.svelte";
 	import { MediaLayerDriver } from "../../editor/media-layer-driver";
-	import { isMeshFile, MESH_ACCEPT } from "../../mesh";
+	import { isMeshFile, MESH_ACCEPT } from "../../mesh/file-type";
 	import { isOtherModelFile, type ModelProblem } from "../../mesh/support";
 	import { SingleProxy } from "../../editor/single-proxy.svelte";
 	import { droppedClipLength } from "../../editor/sequence-source-ui";
@@ -1139,6 +1136,7 @@
 		if (!key) return;
 		timelines.flush();
 		pool.flush();
+		const { downloadProjectFile } = await import("../../project-file/export");
 		await downloadProjectFile(key, {
 			mode: keys.mode,
 			live: liveProject() ?? undefined,

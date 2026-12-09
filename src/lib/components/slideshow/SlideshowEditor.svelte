@@ -69,7 +69,6 @@
 	} from "../../slideshow/video-sampler";
 	import { dismissToast, showToast, UNDO_TOAST_MS } from "../ui/toast.svelte";
 	import { modKey } from "../../input-device";
-	import { downloadProjectFile } from "../../project-file/export";
 	import { shuffleInPlace } from "../../utils";
 	import { lazy } from "../../lazy";
 	import {
@@ -1986,6 +1985,7 @@
 	/** Save the slideshow as a `.openmosh` file: its slides, song, settings and fonts,
 	 * as they are on screen. */
 	async function saveProjectFile() {
+		const { downloadProjectFile } = await import("../../project-file/export");
 		await downloadProjectFile(ownSessionKey, {
 			live: {
 				mode: "slideshow",
