@@ -59,6 +59,7 @@
 	import { hasCycleLinks } from "../../effects/cycle-links";
 	import { isAnimatedEffect } from "../../gl/effect-shaders";
 	import { adjacentMoment, keyMoments } from "../../editor/key-jump";
+	import { timelineHasKeys } from "../../editor/has-keys";
 	import { panelEmpty } from "../../editor/panel-empty";
 	import {
 		setKeyGridTempo,
@@ -2363,6 +2364,15 @@
 			),
 	);
 
+	/** The key grid control shows once there's a key to put on it. */
+	const hasKeys = $derived(
+		isSequenceMode &&
+			timelineHasKeys(mediaState.timeline.lanes, [
+				...textState.timeline.lanes,
+				...fxState.lanes,
+			]),
+	);
+
 	/** Lane shown by itself on the canvas; not timeline data, so it never persists or exports. */
 	let soloMediaLaneId = $state<string | null>(null);
 
@@ -3685,7 +3695,7 @@
 						videoSpeed={videoIsMaster ? singleVideo.speed : null}
 						onSpeedChange={(s) => (singleVideo.speed = s)}
 					/>
-					{#if isSequenceMode}
+					{#if hasKeys}
 						<div class="tl-tool-sep"></div>
 						<KeyGridControl />
 					{/if}
