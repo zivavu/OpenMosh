@@ -3,9 +3,8 @@
 	import { ChevronLeft, ChevronRight, Diamond } from "lucide-svelte";
 
 	/** A slider's keyframe switch: a click adds or removes the key at the playhead,
-	 * a right-click stops the animation or groups it. Faint until its row is
-	 * hovered, unless the value is animated. With a previous/next pair once there
-	 * are keys to step between. */
+	 * a right-click stops the animation or groups it. With a previous/next pair
+	 * once there are keys to step between. */
 	interface Props {
 		/** The setting's name, for screen readers. */
 		label: string;
@@ -156,16 +155,6 @@
 		display: inline-flex;
 		align-items: center;
 		flex-shrink: 0;
-		opacity: 0.3;
-		transition: opacity var(--t-fast);
-	}
-
-	/* Faint until its row is hovered, and lit for good once the value animates. */
-	:global(.param-row:hover) .key-diamond,
-	:global(.row:hover) .key-diamond,
-	.key-diamond:focus-within,
-	.key-diamond.keyed {
-		opacity: 1;
 	}
 
 	.key-btn,
@@ -183,6 +172,10 @@
 		cursor: pointer;
 	}
 
+	.key-btn {
+		color: var(--text-4);
+	}
+
 	.key-btn.blocked {
 		opacity: 0.35;
 		cursor: not-allowed;
@@ -194,6 +187,10 @@
 	}
 
 	.key-btn:hover,
+	.key-btn:focus-visible {
+		color: var(--live);
+	}
+
 	.key-step:not(:disabled):hover {
 		color: var(--text);
 	}
