@@ -145,6 +145,7 @@
 	} from "../../video/proxy-preference";
 	import { uiPrefs } from "../../ui-prefs.svelte";
 	import { touchDeep } from "../../reactive-touch";
+	import { decodeFittedOffThread } from "../../slideshow/slide-bitmap";
 
 	interface Props {
 		initialFiles: File[];
@@ -1426,18 +1427,7 @@
 		if (pending) return pending;
 		const job = fetch(slide.objectUrl)
 			.then((r) => r.blob())
-			.then((blob) => createImageBitmap(blob))
-			.then(async (full) => {
-				const scale = Math.min(1, cap / Math.max(full.width, full.height));
-				if (scale >= 1) return full;
-				const shrunk = await createImageBitmap(full, {
-					resizeWidth: Math.max(1, Math.round(full.width * scale)),
-					resizeHeight: Math.max(1, Math.round(full.height * scale)),
-					resizeQuality: "high",
-				});
-				full.close();
-				return shrunk;
-			})
+			.then((blob) => decodeFittedOffThread(blob, cap))
 			.then((bitmap) => {
 				// Dropped while decoding, or decoded against a cap that has since changed.
 				if (!slides.some((s) => s.id === slide.id) || cap < bitmapCap) {
