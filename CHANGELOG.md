@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.12](https://github.com/zivavu/OpenMosh/compare/v1.0.11...v1.0.12) (2026-12-12)
+
+
+### Added
+
+* Show Keys on beat only once the timeline has keys ([3db1a7e](https://github.com/zivavu/OpenMosh/commit/3db1a7ec4ac874be960b0d4fd371664ce357fb31))
+
+
+### Fixed
+
+* Show keyframe diamonds as bright as the buttons beside them ([f98cf4c](https://github.com/zivavu/OpenMosh/commit/f98cf4c09a19a8063e92c6e453bf5eecdff0a43d))
+
+
+### Faster
+
+* Keep the slideshow preview smooth with hundreds of images on fast cuts ([45d424a](https://github.com/zivavu/OpenMosh/commit/45d424aea5cdb131758cc65ef74e6f59a9a4ea55))
+
 ## [1.0.11](https://github.com/zivavu/OpenMosh/compare/v1.0.10...v1.0.11) (2026-12-09)
 
 In the editor and single mode, effect sliders can cycle on the project's beat. Each runs a wave of its own length, from an eighth of a beat to 16 bars, and stays in step across cuts. Text clips move, scale, turn and fade with keys, cycles or the music, and their text can appear a word, letter or line at a time, across the clip or on the beat. There's a new Ink Fade effect that dissolves a layer's edges and an ink spill transition for layer clips, and WebM exports can keep a transparent background. The installed app opens files, and you can share photos and videos to it. In single mode, Stop freezes every effect, and the play button shows whenever something moves. Startup downloads less. Heavy effects, slider drags and timeline edits run lighter, 3D models load faster, exports use less memory, and autosave and song analysis are quicker.
