@@ -17,6 +17,7 @@
 		type Variety,
 	} from "../../generators";
 	import ButtonGroup from "../ui/ButtonGroup.svelte";
+	import NumberField from "../ui/NumberField.svelte";
 	import PanelModal from "../ui/PanelModal.svelte";
 
 	interface Props {
@@ -31,12 +32,8 @@
 
 	let { single, size = null, onUse, onClose }: Props = $props();
 
-	const COUNTS = [
-		{ label: "8", value: "8" },
-		{ label: "16", value: "16" },
-		{ label: "32", value: "32" },
-		{ label: "64", value: "64" },
-	];
+	const COUNTS = ["8", "16", "32", "64"].map((n) => ({ label: n, value: n }));
+	const MAX_COUNT = 256;
 	// Mix deals kinds from both groups across a batch, so it sits apart from
 	// them; with one image it would just hide a random pick, so single mode drops it.
 	const MIX: { label: string; value: "mix" }[] = [
@@ -65,7 +62,7 @@
 	const PREVIEW_SHORT = 150;
 
 	let seed = $state(randomSeed());
-	let count = $state("16");
+	let count = $state(16);
 	let ratio = $state<RatioLabel>("16:9");
 	let palette = $state<string>("");
 	let variety = $state<Variety>("wild");
@@ -79,7 +76,7 @@
 		else picked = [...picked, kind];
 	}
 
-	let total = $derived(single ? 1 : Number(count));
+	let total = $derived(single ? 1 : count);
 	// Only the drawn kinds have a ground to leave out. A mix then deals only those;
 	// picked fields stay in the batch, solid.
 	let canClear = $derived(
@@ -95,7 +92,7 @@
 			kind: picked.length > 0 ? [...picked] : "mix",
 			palette: palette || null,
 			transparent,
-			nest: single ? undefined : Number(COUNTS[COUNTS.length - 1].value),
+			nest: single ? undefined : MAX_COUNT,
 		}),
 	);
 	let specs = $derived(plan(total));
@@ -235,12 +232,24 @@
 		</div>
 		{#if !single}
 			<div class="ctrl">
-				<span class="label">Count</span>
-				<ButtonGroup
-					buttons={COUNTS}
-					value={count}
-					onchange={(v) => (count = v)}
-				/>
+				<label class="label" for="generate-count">Count</label>
+				<div class="count">
+					<ButtonGroup
+						buttons={COUNTS}
+						value={String(count)}
+						onchange={(v) => (count = Number(v))}
+					/>
+					<NumberField
+						id="generate-count"
+						value={count}
+						min={1}
+						max={MAX_COUNT}
+						allowEmpty={false}
+						commitOnBlur
+						unit="count"
+						onChange={(n) => (count = Math.round(n))}
+					/>
+				</div>
 			</div>
 		{/if}
 		{#if !size}
@@ -342,6 +351,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.3rem;
+	}
+
+	.count {
+		display: flex;
+		gap: 0.4rem;
 	}
 
 	select {
