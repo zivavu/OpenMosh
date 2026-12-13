@@ -257,3 +257,19 @@ test("a stopped batch adds nothing to the pool", async ({ page }) => {
 	await expect(panel).toBeHidden();
 	await expect(poolCount(page)).toHaveText(/^1\s+source$/i);
 });
+
+test("a typed count generates that many images", async ({ page }) => {
+	await openEditor(page, { sources: [["red.png", RED]] });
+	await page.getByTitle("Generate images into the pool").click();
+	const panel = page.getByRole("dialog", { name: "Generate images" });
+	const field = panel.getByRole("spinbutton", { name: "Count" });
+	await field.fill("3");
+	await field.press("Enter");
+
+	await expect(
+		panel.getByRole("button", { name: "16", exact: true }),
+	).toHaveAttribute("aria-pressed", "false");
+	await panel.getByRole("button", { name: "Use 3 images" }).click();
+	await expect(panel).toBeHidden({ timeout: 30_000 });
+	await expect(poolCount(page)).toHaveText(/^4\s+sources$/i);
+});
