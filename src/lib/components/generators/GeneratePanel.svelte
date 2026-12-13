@@ -358,7 +358,9 @@
 		gap: 0.4rem;
 	}
 
+	/* Wide enough for "Random", the longest option, with room for the chevron. */
 	select {
+		min-width: calc(8ch + 1.8rem);
 		background-color: var(--sunken);
 		color: var(--text-2);
 		border-radius: var(--r-2);
