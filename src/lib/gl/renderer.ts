@@ -55,8 +55,6 @@ import { effectFrameSize, PYRAMID_DOWN_FRAG } from "./shader-lib";
 import {
 	VERTEX_SHADER,
 	PASSTHROUGH_FRAG,
-	ALPHA_MERGE_FRAG,
-	ALPHA_TO_RGB_FRAG,
 	LAYER_EDGE_FRAG,
 	TEXT_BLEND_FRAG,
 	LAYER_TRANSFORM_FRAG,
@@ -423,6 +421,8 @@ export class GlRenderer {
 	private quadVBO: WebGLBuffer | null = null;
 	private sourceTexture: WebGLTexture | null = null;
 	private sourceFit: SourceFit = "contain";
+	/** True while sourceTexture holds the 1×1 CLEAR_PIXEL from clearSource(). */
+	private sourceIsClear = false;
 	/** Second source texture, holding the outgoing media while a transition runs.
 	 * Only allocated once a transition crosses two different sources. */
 	private altSourceTexture: WebGLTexture | null = null;
@@ -430,10 +430,17 @@ export class GlRenderer {
 	private altTexH = 0;
 	private altStageTexture: WebGLTexture | null = null;
 	private altStageFBO: WebGLFramebuffer | null = null;
+	private altStageDirty = true;
 	/** Output-sized copy of the source, letterboxed or cropped. Only allocated when
 	 * a source's aspect differs from the output. */
 	private stageTexture: WebGLTexture | null = null;
 	private stageFBO: WebGLFramebuffer | null = null;
+	private stageDirty = true;
+	private liveMediaKeys = new Set<string>();
+	private liveTextKeys = new Set<string>();
+	private cachedEffectFrame: [number, number] = [0, 0];
+	private cachedEffectFrameW = 0;
+	private cachedEffectFrameH = 0;
 	/** Allocated dimensions of sourceTexture, so per-frame uploads take the
 	 * texSubImage2D fast path when the size is unchanged. */
 	private srcTexW = 0;
@@ -780,18 +787,24 @@ export class GlRenderer {
 		if (!this.resetSource(width, height)) return;
 		const gl = this.gl;
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, fitted);
+		this.sourceIsClear = false;
+		this.stageDirty = true;
 	}
 
 	loadVideo(video: HTMLVideoElement) {
 		if (!this.resetSource(video.videoWidth, video.videoHeight)) return;
 		const gl = this.gl;
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+		this.sourceIsClear = false;
+		this.stageDirty = true;
 	}
 
 	/** Allocate the source texture and FBOs for externally-decoded VideoFrames
 	 * (WebCodecs preview). */
 	initVideoSource(w: number, h: number) {
 		this.resetSource(w, h);
+		this.sourceIsClear = false;
+		this.stageDirty = true;
 	}
 
 	/** Size the frame with nothing on the source texture: the sequence editor's
@@ -820,6 +833,8 @@ export class GlRenderer {
 		);
 		this.srcTexW = 1;
 		this.srcTexH = 1;
+		this.sourceIsClear = true;
+		this.stageDirty = true;
 	}
 
 	/** Size the output to `w`x`h` and hand back a freshly bound source texture.
@@ -914,8 +929,11 @@ export class GlRenderer {
 				: source.displayHeight;
 		const gl = this.gl;
 		gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
+		this.sourceIsClear = false;
+		this.stageDirty = true;
 		// Fast path: texSubImage2D writes into the existing allocation, where
 		// texImage2D would reallocate and revalidate storage every frame.
+		this.altStageDirty = true;
 		this.#timeUpload(() => {
 			if (w === this.srcTexW && h === this.srcTexH) {
 				gl.texSubImage2D(
@@ -953,6 +971,8 @@ export class GlRenderer {
 			this.maxTextureSize,
 		);
 		gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
+		this.sourceIsClear = false;
+		this.stageDirty = true;
 		// Same fast path as updateSourceFrame: a slideshow cutting between same-sized
 		// images reuses the allocation.
 		if (w === this.srcTexW && h === this.srcTexH) {
@@ -1494,7 +1514,12 @@ export class GlRenderer {
 			live.sig = "";
 		}
 		if (!live.fbo) return;
-		this.paintLive(live, live.fbo, w, h, effects, safeDt, false);
+		if (
+			this.paintLive(live, live.fbo, w, h, effects, safeDt, false) === "drawn"
+		) {
+			this.sourceIsClear = false;
+			this.stageDirty = true;
+		}
 	}
 
 	/** Steps a live generator and draws it into `fbo` when what it shows changed.
@@ -1611,6 +1636,7 @@ export class GlRenderer {
 	) {
 		const gl = this.gl;
 		gl.bindTexture(gl.TEXTURE_2D, target.tex);
+		this.altStageDirty = true;
 		this.#timeUpload(() => {
 			if (target.w === w && target.h === h) {
 				gl.texSubImage2D(
@@ -1648,7 +1674,10 @@ export class GlRenderer {
 		this.leaveGenerator(key);
 		const entry = this.layerEntry(key);
 		this.uploadInto(entry, source, w, h);
-		this.mipmapLayer(entry.tex);
+		// Defer mipmap generation until drawMediaSide actually downscales the layer,
+		// so 1:1 / zoomed-in video playback skips a full mip pyramid every frame.
+		this.mipmapLayer(entry.tex, false);
+		entry.mipmapped = false;
 	}
 
 	/** Media shown smaller than it is reads its mip levels, so a big photo or a 4K
@@ -1766,6 +1795,7 @@ export class GlRenderer {
 			this.altTexH = h;
 		}
 		gl.bindTexture(gl.TEXTURE_2D, this.altSourceTexture);
+		this.altStageDirty = true;
 		this.#timeUpload(() => {
 			if (w === this.altTexW && h === this.altTexH) {
 				gl.texSubImage2D(
@@ -1796,7 +1826,18 @@ export class GlRenderer {
 	/** The frame effects measure pixels in: the render's aspect at a fixed short side,
 	 * so a preview and its full-size export match. */
 	private effectFrame(): [number, number] {
-		return this.chainFrame ?? effectFrameSize(this.imgW, this.imgH);
+		if (this.chainFrame) return this.chainFrame;
+		if (
+			this.cachedEffectFrameW !== this.imgW ||
+			this.cachedEffectFrameH !== this.imgH
+		) {
+			const [w, h] = effectFrameSize(this.imgW, this.imgH);
+			this.cachedEffectFrame[0] = w;
+			this.cachedEffectFrame[1] = h;
+			this.cachedEffectFrameW = this.imgW;
+			this.cachedEffectFrameH = this.imgH;
+		}
+		return this.cachedEffectFrame;
 	}
 
 	resize(width: number, height: number) {
@@ -1914,6 +1955,26 @@ export class GlRenderer {
 
 		// A fading lane mixes against its own input and an interleaved layer composites
 		// between two lanes, so the root chain lands in a buffer rather than the canvas.
+		const steps = buildStack(prepared, post);
+		const emptyRoot =
+			this.sourceIsClear &&
+			!this.blankSource &&
+			!this.liveSource &&
+			!effects.some((e) => e.enabled);
+		if (emptyRoot) {
+			// Skip the empty root copy pass (and layer 0's over-clear composite when opaque).
+			const first = steps[0];
+			if (first && first.kind === "layer" && first.layer.opacity >= 1) {
+				this.presentFrame(
+					this.renderStack(steps.slice(1), first.layer.tex, time, safeDt, true),
+				);
+			} else {
+				this.presentFrame(
+					this.renderStack(steps, this.sourceTexture!, time, safeDt, true),
+				);
+			}
+			return;
+		}
 		this.ensureSceneBuffers();
 		const sceneFBOs = this.sceneFBOs;
 		const sceneTextures = this.sceneTextures;
@@ -1926,9 +1987,7 @@ export class GlRenderer {
 			sceneTextures[0],
 			false,
 		)!;
-		this.presentFrame(
-			this.renderStack(buildStack(prepared, post), baseTex, time, safeDt),
-		);
+		this.presentFrame(this.renderStack(steps, baseTex, time, safeDt, true));
 	}
 
 	/** Blend two effect chains with a transition shader. A and B each render into
@@ -2046,7 +2105,10 @@ export class GlRenderer {
 	}
 
 	setSourceFit(fit: SourceFit) {
+		if (this.sourceFit === fit) return;
 		this.sourceFit = fit;
+		this.stageDirty = true;
+		this.altStageDirty = true;
 	}
 
 	private setSourceEditUniforms(
@@ -2170,6 +2232,10 @@ export class GlRenderer {
 			}
 		}
 
+		if (stageTex && stageFbo && !(alt ? this.altStageDirty : this.stageDirty)) {
+			return stageTex;
+		}
+
 		const scale =
 			this.sourceFit === "cover"
 				? Math.max(this.imgW / sw, this.imgH / sh)
@@ -2196,6 +2262,8 @@ export class GlRenderer {
 			gl.uniform1f(this.passthrough.uniforms["u_flipY"], 1.0);
 		}
 		gl.drawArrays(gl.TRIANGLES, 0, 6);
+		if (alt) this.altStageDirty = false;
+		else this.stageDirty = false;
 
 		return stageTex;
 	}
@@ -2206,6 +2274,7 @@ export class GlRenderer {
 		if (this.stageFBO) gl.deleteFramebuffer(this.stageFBO);
 		this.stageTexture = null;
 		this.stageFBO = null;
+		this.stageDirty = true;
 		this.deleteAltStageBuffer();
 	}
 
@@ -2215,6 +2284,7 @@ export class GlRenderer {
 		if (this.altStageFBO) gl.deleteFramebuffer(this.altStageFBO);
 		this.altStageTexture = null;
 		this.altStageFBO = null;
+		this.altStageDirty = true;
 	}
 
 	/** The shared live-id set, emptied and ready to refill. */
@@ -2300,6 +2370,12 @@ export class GlRenderer {
 		}
 
 		let input = srcTex;
+		let inputIsClear =
+			!srcOverride &&
+			!useAltSource &&
+			!this.blankSource &&
+			this.sourceIsClear &&
+			!this.liveSource;
 		let ppIdx = 0;
 		/** Texture holding the final chain output; null when nothing rendered yet or the
 		 * last pass drew to the canvas, which `producedOutput` tells apart. */
@@ -2313,6 +2389,30 @@ export class GlRenderer {
 			// A text layer composites over whatever the chain holds at its slot, so effects
 			// below it distort it too. Always into an FBO; the final blit is left to presentFrame.
 			if (op.kind === "layer") {
+				// Source-over onto a clear base at full opacity is identity: skip the blend pass.
+				if (inputIsClear && op.layer.opacity >= 1) {
+					inputIsClear = false;
+					if (isLast) {
+						if (toCanvas) {
+							resultTex = op.layer.tex;
+							producedOutput = true;
+						} else if (finalFbo && finalTex) {
+							this.drawPass(
+								this.passthrough,
+								finalFbo,
+								op.layer.tex,
+								1.0,
+								time,
+							);
+							resultTex = finalTex;
+							producedOutput = true;
+						}
+					} else {
+						input = op.layer.tex;
+					}
+					continue;
+				}
+				inputIsClear = false;
 				let outFbo = finalFbo;
 				let outTex = finalTex;
 				if (isLast && (!outFbo || !outTex)) {
@@ -2340,6 +2440,7 @@ export class GlRenderer {
 			}
 
 			const eff = op.eff;
+			inputIsClear = false;
 			const isMask = eff.defId === MASK_EFFECT_ID;
 			const values =
 				isMask && eff.instanceId === this.maskPreviewId
@@ -3217,22 +3318,43 @@ export class GlRenderer {
 		const edit = stored
 			? sampleSourceEdit(stored, this.editTime(side.sourceId, side.sourceTime))
 			: undefined;
+		const cropW = entry.w * (edit?.crop?.w ?? 1);
+		const cropH = entry.h * (edit?.crop?.h ?? 1);
 		// Fitted against what the crop leaves, not the whole file, so "contain" means the
 		// visible rectangle.
-		const box = this.sideBox(
-			side.key,
-			style,
-			entry.w * (edit?.crop?.w ?? 1),
-			entry.h * (edit?.crop?.h ?? 1),
-		);
+		const box = this.sideBox(side.key, style, cropW, cropH);
 		const texSize = { w: entry.w, h: entry.h };
 		if (!effects.some((e) => e.enabled)) {
+			if (
+				!entry.mipmapped &&
+				(box.drawW < cropW * 0.99 || box.drawH < cropH * 0.99)
+			) {
+				this.mipmapLayer(entry.tex, true);
+				entry.mipmapped = true;
+			}
 			this.drawLayerPlacement(entry.tex, box, out.fbo, edit, 0, texSize);
 			return true;
 		}
 		const grow = this.bleedFactor(style);
 		const grown = { ...box, drawW: box.drawW * grow, drawH: box.drawH * grow };
 		const size = this.layerChainSize(grown, grow);
+		if (!entry.mipmapped && (size.w < cropW * 0.99 || size.h < cropH * 0.99)) {
+			this.mipmapLayer(entry.tex, true);
+			entry.mipmapped = true;
+		}
+		const fade = this.edgeFade(style, grow);
+		const identityOut =
+			grow === 1 &&
+			fade === 0 &&
+			size.w === this.imgW &&
+			size.h === this.imgH &&
+			Math.abs(box.cx - 0.5) < 1e-4 &&
+			Math.abs(box.cy - 0.5) < 1e-4 &&
+			Math.abs(box.drawW - this.imgW) < 0.5 &&
+			Math.abs(box.drawH - this.imgH) < 0.5 &&
+			Math.abs(box.rot) < UNROTATED &&
+			!box.flipX &&
+			!box.flipY;
 		this.chainMediaFill = 1 / grow;
 		this.chainAspect = box.drawW / Math.max(box.drawH, 1);
 		const chained = this.runLayerChain(
@@ -3250,10 +3372,12 @@ export class GlRenderer {
 					0,
 					texSize,
 				),
+			identityOut,
 		);
 		this.chainMediaFill = 1;
 		this.chainAspect = 0;
 		if (!chained) return false;
+		if (identityOut && chained === out.tex) return true;
 		// Safe to write back into `out`: the chain's result lives in the scratch (or a
 		// feedback buffer), never in the texture it read. Chain buffers are NEAREST.
 		this.setTextureFilter(chained, true);
@@ -3262,7 +3386,7 @@ export class GlRenderer {
 			size.exact ? this.pixelAligned(grown, size) : grown,
 			out.fbo,
 			undefined,
-			this.edgeFade(style, grow),
+			fade,
 		);
 		this.setTextureFilter(chained, false);
 		return true;
@@ -3317,11 +3441,13 @@ export class GlRenderer {
 		size: { w: number; h: number },
 		out: { tex: WebGLTexture; fbo: WebGLFramebuffer },
 		place: (target: WebGLFramebuffer) => void,
+		directOut = false,
 	): WebGLTexture | null {
 		const set = this.layerChainSet(size.w, size.h);
-		const src = set?.src ?? out;
-		const dst = set?.dst ?? this.ensureMediaScratch();
-		if (!dst) return null;
+		const scratch = set ? null : this.ensureMediaScratch();
+		if (!set && !scratch) return null;
+		const src = set ? set.src : directOut ? scratch! : out;
+		const dst = set ? set.dst : directOut ? out : scratch!;
 		if (set) this.swapLayerChainSet(set);
 		try {
 			place(src.fbo);
@@ -3579,15 +3705,12 @@ export class GlRenderer {
 	): boolean {
 		const t = layer.transition!;
 		const prog = this.transitionProgram(t.concrete.type);
-		const toAlpha = this.helperProgram("__alpha", ALPHA_TO_RGB_FRAG);
-		const merge = this.helperProgram("__merge", ALPHA_MERGE_FRAG);
-		const [a, b, c, d] = [0, 1, 2, 3].map((i) =>
-			this.ensureMediaBlendBuffer(i),
-		);
+		const a = this.ensureMediaBlendBuffer(0);
+		const b = this.ensureMediaBlendBuffer(1);
 		const fallback = () =>
 			this.drawMediaSide(layer, layer.style, time, safeDt, out) ||
 			(!!t.from && this.drawMediaSide(t.from, layer.style, time, safeDt, out));
-		if (!prog || !toAlpha || !merge || !a || !b || !c || !d) return fallback();
+		if (!prog || !a || !b) return fallback();
 
 		const hasFrom =
 			!!t.from && this.drawMediaSide(t.from, layer.style, time, safeDt, a);
@@ -3600,37 +3723,14 @@ export class GlRenderer {
 		const { direction, density } = t.concrete;
 		this.drawTransitionPass(
 			prog,
-			c.fbo,
-			a.tex,
-			b.tex,
-			progress,
-			seed,
-			direction,
-			density,
-			time,
-		);
-		this.drawPass(toAlpha, d.fbo, a.tex, 1.0, time);
-		this.drawPass(toAlpha, a.fbo, b.tex, 1.0, time);
-		this.drawTransitionPass(
-			prog,
-			b.fbo,
-			d.tex,
-			a.tex,
-			progress,
-			seed,
-			direction,
-			density,
-			time,
-		);
-		this.drawPass(
-			merge,
 			out.fbo,
-			c.tex,
-			1.0,
-			time,
-			undefined,
-			undefined,
+			a.tex,
 			b.tex,
+			progress,
+			seed,
+			direction,
+			density,
+			time,
 		);
 		return true;
 	}
@@ -3864,9 +3964,16 @@ export class GlRenderer {
 		const held = this.heldMediaLayers;
 		this.heldMediaLayers = [];
 		if (this.mediaLayerTextures.size === 0) return;
-		const live = new Set(
-			[...mediaLayerSides(layers), ...mediaLayerSides(held)].map((l) => l.key),
-		);
+		const live = this.liveMediaKeys;
+		live.clear();
+		for (const l of layers) {
+			live.add(l.key);
+			if (l.transition?.from) live.add(l.transition.from.key);
+		}
+		for (const l of held) {
+			live.add(l.key);
+			if (l.transition?.from) live.add(l.transition.from.key);
+		}
 		for (const key of this.mediaLayerTextures.keys()) {
 			if (!live.has(key)) this.dropLayerTexture(key);
 		}
@@ -3891,7 +3998,9 @@ export class GlRenderer {
 
 	private gcTextLayers(layers: ResolvedTextLayer[]) {
 		if (this.textLayerTextures.size === 0) return;
-		const live = new Set(layers.map((l) => l.key));
+		const live = this.liveTextKeys;
+		live.clear();
+		for (const l of layers) live.add(l.key);
 		for (const [key, entry] of this.textLayerTextures) {
 			if (!live.has(key)) {
 				this.gl.deleteTexture(entry.tex);
@@ -5022,14 +5131,18 @@ export class GlRenderer {
 		inputTex: WebGLTexture,
 		time: number,
 		safeDt: number,
-	): WebGLTexture {
+		toCanvas = false,
+	): WebGLTexture | null {
+		if (steps.length === 0) return inputTex;
 		this.ensureStackBuffers();
 		let cur = inputTex;
 		// Index of the buffer `cur` lives in, or -1 while it is still the caller's
 		// texture, which must never be written to.
 		let curIdx = -1;
 
-		for (const step of steps) {
+		for (let i = 0; i < steps.length; i++) {
+			const step = steps[i];
+			const isLast = i === steps.length - 1;
 			const outIdx = this.freeStackIndex(curIdx, -1);
 
 			if (step.kind === "layer") {
@@ -5046,6 +5159,19 @@ export class GlRenderer {
 			}
 
 			const lane = step.lane;
+			if (isLast && toCanvas && lane.weight >= 1) {
+				return this.renderChainTo(
+					lane.effects,
+					time,
+					safeDt,
+					null,
+					null,
+					true,
+					false,
+					[],
+					cur,
+				);
+			}
 			const outTex = this.renderChainTo(
 				lane.effects,
 				time,
@@ -5193,9 +5319,10 @@ export class GlRenderer {
 		if (compiled.uniforms["u_delta"] && delta !== undefined) {
 			gl.uniform1f(compiled.uniforms["u_delta"], delta);
 		}
-		if (compiled.uniforms["u_feedback"] && this.fbTexture) {
+		const fb = feedbackTex ?? this.fbTexture;
+		if (compiled.uniforms["u_feedback"] && fb) {
 			gl.activeTexture(gl.TEXTURE1);
-			gl.bindTexture(gl.TEXTURE_2D, feedbackTex ?? this.fbTexture);
+			gl.bindTexture(gl.TEXTURE_2D, fb);
 			gl.uniform1i(compiled.uniforms["u_feedback"], 1);
 			gl.activeTexture(gl.TEXTURE0);
 		}

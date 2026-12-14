@@ -52,8 +52,10 @@ void main() {
     pos += w * texelFetch(u_morphDeltas, ivec2(i % ${MORPH_ROW}, i / ${MORPH_ROW}), 0).xyz;
   }
   if (u_skinned) {
-    mat4 m = a_weights.x * bone(a_joints.x) + a_weights.y * bone(a_joints.y)
-           + a_weights.z * bone(a_joints.z) + a_weights.w * bone(a_joints.w);
+    mat4 m = a_weights.x * bone(a_joints.x);
+    if (a_weights.y > 0.0) m += a_weights.y * bone(a_joints.y);
+    if (a_weights.z > 0.0) m += a_weights.z * bone(a_joints.z);
+    if (a_weights.w > 0.0) m += a_weights.w * bone(a_joints.w);
     pos = (m * vec4(pos, 1.0)).xyz;
     nrm = mat3(m) * nrm;
   }

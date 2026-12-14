@@ -23,9 +23,13 @@ export class SourceEditPreview {
 	/** For reading picked colours back out of the frame. */
 	#frameFbo: WebGLFramebuffer;
 	#mask: WebGLTexture;
+	#maskW = 0;
+	#maskH = 0;
 	#hasMask = false;
 	#matte: PlateMatte;
 	#plate: WebGLTexture;
+	#plateTexW = 0;
+	#plateTexH = 0;
 	#plateW = 0;
 	#plateH = 0;
 
@@ -98,17 +102,33 @@ export class SourceEditPreview {
 		if (!px || !this.#hasMask) return;
 		const gl = this.#gl;
 		gl.bindTexture(gl.TEXTURE_2D, this.#mask);
-		gl.texImage2D(
-			gl.TEXTURE_2D,
-			0,
-			gl.RGBA,
-			w,
-			h,
-			0,
-			gl.RGBA,
-			gl.UNSIGNED_BYTE,
-			px,
-		);
+		if (w === this.#maskW && h === this.#maskH) {
+			gl.texSubImage2D(
+				gl.TEXTURE_2D,
+				0,
+				0,
+				0,
+				w,
+				h,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				px,
+			);
+		} else {
+			gl.texImage2D(
+				gl.TEXTURE_2D,
+				0,
+				gl.RGBA,
+				w,
+				h,
+				0,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				px,
+			);
+			this.#maskW = w;
+			this.#maskH = h;
+		}
 	}
 
 	/** The still background's plate, RGBA; null drops it. */
@@ -119,17 +139,33 @@ export class SourceEditPreview {
 		if (!px || !has) return;
 		const gl = this.#gl;
 		gl.bindTexture(gl.TEXTURE_2D, this.#plate);
-		gl.texImage2D(
-			gl.TEXTURE_2D,
-			0,
-			gl.RGBA,
-			w,
-			h,
-			0,
-			gl.RGBA,
-			gl.UNSIGNED_BYTE,
-			px,
-		);
+		if (w === this.#plateTexW && h === this.#plateTexH) {
+			gl.texSubImage2D(
+				gl.TEXTURE_2D,
+				0,
+				0,
+				0,
+				w,
+				h,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				px,
+			);
+		} else {
+			gl.texImage2D(
+				gl.TEXTURE_2D,
+				0,
+				gl.RGBA,
+				w,
+				h,
+				0,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				px,
+			);
+			this.#plateTexW = w;
+			this.#plateTexH = h;
+		}
 	}
 
 	/** The whole frame, uncropped (the dialog shades the crop itself), into the canvas.

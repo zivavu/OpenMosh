@@ -1,4 +1,20 @@
 import { KEY_REACH_SEED_FRAG, packKeys, setKeyUniforms } from "../color-key";
+
+type PackedKeys = ReturnType<typeof packKeys>;
+let lastPackedSig = "";
+let lastPacked: PackedKeys | null = null;
+
+function packChromaPoints(points: ChromaKey["points"]): PackedKeys {
+	let sig = "";
+	for (let i = 0; i < points.length; i++) {
+		const p = points[i];
+		sig += `${p.on ? 1 : 0},${p.color.r},${p.color.g},${p.color.b},${p.x},${p.y},${p.range},${p.softness},${p.connected ? 1 : 0};`;
+	}
+	if (lastPacked && sig === lastPackedSig) return lastPacked;
+	lastPackedSig = sig;
+	lastPacked = packKeys(points.map(keyPointSpec));
+	return lastPacked;
+}
 import {
 	hasConnectedPoint,
 	keyPointSpec,
@@ -36,7 +52,7 @@ export function setKeyPointUniforms(
 		if (u["u_keyCount"]) gl.uniform1f(u["u_keyCount"], 0);
 		return;
 	}
-	setKeyUniforms(gl, u, packKeys(key!.points.map(keyPointSpec)));
+	setKeyUniforms(gl, u, packChromaPoints(key!.points));
 }
 
 /** Long edge of the connected key's fill. Coarse on purpose: it only says where
