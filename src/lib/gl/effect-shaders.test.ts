@@ -69,6 +69,20 @@ describe("EFFECT_SHADERS", () => {
 		}).map((def) => def.id);
 		expect(doubled).toEqual([]);
 	});
+
+	it("avoids sin-based hashes that diverge across D3D11 constant-folding", () => {
+		const offending: string[] = [];
+		for (const [id, shader] of Object.entries(EFFECT_SHADERS)) {
+			const sources = [
+				shader.fragment,
+				...(shader.prePasses?.map((p) => p.fragment) ?? []),
+			];
+			if (sources.some((s) => /fract\s*\(\s*sin\s*\(/.test(s))) {
+				offending.push(id);
+			}
+		}
+		expect(offending).toEqual([]);
+	});
 });
 
 /** Swallows every gl call; the test only cares which values were read. */

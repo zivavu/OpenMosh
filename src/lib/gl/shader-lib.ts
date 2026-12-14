@@ -32,8 +32,20 @@ export const BOUNCE_GLSL = `float bounce(float v) {
 }
 `;
 
+// Sine-free (Dave Hoskins): sin()-based hashes diverge between GPU SFU and driver
+// constant-folding on D3D11, making frozen effects jump between frames.
 export const HASH_GLSL = `float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+`;
+
+export const HASH1_GLSL = `float hash1(float p) {
+  p = fract(p * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
 }
 `;
 

@@ -1,4 +1,4 @@
-import { H, floats } from "../../gl/shader-lib";
+import { H, HASH1_GLSL, floats } from "../../gl/shader-lib";
 import type { EffectShaderDef } from "../../gl/shader-lib";
 import type { EffectDefinition } from "../types";
 
@@ -39,10 +39,10 @@ export const definition: EffectDefinition = {
 export const shader: EffectShaderDef = {
 	fragment:
 		H +
+		HASH1_GLSL +
 		`uniform float u_count;
 uniform float u_offset;
 uniform float u_angle;
-float hash(float n) { return fract(sin(n) * 43758.5453); }
 uniform vec2 u_resolution;
 void main() {
   vec2 size = u_resolution;
@@ -52,7 +52,7 @@ void main() {
   vec2 p = (v_uv - 0.5) * size;
   float span = dot(abs(across), size);
   float slice = floor((dot(p, across) / span + 0.5) * u_count);
-  vec2 uv = v_uv + along * (hash(slice) - 0.5) * u_offset / size;
+  vec2 uv = v_uv + along * (hash1(slice) - 0.5) * u_offset / size;
   outColor = texture(u_texture, uv);
 }`,
 	setUniforms: floats("count", "offset", "angle"),

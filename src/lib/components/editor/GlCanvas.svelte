@@ -1509,9 +1509,8 @@
 		readTextTimeline();
 		readMediaTimeline();
 		textTime;
-		// The highlight is traced by a render.
-		selectedHighlightKey;
-		highlightOn;
+		// The highlight is traced by a render, only while the highlight is on.
+		if (highlightOn) selectedHighlightKey;
 		// A late layer upload landing while paused is what gets that frame onto the
 		// canvas.
 		sourceKey;

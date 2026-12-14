@@ -1,4 +1,4 @@
-import { H, floats } from "../../gl/shader-lib";
+import { H, HASH_GLSL, floats } from "../../gl/shader-lib";
 import type { EffectShaderDef } from "../../gl/shader-lib";
 import type { EffectDefinition } from "../types";
 
@@ -40,12 +40,10 @@ export const definition: EffectDefinition = {
 export const shader: EffectShaderDef = {
 	fragment:
 		H +
+		HASH_GLSL +
 		`uniform float u_amount;
 uniform float u_frequency;
 
-float hash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
-}
 float noise(vec2 p) {
   vec2 i = floor(p);
   vec2 f = fract(p);
