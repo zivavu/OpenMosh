@@ -107,6 +107,20 @@ test("a reload mid-edit doesn't lose the last change", async ({ page }) => {
 	await expect(mediaClips(page)).toHaveCount(3);
 });
 
+test("the output format stays picked across a reload", async ({ page }) => {
+	await openEditor(page, { sources: [["red.png", RED]] });
+	await waitForRender(page);
+	const settings = page.getByRole("button", { name: "Mosh settings" });
+	const png = page.getByRole("button", { name: "PNG", exact: true });
+	await settings.click();
+	await png.click();
+	await expect(png).toHaveAttribute("aria-pressed", "true");
+	await page.reload();
+	await expect(page.locator(PREVIEW_CANVAS)).toBeVisible({ timeout: 30_000 });
+	await settings.click();
+	await expect(png).toHaveAttribute("aria-pressed", "true");
+});
+
 test("an idle tab leaving doesn't save over another tab's newer work", async ({
 	page,
 }) => {

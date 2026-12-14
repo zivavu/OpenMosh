@@ -3,7 +3,18 @@
 
 import { createTrackStore } from "../audio/track-persistence";
 
+/** What Record or Save writes. "webm" is the video choice, MP4 or WebM as the
+ * browser allows. */
+export type OutputFormat = "png" | "jpg" | "webm";
+
+const OUTPUT_FORMATS: readonly OutputFormat[] = ["png", "jpg", "webm"];
+
+export function isOutputFormat(value: unknown): value is OutputFormat {
+	return OUTPUT_FORMATS.includes(value as OutputFormat);
+}
+
 export interface RenderSettings {
+	format?: OutputFormat;
 	fps?: number;
 	/** Export length for a take with no clock of its own (no track, no video). */
 	duration?: number;

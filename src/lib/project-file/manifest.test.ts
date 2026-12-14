@@ -68,6 +68,11 @@ describe("parseManifest", () => {
 			render: { fps: 30, width: -5, height: "1080", duration: Infinity },
 		});
 		expect(m.render).toEqual({ fps: 30 });
+		const formats = ["png", "gif"].map(
+			(format) =>
+				parseManifest({ ...validManifest(), render: { format } }).render,
+		);
+		expect(formats).toEqual([{ format: "png" }, undefined]);
 		expect(parseManifest(validManifest()).render).toBeUndefined();
 	});
 
