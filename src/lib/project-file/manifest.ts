@@ -6,7 +6,7 @@ import {
 	type LegacySegmentEntry,
 	type SeqEntry,
 } from "../editor/seq-entry";
-import type { RenderSettings } from "../editor/render-settings";
+import { isOutputFormat, type RenderSettings } from "../editor/render-settings";
 import type { MediaClip, MediaLane } from "../media/types";
 import type { AudioClip, AudioLane } from "../mix/types";
 import { finiteOr, records } from "../records";
@@ -198,6 +198,7 @@ function parseRender(raw: unknown): RenderSettings | undefined {
 			render[field] = value;
 		}
 	}
+	if (isOutputFormat(raw.format)) render.format = raw.format;
 	return Object.keys(render).length > 0 ? render : undefined;
 }
 

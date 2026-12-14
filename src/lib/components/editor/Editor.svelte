@@ -31,6 +31,7 @@
 	import {
 		loadRenderSettings,
 		saveRenderSettings,
+		type OutputFormat,
 	} from "../../editor/render-settings";
 	import { addTrack, getTrack, trackToFile } from "../../audio/track-library";
 	import { SequenceMixer } from "../../mix/mixer.svelte";
@@ -396,9 +397,9 @@
 	});
 
 	// The editor's still is the frame under the playhead; it starts on video.
-	let format = $state<"png" | "jpg" | "webm">(
-		isMobile && untrack(() => mode) !== "sequence" ? "png" : "webm",
-	);
+	const defaultFormat = (): OutputFormat =>
+		isMobile && untrack(() => mode) !== "sequence" ? "png" : "webm";
+	let format = $state<OutputFormat>(defaultFormat());
 	let isImageFormat = $derived(format === "png" || format === "jpg");
 	let isVideoFormat = $derived(format === "webm");
 	let videoFormatLabel = $derived(getExportFormat() === "mp4" ? "MP4" : "WebM");
@@ -2268,6 +2269,7 @@
 		untrack(() => {
 			renderKeyLoaded = key;
 			const saved = loadRenderSettings(key);
+			format = saved?.format ?? defaultFormat();
 			if (saved?.fps) recordFps = saved.fps;
 			if (saved?.duration) recordDuration = saved.duration;
 			// Single mode falls back to the per-track size store used before the output size lived here.
@@ -2287,6 +2289,7 @@
 
 	$effect(() => {
 		const key = renderKey;
+		const chosen = format;
 		const fps = recordFps;
 		const duration = recordDuration;
 		const width = resizeWidth;
@@ -2294,6 +2297,7 @@
 		// Before this project's values are in, the live ones belong to what was open before.
 		if (!key || renderKeyLoaded !== key) return;
 		saveRenderSettings(key, {
+			format: chosen,
 			fps,
 			duration,
 			...(width > 0 && height > 0 ? { width, height } : {}),
