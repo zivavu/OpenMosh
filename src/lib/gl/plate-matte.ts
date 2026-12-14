@@ -1,5 +1,5 @@
 import { OKLAB_GLSL } from "../color-key";
-import { STILL_CLEAN_MAX, type StillCut } from "../media";
+import { STILL_CLEAN_MAX, type StillCut } from "../media/source-edit";
 import { compileKeyProgram, ReachFill, type KeyProgram } from "./key-pass";
 
 /** Texture unit CHROMA_KEY_GLSL reads the still cut's matte from. */

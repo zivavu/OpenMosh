@@ -70,10 +70,12 @@ async function canEncode(): Promise<boolean> {
 	return false;
 }
 
-function probeGl(): Pick<
+export type GlCapabilities = Pick<
 	Capabilities,
 	"webgl2" | "floatTargets" | "maxTexture"
-> {
+>;
+
+function probeGl(): GlCapabilities {
 	const gl = document.createElement("canvas").getContext("webgl2");
 	if (!gl) return { webgl2: false, floatTargets: false, maxTexture: 0 };
 	const result = {
@@ -87,9 +89,11 @@ function probeGl(): Pick<
 	return result;
 }
 
-export async function detectCapabilities(): Promise<CapabilityReport> {
+export async function detectCapabilities(
+	gl?: GlCapabilities,
+): Promise<CapabilityReport> {
 	return assess({
-		...probeGl(),
+		...(gl ?? probeGl()),
 		videoEncode: await canEncode(),
 		firefox: isFirefox(),
 	});

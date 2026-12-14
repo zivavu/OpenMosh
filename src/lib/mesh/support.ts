@@ -1,6 +1,6 @@
 /** Why a 3D file didn't open, read from its name and header, for the dialog that says so. */
 
-import { MESH_EXTENSIONS } from "./index";
+import { MESH_EXTENSIONS } from "./file-type";
 
 export interface ModelProblem {
 	name: string;

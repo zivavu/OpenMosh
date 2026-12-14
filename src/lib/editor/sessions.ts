@@ -1,6 +1,11 @@
 /** Resumable edits for single and slideshow mode, each under its own key. */
 
-import { getAllTracks, getTrack, trackToFile } from "../audio/track-library";
+import {
+	getAllTracks,
+	getTrack,
+	trackToFile,
+	type StoredTrack,
+} from "../audio/track-library";
 import { createListCache } from "../storage";
 import { generateId } from "../effects/types";
 import { rememberLastOpened } from "./last-opened";
@@ -210,10 +215,17 @@ export async function openSession(key: string): Promise<OpenedSession | null> {
 
 export async function listSavedSessions(
 	mode: SessionMode,
+	prefetched?: {
+		sessions?: readonly StoredSession[];
+		tracks?: readonly Pick<StoredTrack, "id" | "name">[];
+	},
 ): Promise<SavedSession[]> {
 	let sessions, tracks;
 	try {
-		[sessions, tracks] = await Promise.all([getAllSessions(), getAllTracks()]);
+		[sessions, tracks] = await Promise.all([
+			prefetched?.sessions ?? getAllSessions(),
+			prefetched?.tracks ?? getAllTracks(),
+		]);
 	} catch {
 		// A transient failure shouldn't blank the section.
 		return readCachedSessions(mode);

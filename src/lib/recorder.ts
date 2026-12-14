@@ -360,7 +360,7 @@ export async function openOutputBuffer(
 }
 
 async function encodeVideo(opts: RecordOptions): Promise<Blob> {
-	const mb = await import("mediabunny");
+	const mb = await import("./video/mediabunny-encode");
 
 	const {
 		duration,

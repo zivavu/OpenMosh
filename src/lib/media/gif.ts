@@ -47,7 +47,7 @@ export async function gifToVideo(untyped: File): Promise<File> {
 			Mp4OutputFormat,
 			Output,
 			QUALITY_VERY_HIGH,
-		} = await import("mediabunny");
+		} = await import("../video/mediabunny-encode");
 		const size = evenSize(gif);
 		const codec = await getFirstEncodableVideoCodec(
 			["vp9", "vp8", "av1"],

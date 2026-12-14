@@ -30,7 +30,8 @@ export async function loadDemoSources(): Promise<HTMLImageElement[]> {
 	for (const spec of specs) {
 		// One kind this GPU can't draw (attractors need float targets) shouldn't take the rest.
 		try {
-			const blob = await renderSpec(spec, WIDTH, HEIGHT, "image/jpeg");
+			// 1× is plenty for a 640×360 moshed backdrop and avoids 9× supersampling on boot.
+			const blob = await renderSpec(spec, WIDTH, HEIGHT, "image/jpeg", 1);
 			images.push(await blobToImage(blob));
 		} catch (e) {
 			console.warn("Demo image skipped:", e);

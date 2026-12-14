@@ -2,7 +2,8 @@
 	/** Live mosh running behind the upload screen, rendering into the warm canvas App
 	 * keeps for shader pre-compilation, so the demo costs no extra WebGL context. */
 	import { untrack } from "svelte";
-	import { GlRenderer } from "../../gl/renderer";
+	import type { GlRenderer } from "../../gl/renderer";
+	import { PARKED_CANVAS_STYLE } from "../../gl/parked-canvas";
 	import { demoBackgroundEnabled } from "../../editor/settings";
 	import { loadDemoSources } from "../../demo/demo-sources";
 	import {
@@ -42,7 +43,10 @@
 		blank: () => void;
 	} | null>(null);
 
+	let loaded = false;
 	$effect(() => {
+		if (!playing || loaded) return;
+		loaded = true;
 		if (import.meta.env.DEV) {
 			const missing = missingDemoEffects();
 			if (missing.length > 0) {
@@ -176,7 +180,7 @@
 			renderer.clearAltSource();
 			// Park the canvas back where warmup left it, hidden: the editor reparents this
 			// exact element and expects it attached.
-			canvas.style.cssText = GlRenderer.PARKED_CANVAS_STYLE;
+			canvas.style.cssText = PARKED_CANVAS_STYLE;
 			canvas.className = "";
 			document.body.appendChild(canvas);
 		};

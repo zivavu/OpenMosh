@@ -74,7 +74,7 @@
 	import { clearEffects as clearEffectsFn } from "../../editor/mosh";
 	import { executeRecording } from "../../editor/recording";
 	import { ownProjectName } from "../../editor/project-names";
-	import { projectFileModeOf } from "../../project-file/manifest";
+	import { projectFileModeOf } from "../../project-file/file-type";
 	import { compareView } from "../../compare-view.svelte";
 	import { shortcutsModal } from "../ui/shortcuts-modal.svelte";
 	import { createRecordingState } from "../../editor/recording-state.svelte";

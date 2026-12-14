@@ -1,4 +1,9 @@
-import { getAllTracks, getTrack, trackToFile } from "../audio/track-library";
+import {
+	getAllTracks,
+	getTrack,
+	trackToFile,
+	type StoredTrack,
+} from "../audio/track-library";
 import { createListCache } from "../storage";
 import { readProjectNames } from "./project-names";
 import {
@@ -44,13 +49,15 @@ function writeCachedSavedSequences(list: SavedSequence[]): void {
 	cache.write(list);
 }
 
-export async function listSavedSequences(): Promise<SavedSequence[]> {
+export async function listSavedSequences(
+	prefetchedTracks?: readonly Pick<StoredTrack, "id" | "name">[],
+): Promise<SavedSequence[]> {
 	let pools, tracks, stored;
 	try {
 		// Ids, not records: this only counts which sources survive.
 		[pools, tracks, stored] = await Promise.all([
 			getAllMediaPools(),
-			getAllTracks(),
+			prefetchedTracks ?? getAllTracks(),
 			getAllSequenceMediaIds(),
 		]);
 	} catch {

@@ -19,7 +19,7 @@ export async function startTake(
 	stream: MediaStream,
 	size?: { width: number; height: number },
 ): Promise<Take> {
-	const mb = await import("mediabunny");
+	const mb = await import("../video/mediabunny-encode");
 	const track = stream.getVideoTracks()[0];
 	if (!track) throw new Error("The camera gave no video.");
 	const settings = track.getSettings();

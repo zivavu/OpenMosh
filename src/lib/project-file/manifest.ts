@@ -13,6 +13,12 @@ import { finiteOr, records } from "../records";
 import type { SourceEdit } from "../media/source-edit";
 import type { SessionMode } from "../editor/sequence-media-store";
 import {
+	PROJECT_EXTENSIONS,
+	projectFileModeOf,
+	type ProjectFileMode,
+} from "./file-type";
+export { PROJECT_EXTENSIONS, projectFileModeOf, type ProjectFileMode };
+import {
 	DEFAULT_SLIDESHOW_CONFIG,
 	type TimelineSegment,
 } from "../slideshow/types";
@@ -22,25 +28,6 @@ export const PROJECT_FORMAT = "openmosh-project";
 /** Bumped when the manifest's shape changes; separate from SEQ_ENTRY_VERSION.
  * 2: single and slideshow edits, with `mode`, `state` and `trackId`. */
 export const PROJECT_VERSION = 2;
-
-export type ProjectFileMode = "sequence" | SessionMode;
-
-/** Each mode's files have their own extension, so a picker shows only the ones that
- * open there. Editor files kept the original one. */
-export const PROJECT_EXTENSIONS: Record<ProjectFileMode, string> = {
-	sequence: ".openmosh",
-	single: ".openmosh-single",
-	slideshow: ".openmosh-slideshow",
-};
-
-/** The mode a file's name says it belongs to; null when it isn't a project file. */
-export function projectFileModeOf(name: string): ProjectFileMode | null {
-	const lower = name.toLowerCase();
-	const found = Object.entries(PROJECT_EXTENSIONS).find(([, ext]) =>
-		lower.endsWith(ext),
-	);
-	return found ? (found[0] as ProjectFileMode) : null;
-}
 
 export interface ProjectPoolEntry {
 	/** The source id the timeline references. */

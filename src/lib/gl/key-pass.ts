@@ -1,5 +1,9 @@
 import { KEY_REACH_SEED_FRAG, packKeys, setKeyUniforms } from "../color-key";
-import { hasConnectedPoint, keyPointSpec, type ChromaKey } from "../media";
+import {
+	hasConnectedPoint,
+	keyPointSpec,
+	type ChromaKey,
+} from "../media/source-edit";
 import { KEY_REACH_SPREAD_FRAG, VERTEX_SHADER } from "./effect-shaders";
 import { createProgram, getUniformLocations } from "./utils";
 

@@ -6,7 +6,7 @@ import {
 	showToast,
 	UNDO_TOAST_MS,
 } from "../components/ui/toast.svelte";
-import { deleteRecentEdit, type ProjectMode } from "./storage-inventory";
+import type { ProjectMode } from "./storage-inventory";
 
 interface PendingEntry {
 	toastId: number;
@@ -90,7 +90,12 @@ export function queueRecentDelete(
 
 	queued.set(id, {
 		toastId,
-		run: options?.run ?? (() => deleteRecentEdit(mode, key)),
+		run:
+			options?.run ??
+			(async () => {
+				const { deleteRecentEdit } = await import("./storage-inventory");
+				await deleteRecentEdit(mode, key);
+			}),
 		onCommitted: options?.onCommitted,
 	});
 }
