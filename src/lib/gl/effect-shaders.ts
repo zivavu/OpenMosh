@@ -220,12 +220,14 @@ ${LAYER_BOX_GLSL}
 ${CHROMA_KEY_GLSL}
 void main() {
   vec2 uv = layerUv(v_uv);
+  float inside = insideLayerSoft(uv, u_edgeFade);
+  if (inside <= 0.0) { outColor = vec4(0.0); return; }
   // Coverage is kept here, unlike the source pass: the frame underneath shows through.
   vec4 c = editedSource(u_texture, clamp(uv, 0.0, 1.0));
   // What the edit removed goes in colour too, not only in coverage: the chain reads
   // rgb straight, so a keyed backdrop that kept its green would bloom back through the hole.
   c.rgb *= step(0.001, c.a);
-  outColor = c * insideLayerSoft(uv, u_edgeFade);
+  outColor = c * inside;
 }`;
 
 /** One sweep of the connected fill along a row or column: a matching texel is

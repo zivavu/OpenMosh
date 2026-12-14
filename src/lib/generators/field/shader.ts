@@ -10,10 +10,12 @@ uniform vec2  uRes;
 uniform vec2  uOffset;
 uniform float uSeed;
 uniform float uScale;
-uniform float uAngle;
+uniform vec3  uLightDir;
 uniform float uLight;
 uniform float uContrast;
-uniform float uGamma;
+uniform float uInvGamma;
+uniform float uGrain;
+uniform float uFlip;
 uniform float uCycles;
 uniform vec4  uParams;
 uniform int   uField;
@@ -26,7 +28,7 @@ uniform vec2  uAnchor;
 uniform vec4  uPhases;
 uniform vec4  uRadii;
 uniform float uLinPhase;
-uniform float uSeedBase;
+uniform vec2  uRingCentres[4];
 uniform vec3  uC0,uC1,uC2,uC3,uC4;
 
 float hash21(vec2 p){
@@ -179,17 +181,6 @@ float fieldPlasma(vec2 p){
   return v*0.125+0.5;
 }
 
-/** Ring centre i. A live seed between whole steps from where it started slides the
- * centres from one set to the next. */
-vec2 ringCentre(int i){
-  float ds=uSeed-uSeedBase, k=floor(ds), f=ds-k;
-  f=f*f*(3.0-2.0*f);
-  float s0=uSeedBase+k, s1=s0+1.0;
-  vec2 h0=hash22(vec2(float(i)*3.7+s0, s0*0.3));
-  vec2 h1=hash22(vec2(float(i)*3.7+s1, s1*0.3));
-  return (mix(h0,h1,f)-0.5)*4.0;
-}
-
 float fieldRings(vec2 p){
   // A fractional count fades the last centre in, so the count can glide.
   float count=uParams.x, freq=uParams.y, decay=uParams.z, lin=uParams.w;
@@ -197,7 +188,7 @@ float fieldRings(vec2 p){
   for(int i=0;i<4;i++){
     float w=clamp(count-float(i),0.,1.);
     if(w<=0.) break;
-    float r=length(p-ringCentre(i));
+    float r=length(p-uRingCentres[i]);
     v+=w*sin(((r-uRadii[i])*freq+uPhases[i])*TAU)*exp(-decay*r);
   }
   v+=lin*sin(((p.x-uAnchor.x)*freq+uLinPhase)*TAU);
@@ -213,7 +204,8 @@ vec3 palette(float t){
 }
 
 void main(){
-  vec2 c=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
+  vec2 fc = uFlip > 0.5 ? vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) : gl_FragCoord.xy;
+  vec2 c=(fc-0.5*uRes)/uRes.y;
   vec2 p=bend(c*uScale+uOffset);
 
   float h = uField==0 ? fieldVoronoi(p)
@@ -223,16 +215,19 @@ void main(){
 
   // flat cells carry their own shading; derivative lighting only adds seams
   float lightAmt = (uField==0 && uStyle==0 && int(uParams.z+0.5)==2) ? 0.0 : uLight;
-  vec2 g=vec2(dFdx(h),dFdy(h))*uRes.y;
+  vec2 g=vec2(dFdx(h), (uFlip > 0.5 ? -dFdy(h) : dFdy(h)))*uRes.y;
   vec3 n=normalize(vec3(-g*lightAmt,1.));
-  vec2 ld=vec2(cos(uAngle),sin(uAngle));
-  float lam=dot(n,normalize(vec3(ld,0.7)))*0.5+0.5;
+  float lam=dot(n,uLightDir)*0.5+0.5;
 
   float v=h*0.60+lam*0.62;
   v=(v-0.5)*uContrast+0.5;
-  v=pow(clamp(v,0.,1.),1./uGamma);
+  v=pow(clamp(v,0.,1.),uInvGamma);
   // ramp cycles as a triangle wave, so repeats meet without a seam
   v=1.0-abs(fract(v*uCycles*0.5)*2.0-1.0);
 
-  outColor=vec4(max(palette(v),0.),1.);
+  vec3 col = max(palette(v),0.);
+  if (uGrain > 0.0) {
+    col = max(col + (hash21(gl_FragCoord.xy)-0.5)*(uGrain*0.02), 0.);
+  }
+  outColor=vec4(col,1.);
 }`;

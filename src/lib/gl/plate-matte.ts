@@ -207,17 +207,22 @@ export class PlateMatte {
 			? this.#fill.run(targets[1].tex, plateW, plateH, () => {})
 			: null;
 
-		const join = progs.join;
-		gl.viewport(0, 0, plateW, plateH);
-		this.#use(join, targets[0]);
-		gl.activeTexture(gl.TEXTURE1);
-		gl.bindTexture(gl.TEXTURE_2D, reach ?? targets[1].tex);
-		if (join.uniforms["u_reach"]) gl.uniform1i(join.uniforms["u_reach"], 1);
-		gl.uniform1f(join.uniforms["u_connected"], reach ? 1 : 0);
-		gl.activeTexture(gl.TEXTURE0);
-		gl.bindTexture(gl.TEXTURE_2D, targets[1].tex);
-		if (join.uniforms["u_texture"]) gl.uniform1i(join.uniforms["u_texture"], 0);
-		gl.drawArrays(gl.TRIANGLES, 0, 6);
+		let startAt = 1;
+		if (reach) {
+			const join = progs.join;
+			gl.viewport(0, 0, plateW, plateH);
+			this.#use(join, targets[0]);
+			gl.activeTexture(gl.TEXTURE1);
+			gl.bindTexture(gl.TEXTURE_2D, reach);
+			if (join.uniforms["u_reach"]) gl.uniform1i(join.uniforms["u_reach"], 1);
+			gl.uniform1f(join.uniforms["u_connected"], 1);
+			gl.activeTexture(gl.TEXTURE0);
+			gl.bindTexture(gl.TEXTURE_2D, targets[1].tex);
+			if (join.uniforms["u_texture"])
+				gl.uniform1i(join.uniforms["u_texture"], 0);
+			gl.drawArrays(gl.TRIANGLES, 0, 6);
+			startAt = 0;
+		}
 
 		const r = Math.min(
 			STILL_CLEAN_MAX,
@@ -226,7 +231,7 @@ export class PlateMatte {
 		if (r > 0) {
 			// Closing the cut takes out specks the subject left behind; opening it then
 			// fills small holes in the subject. Each ends where it began elsewhere.
-			let at = 0;
+			let at = startAt;
 			for (const grow of [true, false, false, true]) {
 				for (let i = 0; i < r; i++) {
 					at = this.#morph(progs.morph, targets, at, i % 2 === 1, grow);
@@ -234,7 +239,7 @@ export class PlateMatte {
 			}
 			return targets[at].tex;
 		}
-		return targets[0].tex;
+		return targets[startAt].tex;
 	}
 
 	/** One morph pass from targets[at] into the other; returns where it landed. */

@@ -52,6 +52,53 @@ export function isShaderSpec(spec: GeneratedSpec): spec is ShaderSpec {
  * one stills render on, or the editor's renderer for a live layer. */
 const ZERO2 = new Float32Array([0, 0]);
 const ZERO4 = new Float32Array([0, 0, 0, 0]);
+const RING_CENTRES = new Float32Array(8);
+const HEX_RGB_CACHE = new Map<string, [number, number, number]>();
+
+function hexRgb(hex: string): [number, number, number] {
+	let rgb = HEX_RGB_CACHE.get(hex);
+	if (!rgb) {
+		const v = parseInt(hex.slice(1), 16);
+		rgb = [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255];
+		if (HEX_RGB_CACHE.size > 512) HEX_RGB_CACHE.clear();
+		HEX_RGB_CACHE.set(hex, rgb);
+	}
+	return rgb;
+}
+
+function fract(x: number): number {
+	return x - Math.floor(x);
+}
+
+function hash21(px: number, py: number): number {
+	let x = fract(px * 123.34);
+	let y = fract(py * 345.45);
+	const d = x * (y + 34.345) + y * (x + 34.345);
+	x += d;
+	y += d;
+	return fract(x * y);
+}
+
+function fillRingCentres(seed: number, seedBase: number, out: Float32Array) {
+	const ds = seed - seedBase;
+	const k = Math.floor(ds);
+	let f = ds - k;
+	f = f * f * (3 - 2 * f);
+	const s0 = seedBase + k;
+	const s1 = s0 + 1;
+	for (let i = 0; i < 4; i++) {
+		const x0 = i * 3.7 + s0;
+		const y0 = s0 * 0.3;
+		const x1 = i * 3.7 + s1;
+		const y1 = s1 * 0.3;
+		const h0x = hash21(x0, y0);
+		const h0y = hash21(x0 + 17.3, y0 + 91.7);
+		const h1x = hash21(x1, y1);
+		const h1y = hash21(x1 + 17.3, y1 + 91.7);
+		out[i * 2] = (h0x + (h1x - h0x) * f - 0.5) * 4;
+		out[i * 2 + 1] = (h0y + (h1y - h0y) * f - 0.5) * 4;
+	}
+}
 const MAX_HI_TARGETS = 2;
 
 interface HiTarget {
@@ -94,7 +141,9 @@ export class ShaderSpecPass {
 		this.#field = link(FRAG_FIELD);
 		this.#blit = link(FRAG_BLIT, VERT_BLIT);
 		this.#maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-		this.#canBake = !!gl.getExtension("EXT_color_buffer_float");
+		this.#canBake =
+			!!gl.getExtension("EXT_color_buffer_float") ||
+			!!gl.getExtension("EXT_color_buffer_half_float");
 	}
 
 	/** Draw into `target` (null: the canvas) at w×h, supersampled `aa`× as far as
@@ -117,7 +166,7 @@ export class ShaderSpecPass {
 		// Under 1× is a lighter live preview: drawn small, then scaled up below.
 		const hw = Math.max(1, Math.round(w * ss));
 		const hh = Math.max(1, Math.round(h * ss));
-		const hi = this.#ensureHi(hw, hh);
+		const direct = hw === w && hh === h;
 		gl.disable(gl.BLEND);
 		// A live scatter walks a field baked once for the frame; a still sums it exactly.
 		const baked =
@@ -125,9 +174,13 @@ export class ShaderSpecPass {
 				? this.#bakeVelocity(spec, w, h)
 				: null;
 
-		// pass 1: field to hi-res buffer
-		gl.bindFramebuffer(gl.FRAMEBUFFER, hi.fbo);
+		const hi = direct ? null : this.#ensureHi(hw, hh);
+
+		// pass 1: field directly into target at 1×, or into hi-res buffer when supersampling/scaling
+		gl.bindFramebuffer(gl.FRAMEBUFFER, direct ? target : hi!.fbo);
 		gl.viewport(0, 0, hw, hh);
+		const flip = direct && motion ? 1 : 0;
+		const directGrain = direct ? spec.grain : 0;
 		if (spec.gen === "gradient") {
 			const { prog, u } = this.#gradient;
 			gl.useProgram(prog);
@@ -140,7 +193,7 @@ export class ShaderSpecPass {
 				gl.uniform2fv(u.uVelOrigin, baked.origin);
 				gl.uniform2fv(u.uVelSpan, baked.span);
 			}
-			setCommon(gl, u, spec, hw, hh);
+			setCommon(gl, u, spec, hw, hh, flip, directGrain);
 			gl.uniform1f(u.uPhase, motion?.phase ?? 0);
 			gl.uniform1f(u.uWarp, spec.warp);
 			gl.uniform1f(u.uSpread, spec.spread);
@@ -150,15 +203,19 @@ export class ShaderSpecPass {
 		} else {
 			const { prog, u } = this.#field;
 			gl.useProgram(prog);
-			setCommon(gl, u, spec, hw, hh);
+			setCommon(gl, u, spec, hw, hh, flip, directGrain);
 			gl.uniform2fv(u.uAnchor, motion?.anchor ?? ZERO2);
 			gl.uniform4fv(u.uPhases, motion?.phases ?? ZERO4);
 			gl.uniform4fv(u.uRadii, motion?.radii ?? ZERO4);
 			gl.uniform1f(u.uLinPhase, motion?.linPhase ?? 0);
-			gl.uniform1f(u.uSeedBase, motion?.seedBase ?? spec.seed);
+			const fieldIndex = FIELD_INDEX[spec.field];
+			if (fieldIndex === 3 && u["uRingCentres[0]"]) {
+				fillRingCentres(spec.seed, motion?.seedBase ?? spec.seed, RING_CENTRES);
+				gl.uniform2fv(u["uRingCentres[0]"], RING_CENTRES);
+			}
 			gl.uniform1f(u.uCycles, spec.cycles);
 			gl.uniform4fv(u.uParams, spec.params);
-			gl.uniform1i(u.uField, FIELD_INDEX[spec.field]);
+			gl.uniform1i(u.uField, fieldIndex);
 			gl.uniform1i(u.uDomain, spec.domain);
 			gl.uniform1i(u.uStyle, spec.style ?? 0);
 		}
@@ -169,8 +226,13 @@ export class ShaderSpecPass {
 			gl.activeTexture(gl.TEXTURE0);
 		}
 
+		if (direct) {
+			gl.bindVertexArray(null);
+			return;
+		}
+
 		// mip chain = successive box downsamples; nothing to shrink at 1× or under.
-		gl.bindTexture(gl.TEXTURE_2D, hi.tex);
+		gl.bindTexture(gl.TEXTURE_2D, hi!.tex);
 		if (ss > 1) gl.generateMipmap(gl.TEXTURE_2D);
 		gl.texParameteri(
 			gl.TEXTURE_2D,
@@ -381,22 +443,24 @@ function setCommon(
 	spec: ShaderSpec,
 	w: number,
 	h: number,
+	flip: number,
+	grain: number,
 ) {
 	gl.uniform2f(u.uRes, w, h);
 	gl.uniform2f(u.uOffset, spec.offset[0], spec.offset[1]);
 	gl.uniform1f(u.uSeed, spec.seed);
 	gl.uniform1f(u.uScale, spec.scale);
-	gl.uniform1f(u.uAngle, spec.angle);
+	const lx = Math.cos(spec.angle);
+	const ly = Math.sin(spec.angle);
+	const invLen = 1 / Math.sqrt(lx * lx + ly * ly + 0.49);
+	gl.uniform3f(u.uLightDir, lx * invLen, ly * invLen, 0.7 * invLen);
 	gl.uniform1f(u.uLight, spec.light);
 	gl.uniform1f(u.uContrast, spec.contrast);
-	gl.uniform1f(u.uGamma, spec.gamma);
+	gl.uniform1f(u.uInvGamma, 1 / spec.gamma);
+	gl.uniform1f(u.uFlip, flip);
+	gl.uniform1f(u.uGrain, grain);
 	for (let i = 0; i < spec.colors.length; i++) {
-		const v = parseInt(spec.colors[i].slice(1), 16);
-		gl.uniform3f(
-			u[`uC${i}`],
-			((v >> 16) & 255) / 255,
-			((v >> 8) & 255) / 255,
-			(v & 255) / 255,
-		);
+		const [r, g, b] = hexRgb(spec.colors[i]);
+		gl.uniform3f(u[`uC${i}`], r, g, b);
 	}
 }

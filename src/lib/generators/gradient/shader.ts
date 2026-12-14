@@ -39,10 +39,12 @@ uniform vec2  uOffset;
 uniform float uSeed;
 uniform float uScale;
 uniform float uWarp;
-uniform float uAngle;
+uniform vec3  uLightDir;
 uniform float uLight;
 uniform float uContrast;
-uniform float uGamma;
+uniform float uInvGamma;
+uniform float uGrain;
+uniform float uFlip;
 uniform float uSpread;
 uniform float uThresh;
 uniform float uSoft;
@@ -98,7 +100,8 @@ vec3 palette(float t){
 }
 
 void main(){
-  vec2 c=(gl_FragCoord.xy-0.5*uRes)/uRes.y;
+  vec2 fc = uFlip > 0.5 ? vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y) : gl_FragCoord.xy;
+  vec2 c=(fc-0.5*uRes)/uRes.y;
   vec2 p=c*uScale+uOffset;
 
   float spine=1.-smoothstep(0.,uSpread,abs(c.x));
@@ -109,20 +112,23 @@ void main(){
   vec2 r=(uMode==0 || needBlob) ? flowR(p,flowQ(p)) : vec2(0.0);
   float h = uMode==0 ? fbm(p+uWarp*r) : modeScatter(p);
 
-  vec2 g=vec2(dFdx(h),dFdy(h))*uRes.y;
+  vec2 g=vec2(dFdx(h), (uFlip > 0.5 ? -dFdy(h) : dFdy(h)))*uRes.y;
   vec3 n=normalize(vec3(-g*uLight,1.));
-  vec2 ld=vec2(cos(uAngle),sin(uAngle));
-  float lam=dot(n,normalize(vec3(ld,0.7)))*0.5+0.5;
+  float lam=dot(n,uLightDir)*0.5+0.5;
 
   float v=h*0.60+lam*0.62;
   v=(v-0.5)*uContrast+0.5;
-  v=pow(clamp(v,0.,1.),1./uGamma);
+  v=pow(clamp(v,0.,1.),uInvGamma);
 
   float mask=needBlob
     ? smoothstep(uThresh-uSoft,uThresh+uSoft,(fbm(p*0.45+r*0.5+uSeed*1.7)*0.6+spine*0.7)*vf)
     : 1.0;
 
-  outColor=vec4(max(palette(v)*mask,0.),1.);
+  vec3 col = max(palette(v)*mask,0.);
+  if (uGrain > 0.0) {
+    col = max(col + (hash21(gl_FragCoord.xy)-0.5)*(uGrain*0.02), 0.);
+  }
+  outColor=vec4(col,1.);
 }`;
 
 /** Bakes scatter's vortex field over a window of grid space, for a live layer. */
