@@ -48,7 +48,6 @@
 		isOtherModelFile,
 		type ModelProblem,
 	} from "../../mesh/support";
-	import DemoBackground from "./DemoBackground.svelte";
 	import GithubLink from "./GithubLink.svelte";
 	import VersionTag from "./VersionTag.svelte";
 	import RoundButton from "./RoundButton.svelte";
@@ -64,7 +63,7 @@
 	import { isModalKeyboardOpen } from "../../modal-keyboard";
 	import { isInteractiveTarget } from "../../editor/shortcut-target";
 	import {
-		listRecentEdits,
+		listAllRecentEdits,
 		readCachedRecentEdits,
 		recentEditName,
 		type RecentEdit,
@@ -74,7 +73,7 @@
 		PROJECT_EXTENSIONS,
 		projectFileModeOf,
 		type ProjectFileMode,
-	} from "../../project-file/manifest";
+	} from "../../project-file/file-type";
 	import { readProjectNames, setProjectName } from "../../editor/project-names";
 	import RenameInput from "./RenameInput.svelte";
 	import {
@@ -113,17 +112,25 @@
 	});
 	// The user's own names, over the song's; re-read whenever the lists are.
 	let projectNames = $state(readProjectNames());
+	// Editor and Slideshow are timeline work, so a touch device offers only Single.
+	const isMobile = window.matchMedia("(pointer: coarse)").matches;
+
 	function refreshSaved() {
 		projectNames = readProjectNames();
-		for (const mode of ["sequence", "single", "slideshow"] as const) {
-			void listRecentEdits(mode).then((list) => {
-				saved[mode] = list;
-			});
-		}
+		const modes = isMobile
+			? (["single"] as const)
+			: (["sequence", "single", "slideshow"] as const);
+		void listAllRecentEdits(modes).then((lists) => {
+			for (const mode of modes) {
+				const list = lists[mode];
+				if (list) saved[mode] = list;
+			}
+		});
 	}
 	$effect(refreshSaved);
 
 	const loadStorageModal = lazy(() => import("./StorageModal.svelte"));
+	const loadDemoBackground = lazy(() => import("./DemoBackground.svelte"));
 	let storageOpen = $state(false);
 
 	/** The old address's backup, the same job the storage dialog runs. */
@@ -131,15 +138,14 @@
 
 	// Owned here rather than inside the demo, so STOP quiets the wordmark's tear too.
 	let demoPlaying = $state(demoBackgroundEnabled());
+	let demoMounted = $state(demoBackgroundEnabled());
 	let demoReady = $state(false);
 
 	function toggleDemo() {
 		demoPlaying = !demoPlaying;
+		if (demoPlaying) demoMounted = true;
 		updateSettings({ demoBackground: demoPlaying });
 	}
-
-	// Editor and Slideshow are timeline work, so a touch device offers only Single.
-	const isMobile = window.matchMedia("(pointer: coarse)").matches;
 
 	// Opens on the last launched mode; mobile opens on Single without writing that back.
 	let selectedMode: UploadMode = $state(
@@ -662,12 +668,16 @@
 	ondrop={(e) => e.preventDefault()}
 />
 
-<DemoBackground
-	{warmCanvas}
-	{warmRenderer}
-	bind:playing={demoPlaying}
-	bind:ready={demoReady}
-/>
+{#if demoMounted}
+	{#await loadDemoBackground() then DemoBackground}
+		<DemoBackground
+			{warmCanvas}
+			{warmRenderer}
+			bind:playing={demoPlaying}
+			bind:ready={demoReady}
+		/>
+	{/await}
+{/if}
 
 <div class="upload-screen">
 	<div class="hero">
@@ -993,7 +1003,7 @@
 	</div>
 
 	<footer class="corner-bar">
-		{#if demoReady}
+		{#if demoReady || !!warmRenderer}
 			<RoundButton
 				pill
 				onclick={toggleDemo}

@@ -1,11 +1,13 @@
 /** One mode's saved projects, the same rows on the upload screen and in the drawer. */
 
+import { getAllTracks } from "../audio/track-library";
 import { projectKeyForSession } from "./project-names";
 import {
 	listSavedSequences,
 	readCachedSavedSequences,
 	type SavedSequence,
 } from "./saved-sequences";
+import { getAllSessions } from "./sequence-media-store";
 import {
 	listSavedSessions,
 	readCachedSessions,
@@ -59,6 +61,29 @@ export async function listRecentEdits(
 	return mode === "sequence"
 		? (await listSavedSequences()).map(fromSequence)
 		: (await listSavedSessions(mode)).map(fromSession);
+}
+
+/** Read multiple modes sharing one tracks/sessions scan instead of hitting IDB per mode. */
+export async function listAllRecentEdits(
+	modes: readonly ProjectMode[],
+): Promise<Partial<Record<ProjectMode, RecentEdit[]>>> {
+	const needsSessions = modes.some((m) => m !== "sequence");
+	const [tracks, sessions] = await Promise.all([
+		getAllTracks().catch(() => undefined),
+		needsSessions ? getAllSessions().catch(() => undefined) : undefined,
+	]);
+	const entries = await Promise.all(
+		modes.map(async (mode) => {
+			const list =
+				mode === "sequence"
+					? (await listSavedSequences(tracks)).map(fromSequence)
+					: (await listSavedSessions(mode, { sessions, tracks })).map(
+							fromSession,
+						);
+			return [mode, list] as const;
+		}),
+	);
+	return Object.fromEntries(entries);
 }
 
 export function recentEditName(

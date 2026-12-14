@@ -4,7 +4,7 @@ import { getAllTrackIds } from "../audio/track-library";
 import { request, transact } from "../idb";
 import { requestPersistentStorage } from "../persistent-storage";
 import { mediaTypeForName } from "../media/file-type";
-import { PROXY_BUILD } from "../video/proxy";
+import { PROXY_BUILD } from "../video/proxy-build";
 
 export interface StoredSequenceMedia {
 	id: string;

@@ -1,11 +1,10 @@
+import { PROXY_BUILD } from "./proxy-build";
 import type { ProxyWorkerRequest, ProxyWorkerResponse } from "./proxy-worker";
 
 /** Preview proxies for oversized videos: a source above Full HD is re-encoded
  * once, in the background, to a <=1080p stand-in every preview path decodes. */
 
-/** Which build of the transcoder made a proxy. Bumped whenever a change here
- * would produce a different file; a stored proxy is reused for the profile. */
-export const PROXY_BUILD = 2;
+export { PROXY_BUILD };
 
 /** Sources at or under this many pixels preview fine as-is. */
 const PROXY_MAX_PIXELS = 1920 * 1080;

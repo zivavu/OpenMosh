@@ -182,10 +182,10 @@ export class SingleVideo {
 		this.hasAudio = false;
 		void (async () => {
 			try {
-				const mb = await import("mediabunny");
+				const mb = await import("../video/mediabunny-decode");
 				const input = new mb.Input({
 					source: new mb.BlobSource(probed),
-					formats: mb.ALL_FORMATS,
+					formats: mb.VIDEO_FORMATS,
 				});
 				try {
 					const track = await input.getPrimaryAudioTrack();

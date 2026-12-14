@@ -1,4 +1,8 @@
-import { detectCapabilities, type CapabilityReport } from "./capabilities";
+import {
+	detectCapabilities,
+	type CapabilityReport,
+	type GlCapabilities,
+} from "./capabilities";
 
 let report = $state<CapabilityReport | null>(null);
 let probing: Promise<CapabilityReport> | null = null;
@@ -8,7 +12,9 @@ export function getCapabilityReport(): CapabilityReport | null {
 	return report;
 }
 
-export function probeCapabilities(): Promise<CapabilityReport> {
-	probing ??= detectCapabilities().then((r) => (report = r));
+export function probeCapabilities(
+	gl?: GlCapabilities,
+): Promise<CapabilityReport> {
+	probing ??= detectCapabilities(gl).then((r) => (report = r));
 	return probing;
 }

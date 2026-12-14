@@ -12,7 +12,7 @@
 	import { lazy } from "./lib/lazy";
 	import { holdBootScreen, releaseBootScreen } from "./lib/boot-screen";
 
-	import { GlRenderer } from "./lib/gl/renderer";
+	import type { GlRenderer } from "./lib/gl/renderer";
 	import type {
 		ProjectImportProgress,
 		ProjectOpening,
@@ -47,7 +47,7 @@
 	import { parseRoute, routeHash, type View } from "./lib/route";
 	import { recordingRunning } from "./lib/editor/recording-state.svelte";
 	import { onIncomingFiles } from "./lib/incoming-files";
-	import { projectFileModeOf } from "./lib/project-file/manifest";
+	import { projectFileModeOf } from "./lib/project-file/file-type";
 
 	// The editors are the bulk of the bundle and none of it is needed to paint the
 	// upload screen, so they load with the route instead of with the app.
@@ -127,7 +127,10 @@
 		}
 		// A warmup still queued would land after the editor already built its own
 		// context, leaving a stray hidden one behind.
-		if (v !== "upload") cancelWarm();
+		if (v !== "upload") {
+			cancelWarm();
+			void loadCustomFonts();
+		}
 		view = v;
 	}
 
@@ -148,16 +151,29 @@
 		warmRenderer = null;
 	}
 
-	function createWarm() {
+	function createWarm(generation: number) {
 		disposeWarm();
-		try {
-			const w = GlRenderer.warmup();
-			warmCanvas = w.canvas;
-			warmRenderer = w.renderer;
-			void w.renderer.warmShaders();
-		} catch {
-			// WebGL2 not available; Editor will fall back to creating its own context
-		}
+		void import("./lib/gl/renderer").then(({ GlRenderer }) => {
+			if (generation !== warmGeneration) return;
+			try {
+				const w = GlRenderer.warmup();
+				warmCanvas = w.canvas;
+				warmRenderer = w.renderer;
+				void probeCapabilities({
+					webgl2: true,
+					floatTargets: w.renderer.hasFloatTargets,
+					maxTexture: w.renderer.maxTextureSize,
+				});
+				void w.renderer.warmShaders();
+			} catch {
+				// WebGL2 not available; Editor will fall back to creating its own context
+				void probeCapabilities({
+					webgl2: false,
+					floatTargets: false,
+					maxTexture: 0,
+				});
+			}
+		});
 	}
 
 	let warmRaf = 0;
@@ -183,7 +199,7 @@
 			const generation = warmGeneration;
 			const start = () => {
 				if (generation !== warmGeneration) return;
-				warmTimer = window.setTimeout(createWarm, 0);
+				warmTimer = window.setTimeout(() => createWarm(generation), 0);
 			};
 			document.fonts.ready.then(start, start);
 		});
@@ -192,9 +208,14 @@
 	/** Warm the editor chunks once the upload screen goes idle, so picking a mode
 	 * doesn't wait on the network. */
 	function prefetchEditors() {
+		const conn = (
+			navigator as Navigator & { connection?: { saveData?: boolean } }
+		).connection;
+		if (conn?.saveData) return;
+		const isMobile = window.matchMedia("(pointer: coarse)").matches;
 		const pull = () => {
 			void loadEditor();
-			void loadSlideshowEditor();
+			if (!isMobile) void loadSlideshowEditor();
 		};
 		if ("requestIdleCallback" in window) {
 			requestIdleCallback(pull, { timeout: 3000 });
@@ -502,7 +523,7 @@
 
 		// Text layers and captions can be restored with a user font already selected,
 		// so their faces have to be registered before anything draws.
-		void loadCustomFonts();
+		if (view !== "upload") void loadCustomFonts();
 
 		const onPopState = () => {
 			const route = parseRoute(window.location.hash);
@@ -526,6 +547,7 @@
 				scheduleWarm();
 				return;
 			}
+			void loadCustomFonts();
 			// A hand-edited URL can jump straight from one editor to another.
 			if (from !== "upload" && from !== view) {
 				resetFiles();
@@ -540,9 +562,12 @@
 		window.addEventListener("popstate", onPopState);
 
 		onIncomingFiles(receiveFiles);
-		scheduleWarm();
-		if (view === "upload") prefetchEditors();
-		void probeCapabilities();
+		if (view === "upload") {
+			scheduleWarm();
+			prefetchEditors();
+		} else {
+			requestAnimationFrame(() => void probeCapabilities());
+		}
 		// Once this mount's holds are in: with none, the loader goes now.
 		queueMicrotask(releaseBootScreen);
 		if (view !== "upload" && !editorOpen()) {

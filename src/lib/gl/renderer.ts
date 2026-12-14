@@ -9,11 +9,8 @@ import {
 import { KEY_REACH_SEED_FRAG, setKeyUniforms } from "../color-key";
 import { keyUniforms } from "../effects/mask-keys";
 import { ensureFontLoaded, fontsVersion } from "../text-overlay";
-import {
-	drawTextToCanvas,
-	textSignature,
-	type ResolvedTextLayer,
-} from "../text";
+import { drawTextToCanvas, textSignature } from "../text/render-text-clip";
+import type { ResolvedTextLayer } from "../text/resolve";
 import {
 	MASK_SDF_RANGE,
 	MASK_SDF_SOFT,
@@ -25,15 +22,15 @@ import {
 import {
 	altLayerKey,
 	mediaLayerSides,
+	type MediaLayerSide,
+	type ResolvedMediaLayer,
+} from "../media/resolve";
+import {
 	sampleSourceEdit,
 	wrapSourceTime,
-} from "../media";
-import type {
-	MediaLayerSide,
-	MediaStyle,
-	ResolvedMediaLayer,
-	SourceEdit,
-} from "../media";
+	type SourceEdit,
+} from "../media/source-edit";
+import type { MediaStyle } from "../media/types";
 import type { SlideFrame } from "../media/cut-list";
 import {
 	CAPTION_EFFECT_ID,
@@ -73,7 +70,8 @@ import {
 	ShaderSpecPass,
 	type ShaderMotion,
 	type ShaderSpec,
-} from "../generators/render";
+} from "../generators/shader-pass";
+import { PARKED_CANVAS_STYLE } from "./parked-canvas";
 import {
 	isGeneratorEffect,
 	LiveMotion,
@@ -715,8 +713,7 @@ export class GlRenderer {
 
 	/** How a canvas parked in <body> is styled to hold its GL context without
 	 * affecting the page: `position:fixed` with an explicit 1px box, not `absolute`. */
-	static readonly PARKED_CANVAS_STYLE =
-		"position:fixed;top:0;left:0;width:1px;height:1px;visibility:hidden;pointer-events:none";
+	static readonly PARKED_CANVAS_STYLE = PARKED_CANVAS_STYLE;
 
 	/** Pre-compile all shaders on a hidden 1x1 canvas so the first real render
 	 * doesn't pay for it. */
@@ -747,6 +744,11 @@ export class GlRenderer {
 	/** The largest texture side this GPU takes. */
 	get maxTextureSize(): number {
 		return this._maxTextureSize;
+	}
+
+	/** Whether this GPU renders into float/half-float textures. */
+	get hasFloatTargets(): boolean {
+		return this.floatTargets;
 	}
 
 	/** The image as it can go on a texture: past the GPU's limit it would upload

@@ -36,10 +36,10 @@ export async function openDecodableVideo(
 ): Promise<DecodableVideo | null> {
 	let input: Input | null = null;
 	try {
-		const mb = await import("mediabunny");
+		const mb = await import("./mediabunny-decode");
 		input = new mb.Input({
 			source: new mb.BlobSource(file),
-			formats: mb.ALL_FORMATS,
+			formats: mb.VIDEO_FORMATS,
 		});
 		const track = await input.getPrimaryVideoTrack();
 		if (track && (await track.canDecode())) {
@@ -81,10 +81,10 @@ export async function openAudioTrack(
 	file: File,
 ): Promise<{ input: Input; track: InputAudioTrack } | null> {
 	try {
-		const mb = await import("mediabunny");
+		const mb = await import("./mediabunny-decode");
 		const input = new mb.Input({
 			source: new mb.BlobSource(file),
-			formats: mb.ALL_FORMATS,
+			formats: mb.MEDIA_FORMATS,
 		});
 		const track = await input.getPrimaryAudioTrack();
 		if (!track || !(await track.canDecode())) {
@@ -277,7 +277,7 @@ export class SampleQueue implements FrameQueue {
 export async function decodeAudioTrackToBuffer(
 	track: InputAudioTrack,
 ): Promise<AudioBuffer | null> {
-	const { AudioBufferSink } = await import("mediabunny");
+	const { AudioBufferSink } = await import("./mediabunny-decode");
 	const duration = await track.computeDuration();
 	if (!Number.isFinite(duration) || duration <= 0) return null;
 

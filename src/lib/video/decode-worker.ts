@@ -2,7 +2,18 @@
 /** Demux + decode for one or more video streams, off the main thread. Demuxing
  * awaits at every step, so on the main thread it starves the decoder feeding it. */
 // Statically imported: a dynamic import would split the worker bundle Vite can't emit.
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from "mediabunny";
+import {
+	BlobSource,
+	Input,
+	MATROSKA,
+	MP4,
+	MPEG_TS,
+	QTFF,
+	VideoSampleSink,
+	WEBM,
+} from "mediabunny";
+
+const VIDEO_FORMATS = [MP4, QTFF, MATROSKA, WEBM, MPEG_TS];
 import { decoderOptions } from "./decoder-options";
 import { uprightFrame } from "./upright";
 
@@ -89,7 +100,7 @@ async function open(id: number, file: File, depth: number) {
 	try {
 		const input = new Input({
 			source: new BlobSource(file),
-			formats: ALL_FORMATS,
+			formats: VIDEO_FORMATS,
 		});
 		const track = await input.getPrimaryVideoTrack();
 		const duration = track ? await track.computeDuration() : 0;

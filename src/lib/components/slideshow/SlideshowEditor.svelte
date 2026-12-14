@@ -50,7 +50,7 @@
 	import { executeSlideshowRecording } from "../../slideshow/slideshow-recorder";
 	import { downloadBlob } from "../../recorder";
 	import { ownProjectName } from "../../editor/project-names";
-	import { projectFileModeOf } from "../../project-file/manifest";
+	import { projectFileModeOf } from "../../project-file/file-type";
 	import { pastedFiles } from "../../media/paste";
 	import { COMPARE_KEY, compareView } from "../../compare-view.svelte";
 	import { shortcutsModal } from "../ui/shortcuts-modal.svelte";

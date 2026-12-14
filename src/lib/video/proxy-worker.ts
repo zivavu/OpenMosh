@@ -1,22 +1,28 @@
 /// <reference lib="webworker" />
 /** Proxy transcoding, one video at a time, off the main thread: a <=1080p re-encode. */
 import {
-	ALL_FORMATS,
 	BlobSource,
 	BufferTarget,
 	canEncodeVideo,
 	Conversion,
 	Input,
 	type InputVideoTrack,
+	MATROSKA,
+	MP4,
 	Mp4OutputFormat,
+	MPEG_TS,
 	Output,
+	QTFF,
 	Quality,
 	registerVideoSampleTransformer,
 	VideoSample,
 	type VideoCodec,
 	VideoSampleSink,
 	type VideoSampleTransformationDescription,
+	WEBM,
 } from "mediabunny";
+
+const VIDEO_FORMATS = [MP4, QTFF, MATROSKA, WEBM, MPEG_TS];
 import { decoderOptions } from "./decoder-options";
 
 export type ProxyWorkerRequest =
@@ -350,7 +356,7 @@ async function reportProxy(blob: Blob, sourceRealtime: number | null) {
 	try {
 		const input = new Input({
 			source: new BlobSource(blob),
-			formats: ALL_FORMATS,
+			formats: VIDEO_FORMATS,
 		});
 		try {
 			const track = await input.getPrimaryVideoTrack();
@@ -394,7 +400,7 @@ async function convert(id: number, file: File) {
 		loggedTier.clear();
 		input = new Input({
 			source: new BlobSource(file),
-			formats: ALL_FORMATS,
+			formats: VIDEO_FORMATS,
 		});
 		const track = await input.getPrimaryVideoTrack();
 		if (!track) throw new Error("no video track to proxy");
