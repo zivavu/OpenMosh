@@ -1,4 +1,4 @@
-import { H, NOISE_GLSL, setFloat } from "../../gl/shader-lib";
+import { H, HASH1_GLSL, NOISE_GLSL, setFloat } from "../../gl/shader-lib";
 import type { EffectShaderDef } from "../../gl/shader-lib";
 import type { EffectDefinition } from "../types";
 
@@ -40,6 +40,7 @@ export const shader: EffectShaderDef = {
 	fragment:
 		H +
 		NOISE_GLSL +
+		HASH1_GLSL +
 		`uniform float u_noise;
 uniform float u_tracking;
 // Sine-free, so per-pixel seeds don't line up into visible columns.
@@ -50,9 +51,6 @@ float hash12(vec2 p) {
 }
 vec3 hue(float h) {
   return clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
-}
-float hash1(float n) {
-  return fract(sin(n * 43758.5453) * 28947.3);
 }
 uniform vec2 u_resolution;
 void main() {
