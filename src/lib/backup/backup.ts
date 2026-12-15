@@ -27,6 +27,7 @@ import {
 	addCustomFontData,
 	customFonts,
 	getCustomFontData,
+	loadCustomFonts,
 	type CustomFont,
 } from "../text-overlay/custom-fonts.svelte";
 import {
@@ -95,6 +96,7 @@ export async function buildBackup(): Promise<Blob> {
 		getAllMediaPools(),
 		getAllSessions(),
 		getAllTimelines(),
+		loadCustomFonts().catch(() => {}),
 	]);
 	const parts: ZipEntryInput[] = [];
 
@@ -214,26 +216,23 @@ export async function restoreBackup(file: Blob): Promise<RestoreSummary> {
 	} catch {
 		throw new Error("That isn't an OpenMosh backup");
 	}
+	const entryByPath = new Map(entries.map((e) => [e.name, e]));
 	const byPath = new Map(entries.map((e) => [e.name, e.blob]));
-	// Every entry, before anything is stored: damage in transit would otherwise land
-	// as broken media with nothing said.
-	for (const entry of entries) {
-		if (!(await entryIntact(entry))) {
-			throw new Error("That backup is damaged");
-		}
-	}
-	const manifestBlob = byPath.get("backup.json");
-	if (!manifestBlob) {
+	const manifestEntry = entryByPath.get("backup.json");
+	if (!manifestEntry) {
 		throw new Error(
-			byPath.has("project.json")
+			entryByPath.has("project.json")
 				? "That's a project file. Open it from the start screen"
 				: "That isn't an OpenMosh backup",
 		);
 	}
+	if (!(await entryIntact(manifestEntry))) {
+		throw new Error("That backup is damaged");
+	}
 
 	let raw: unknown;
 	try {
-		raw = JSON.parse(await manifestBlob.text());
+		raw = JSON.parse(await manifestEntry.blob.text());
 	} catch {
 		throw new Error("That backup is damaged");
 	}
@@ -252,6 +251,14 @@ export async function restoreBackup(file: Blob): Promise<RestoreSummary> {
 		throw new Error(
 			"That backup is from a newer OpenMosh. Reload the page and try again",
 		);
+	}
+	// Every remaining entry, before anything is stored: damage in transit would otherwise
+	// land as broken media with nothing said.
+	for (const entry of entries) {
+		if (entry === manifestEntry) continue;
+		if (!(await entryIntact(entry))) {
+			throw new Error("That backup is damaged");
+		}
 	}
 
 	// One hold over every write: no tab's prune runs between the media and the records

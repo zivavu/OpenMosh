@@ -1,8 +1,8 @@
 import {
-	getAllTracks,
+	getAllTrackMeta,
 	getTrack,
 	trackToFile,
-	type StoredTrack,
+	type TrackMeta,
 } from "../audio/track-library";
 import { createListCache } from "../storage";
 import { readProjectNames } from "./project-names";
@@ -50,14 +50,14 @@ function writeCachedSavedSequences(list: SavedSequence[]): void {
 }
 
 export async function listSavedSequences(
-	prefetchedTracks?: readonly Pick<StoredTrack, "id" | "name">[],
+	prefetchedTracks?: readonly Pick<TrackMeta, "id" | "name">[],
 ): Promise<SavedSequence[]> {
 	let pools, tracks, stored;
 	try {
 		// Ids, not records: this only counts which sources survive.
 		[pools, tracks, stored] = await Promise.all([
 			getAllMediaPools(),
-			prefetchedTracks ?? getAllTracks(),
+			prefetchedTracks ?? getAllTrackMeta(),
 			getAllSequenceMediaIds(),
 		]);
 	} catch {
