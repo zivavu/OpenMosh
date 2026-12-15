@@ -36,8 +36,11 @@ function crc32(bytes: Uint8Array): number {
 	return (c ^ 0xffffffff) >>> 0;
 }
 
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
 function textChunk(keyword: string, text: string): Uint8Array<ArrayBuffer> {
-	const body = new TextEncoder().encode(`${keyword}\0${text}`);
+	const body = encoder.encode(`${keyword}\0${text}`);
 	const out = new Uint8Array(new ArrayBuffer(12 + body.length));
 	const view = new DataView(out.buffer);
 	view.setUint32(0, body.length);
@@ -101,11 +104,9 @@ async function parseGenerated(file: File): Promise<GeneratedInfo | null> {
 			const body = bytes.subarray(at + 8, at + 8 + len);
 			const nul = body.indexOf(0);
 			if (nul > 0) {
-				const keyword = new TextDecoder().decode(body.subarray(0, nul));
+				const keyword = decoder.decode(body.subarray(0, nul));
 				if (keyword === SPEC_KEYWORD) {
-					const parsed = JSON.parse(
-						new TextDecoder().decode(body.subarray(nul + 1)),
-					);
+					const parsed = JSON.parse(decoder.decode(body.subarray(nul + 1)));
 					return isGeneratedSpec(parsed)
 						? { spec: parsed, width, height }
 						: null;

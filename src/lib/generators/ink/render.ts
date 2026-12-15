@@ -134,7 +134,7 @@ export function drawInk(
 		const by = fy[k + gw] + (fy[k + gw + 1] - fy[k + gw]) * tx;
 		const vx = ax + (bx - ax) * ty;
 		const vy = ay + (by - ay) * ty;
-		const l = Math.hypot(vx, vy) || 1;
+		const l = Math.sqrt(vx * vx + vy * vy) || 1;
 		dx = vx / l;
 		dy = vy / l;
 	};
@@ -239,7 +239,7 @@ export function drawInk(
 			const b = Math.min(i + 1, count - 1);
 			let tx = pts[b * 2] - pts[a * 2];
 			let ty = pts[b * 2 + 1] - pts[a * 2 + 1];
-			const l = Math.hypot(tx, ty) || 1;
+			const l = Math.sqrt(tx * tx + ty * ty) || 1;
 			tx /= l;
 			ty /= l;
 			const t = i / (count - 1);
@@ -251,18 +251,8 @@ export function drawInk(
 		}
 	}
 
-	const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
-	const rb = gl.createRenderbuffer()!;
-	gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
-	gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
-	const msaa = gl.createFramebuffer()!;
-	gl.bindFramebuffer(gl.FRAMEBUFFER, msaa);
-	gl.framebufferRenderbuffer(
-		gl.FRAMEBUFFER,
-		gl.COLOR_ATTACHMENT0,
-		gl.RENDERBUFFER,
-		rb,
-	);
+	const res = inkResources(gl, w, h);
+	gl.bindFramebuffer(gl.FRAMEBUFFER, res.msaa);
 	gl.viewport(0, 0, w, h);
 	// Light grounds are the lightest ink pulled toward warm paper.
 	const bg = spec.dark
@@ -272,19 +262,9 @@ export function drawInk(
 	else gl.clearColor(bg[0] / 255, bg[1] / 255, bg[2] / 255, 1);
 	gl.clear(gl.COLOR_BUFFER_BIT);
 
-	const vao = gl.createVertexArray()!;
-	gl.bindVertexArray(vao);
-	const vbo = gl.createBuffer()!;
-	gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-	gl.bufferData(gl.ARRAY_BUFFER, buf, gl.STATIC_DRAW);
-	gl.enableVertexAttribArray(0);
-	gl.vertexAttribPointer(0, 2, gl.FLOAT, false, STRIDE, 0);
-	gl.enableVertexAttribArray(1);
-	gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, STRIDE, 8);
-	gl.enableVertexAttribArray(2);
-	gl.vertexAttribPointer(2, 2, gl.UNSIGNED_BYTE, true, STRIDE, 12);
-	gl.enableVertexAttribArray(3);
-	gl.vertexAttribPointer(3, 1, gl.UNSIGNED_SHORT, true, STRIDE, 14);
+	gl.bindVertexArray(res.vao);
+	gl.bindBuffer(gl.ARRAY_BUFFER, res.vbo);
+	gl.bufferData(gl.ARRAY_BUFFER, buf, gl.DYNAMIC_DRAW);
 
 	const prog = program(gl, STROKE_VS, STROKE_FS);
 	gl.useProgram(prog);
@@ -298,19 +278,9 @@ export function drawInk(
 
 	// Resolve the samples, then add grain on the way out.
 	gl.activeTexture(gl.TEXTURE0);
-	const resolved = gl.createTexture()!;
-	gl.bindTexture(gl.TEXTURE_2D, resolved);
-	gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
-	const rfbo = gl.createFramebuffer()!;
-	gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, rfbo);
-	gl.framebufferTexture2D(
-		gl.DRAW_FRAMEBUFFER,
-		gl.COLOR_ATTACHMENT0,
-		gl.TEXTURE_2D,
-		resolved,
-		0,
-	);
-	gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaa);
+	gl.bindTexture(gl.TEXTURE_2D, res.resolved);
+	gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, res.rfbo);
+	gl.bindFramebuffer(gl.READ_FRAMEBUFFER, res.msaa);
 	gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
 	gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 	const grain = program(gl, FULLSCREEN_VS, GRAIN_FS);
@@ -319,11 +289,78 @@ export function drawInk(
 	gl.uniform1f(loc(gl, grain, "uGrain"), spec.grain);
 	gl.uniform1f(loc(gl, grain, "uSeed"), grainSeed);
 	fullscreen(gl);
+}
 
-	gl.deleteBuffer(vbo);
-	gl.deleteVertexArray(vao);
-	gl.deleteTexture(resolved);
-	gl.deleteRenderbuffer(rb);
-	gl.deleteFramebuffer(msaa);
-	gl.deleteFramebuffer(rfbo);
+interface InkGpu {
+	w: number;
+	h: number;
+	rb: WebGLRenderbuffer;
+	msaa: WebGLFramebuffer;
+	resolved: WebGLTexture;
+	rfbo: WebGLFramebuffer;
+	vao: WebGLVertexArrayObject;
+	vbo: WebGLBuffer;
+}
+
+const inkGpuCache = new WeakMap<WebGL2RenderingContext, InkGpu>();
+
+function inkResources(
+	gl: WebGL2RenderingContext,
+	w: number,
+	h: number,
+): InkGpu {
+	const existing = inkGpuCache.get(gl);
+	if (existing && existing.w === w && existing.h === h) return existing;
+	if (existing) {
+		gl.deleteRenderbuffer(existing.rb);
+		gl.deleteFramebuffer(existing.msaa);
+		gl.deleteTexture(existing.resolved);
+		gl.deleteFramebuffer(existing.rfbo);
+	}
+	const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) as number);
+	const rb = gl.createRenderbuffer()!;
+	gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+	gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+	const msaa = gl.createFramebuffer()!;
+	gl.bindFramebuffer(gl.FRAMEBUFFER, msaa);
+	gl.framebufferRenderbuffer(
+		gl.FRAMEBUFFER,
+		gl.COLOR_ATTACHMENT0,
+		gl.RENDERBUFFER,
+		rb,
+	);
+	const resolved = gl.createTexture()!;
+	gl.bindTexture(gl.TEXTURE_2D, resolved);
+	gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+	gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+	const rfbo = gl.createFramebuffer()!;
+	gl.bindFramebuffer(gl.FRAMEBUFFER, rfbo);
+	gl.framebufferTexture2D(
+		gl.FRAMEBUFFER,
+		gl.COLOR_ATTACHMENT0,
+		gl.TEXTURE_2D,
+		resolved,
+		0,
+	);
+	let vao = existing?.vao;
+	let vbo = existing?.vbo;
+	if (!vao || !vbo) {
+		vao = gl.createVertexArray()!;
+		gl.bindVertexArray(vao);
+		vbo = gl.createBuffer()!;
+		gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+		gl.enableVertexAttribArray(0);
+		gl.vertexAttribPointer(0, 2, gl.FLOAT, false, STRIDE, 0);
+		gl.enableVertexAttribArray(1);
+		gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, STRIDE, 8);
+		gl.enableVertexAttribArray(2);
+		gl.vertexAttribPointer(2, 2, gl.UNSIGNED_BYTE, true, STRIDE, 12);
+		gl.enableVertexAttribArray(3);
+		gl.vertexAttribPointer(3, 1, gl.UNSIGNED_SHORT, true, STRIDE, 14);
+		gl.bindVertexArray(null);
+	}
+	const entry: InkGpu = { w, h, rb, msaa, resolved, rfbo, vao, vbo };
+	inkGpuCache.set(gl, entry);
+	return entry;
 }

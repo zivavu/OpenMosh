@@ -88,6 +88,15 @@ vec2 voronoiBorder(vec2 p, float jitter, out vec2 id){
 float fieldVoronoiArt(vec2 p){
   int look=int(uParams.z+0.5);
   p+=(vec2(fbm(p*0.5+uSeed),fbm(p*0.5+vec2(3.1,7.7)+uSeed))-0.5)*uParams.w;
+  if(look==3){
+    float soft=0.;
+    vec2 n=floor(p), f=fract(p);
+    for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
+      vec2 g=vec2(float(x),float(y));
+      soft+=exp2(-8.0*length(g+hash22(n+g+uSeed)*uParams.x-f));
+    }
+    return clamp(-log2(soft)/8.0*1.4,0.,1.);
+  }
   vec2 id;
   vec2 v=voronoiBorder(p,uParams.x,id);
   float f1=v.x, bd=v.y;
@@ -104,19 +113,10 @@ float fieldVoronoiArt(vec2 p){
     float e=clamp(bd/0.22,0.,1.);
     return sqrt(1.0-(1.0-e)*(1.0-e))*(0.55+0.45*tone);
   }
-  if(look==2){
-    float w=0.035+aa;
-    float line=exp(-bd*bd/(w*w));
-    float halo=exp(-bd*7.0)*0.35;
-    return clamp(line+halo+0.1*tone,0.,1.);
-  }
-  float soft=0.;
-  vec2 n=floor(p), f=fract(p);
-  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
-    vec2 g=vec2(float(x),float(y));
-    soft+=exp2(-8.0*length(g+hash22(n+g+uSeed)*uParams.x-f));
-  }
-  return clamp(-log2(soft)/8.0*1.4,0.,1.);
+  float w=0.035+aa;
+  float line=exp(-bd*bd/(w*w));
+  float halo=exp(-bd*7.0)*0.35;
+  return clamp(line+halo+0.1*tone,0.,1.);
 }
 
 float fieldVoronoi(vec2 p){
@@ -124,19 +124,26 @@ float fieldVoronoi(vec2 p){
   float jitter=uParams.x; int metric=int(uParams.y+0.5); int look=int(uParams.z+0.5);
   p+=(vec2(fbm(p*0.5+uSeed),fbm(p*0.5+vec2(3.1,7.7)+uSeed))-0.5)*uParams.w;
   vec2 n=floor(p), f=fract(p);
-  float f1=8., f2=8., soft=0.; vec2 id=vec2(0);
-  // 5×5 so the smooth-min below has settled by the window's edge; a 3×3 leaves a faint grid.
-  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
+  if(look==0){
+    // 5×5 so the smooth-min below has settled by the window's edge; a 3×3 leaves a faint grid.
+    float soft=0.;
+    for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
+      vec2 g=vec2(float(x),float(y));
+      vec2 r=g+hash22(n+g+uSeed)*jitter-f;
+      float d = metric==1 ? abs(r.x)+abs(r.y) : metric==2 ? max(abs(r.x),abs(r.y)) : length(r);
+      soft+=exp2(-8.0*d);
+    }
+    return clamp(-log2(soft)/8.0*1.4,0.,1.);
+  }
+  float f1=8., f2=8.; vec2 id=vec2(0);
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
     vec2 g=vec2(float(x),float(y));
     vec2 o=hash22(n+g+uSeed)*jitter;
     vec2 r=g+o-f;
     float d = metric==1 ? abs(r.x)+abs(r.y) : metric==2 ? max(abs(r.x),abs(r.y)) : dot(r,r);
     if(d<f1){ f2=f1; f1=d; id=n+g; } else if(d<f2){ f2=d; }
-    // smooth-min of every distance: blobs with no ridge where the nearest cell changes hands.
-    soft+=exp2(-8.0*(metric==0?sqrt(d):d));
   }
   if(metric==0){ f1=sqrt(f1); f2=sqrt(f2); }
-  if(look==0) return clamp(-log2(soft)/8.0*1.4,0.,1.);
   if(look==1) return clamp((f2-f1)*1.6,0.,1.);
   if(look==2){
     // flat cells: a soft fall-off toward the seam instead of a hard id step.

@@ -1,5 +1,6 @@
 import { isTransparentSpec } from "./plan";
 import { renderSpec } from "./render";
+import { renderOneOffThread } from "./render-pool";
 import type { GeneratedSpec } from "./types";
 
 const DEBOUNCE_MS = 400;
@@ -7,10 +8,13 @@ const DEBOUNCE_MS = 400;
 /** Pixels for an entry at the output size. */
 export type SizedRender = (width: number, height: number) => Promise<Blob>;
 
-/** A generated image, re-rendered from its spec; PNG when it has a clear ground. */
+/** A generated image, re-rendered off-thread from its spec; PNG when it has a clear ground. */
 export function specRender(spec: GeneratedSpec): SizedRender {
 	const type = isTransparentSpec(spec) ? "image/png" : "image/jpeg";
-	return (w, h) => renderSpec(spec, w, h, type);
+	return (width, height) =>
+		renderOneOffThread({ spec, width, height, type }, () =>
+			renderSpec(spec, width, height, type),
+		);
 }
 
 /**

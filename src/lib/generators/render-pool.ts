@@ -5,6 +5,7 @@ export interface RenderJob {
 	spec: GeneratedSpec;
 	width: number;
 	height: number;
+	type?: "image/png" | "image/jpeg";
 }
 
 /** What the pool needs of a worker, so tests can stand one in. */
@@ -16,6 +17,8 @@ export type RenderPort = Pick<
 export interface PoolOptions {
 	workers: number;
 	spawn: () => RenderPort;
+	/** Called when a healthy worker finishes its batch; defaults to terminating it. */
+	release?: (port: RenderPort) => void;
 	/** Renders on this thread whatever the workers couldn't. */
 	fallback: (job: RenderJob) => Promise<Blob>;
 	onDone?: (done: number, total: number) => void;
@@ -36,6 +39,68 @@ export function spawnRenderWorker(): RenderPort {
 	return new Worker(new URL("./render-worker.ts", import.meta.url), {
 		type: "module",
 	});
+}
+
+/** Idle render workers kept warm across batches so shaders stay compiled; freed
+ * after IDLE_TTL_MS without work so their GPU targets don't linger. */
+const IDLE_TTL_MS = 30_000;
+const warmPorts: RenderPort[] = [];
+let warmTimer: ReturnType<typeof setTimeout> | null = null;
+let warmReqId = 1;
+
+function scheduleWarmEvict() {
+	if (warmTimer) clearTimeout(warmTimer);
+	if (warmPorts.length === 0) {
+		warmTimer = null;
+		return;
+	}
+	warmTimer = setTimeout(() => {
+		warmTimer = null;
+		while (warmPorts.length > 0) warmPorts.pop()!.terminate();
+	}, IDLE_TTL_MS);
+}
+
+function checkoutWarmPort(): RenderPort {
+	const reused = warmPorts.pop();
+	if (reused) {
+		if (warmPorts.length === 0 && warmTimer) {
+			clearTimeout(warmTimer);
+			warmTimer = null;
+		}
+		return reused;
+	}
+	return spawnRenderWorker();
+}
+
+function releaseWarmPort(port: RenderPort) {
+	if (warmPorts.length >= MAX_WORKERS) {
+		port.terminate();
+		return;
+	}
+	warmPorts.push(port);
+	scheduleWarmEvict();
+}
+
+/** Render one job on a warm worker (or fall back to the main thread). */
+export async function renderOneOffThread(
+	job: RenderJob,
+	fallback: () => Promise<Blob>,
+): Promise<Blob> {
+	if (typeof Worker === "undefined") return fallback();
+	let port: RenderPort;
+	try {
+		port = checkoutWarmPort();
+	} catch {
+		return fallback();
+	}
+	try {
+		const blob = await ask(port, { id: warmReqId++, ...job });
+		releaseWarmPort(port);
+		return blob;
+	} catch {
+		port.terminate();
+		return fallback();
+	}
 }
 
 function ask(
@@ -102,18 +167,25 @@ export async function renderInPool(
 	};
 
 	const lane = async (port: RenderPort) => {
+		let failed = false;
 		try {
 			while (next < jobs.length && !signal?.aborted) {
 				const i = next++;
 				try {
-					finish(i, await ask(port, { id: i, ...jobs[i] }, signal));
+					const reqId = opts.release ? warmReqId++ : i;
+					finish(i, await ask(port, { id: reqId, ...jobs[i] }, signal));
 				} catch {
+					failed = true;
 					if (!signal?.aborted) leftover.push(i);
 					return;
 				}
 			}
 		} finally {
-			port.terminate();
+			if (failed || signal?.aborted || !opts.release) {
+				port.terminate();
+			} else {
+				opts.release(port);
+			}
 		}
 	};
 
@@ -132,4 +204,16 @@ export async function renderInPool(
 		finish(i, await unlessAborted(opts.fallback(jobs[i]), signal));
 	}
 	return out;
+}
+
+/** Same as `renderInPool`, backed by the shared warm worker pool. */
+export function renderInWarmPool(
+	jobs: RenderJob[],
+	opts: Omit<PoolOptions, "spawn" | "release">,
+): Promise<Blob[]> {
+	return renderInPool(jobs, {
+		...opts,
+		spawn: checkoutWarmPort,
+		release: releaseWarmPort,
+	});
 }

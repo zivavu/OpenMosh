@@ -1,6 +1,6 @@
 import { rememberGenerated } from "./png-meta";
 import { renderPng } from "./render";
-import { poolSize, renderInPool, spawnRenderWorker } from "./render-pool";
+import { poolSize, renderInWarmPool } from "./render-pool";
 import type { GeneratedSpec } from "./types";
 
 export { PALETTES } from "./palette";
@@ -53,9 +53,8 @@ export async function specsToFiles(
 ): Promise<File[]> {
 	const jobs = specs.map((spec) => ({ spec, width, height }));
 	// One image renders here, where the previews already warmed the shaders.
-	const blobs = await renderInPool(jobs, {
+	const blobs = await renderInWarmPool(jobs, {
 		workers: jobs.length > 1 ? poolSize(jobs.length) : 0,
-		spawn: spawnRenderWorker,
 		fallback: (job) => renderPng(job.spec, job.width, job.height),
 		onDone: onProgress,
 		signal,

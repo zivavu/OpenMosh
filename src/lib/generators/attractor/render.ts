@@ -167,26 +167,15 @@ export function drawAttractor(
 		init[i * 4 + 2] = 0.5;
 	}
 	const seedU = (rng() * 0xffffffff) >>> 0;
-	const bufs = [0, 1].map(() => {
-		const b = gl.createBuffer()!;
-		gl.bindBuffer(gl.ARRAY_BUFFER, b);
-		gl.bufferData(gl.ARRAY_BUFFER, init, gl.DYNAMIC_COPY);
-		return b;
-	});
-	const vaos = bufs.map((b) => {
-		const v = gl.createVertexArray()!;
-		gl.bindVertexArray(v);
-		gl.bindBuffer(gl.ARRAY_BUFFER, b);
-		gl.enableVertexAttribArray(0);
-		gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
-		return v;
-	});
-	gl.bindVertexArray(null);
+	const res = attractorResources(gl, w, h, format);
+	const { bufs, vaos, tf, dens, densFbo, steps, toned, tonedFbo } = res;
+	for (let i = 0; i < 2; i++) {
+		gl.bindBuffer(gl.ARRAY_BUFFER, bufs[i]);
+		gl.bufferSubData(gl.ARRAY_BUFFER, 0, init);
+	}
 	gl.bindBuffer(gl.ARRAY_BUFFER, null);
-	const tf = gl.createTransformFeedback()!;
 
-	const dens = texture(gl, w, h, format);
-	const densFbo = framebuffer(gl, dens);
+	gl.bindFramebuffer(gl.FRAMEBUFFER, densFbo);
 	gl.viewport(0, 0, w, h);
 	gl.clearColor(0, 0, 0, 0);
 	gl.clear(gl.COLOR_BUFFER_BIT);
@@ -223,50 +212,42 @@ export function drawAttractor(
 	gl.blendFunc(gl.ONE, gl.ONE);
 	const points = Math.min(MAX_POINTS, spec.density * w * h);
 	const iters = BURN_IN + Math.max(1, Math.ceil(points / ORBITS));
+	const iterLoc = loc(gl, step, "uIter");
 	let cur = 0;
 	gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf);
+	gl.enable(gl.RASTERIZER_DISCARD);
 	for (let i = 0; i < iters; i++) {
-		if (i < BURN_IN) gl.enable(gl.RASTERIZER_DISCARD);
-		gl.uniform1ui(loc(gl, step, "uIter"), i);
+		if (i === BURN_IN) gl.disable(gl.RASTERIZER_DISCARD);
+		gl.uniform1ui(iterLoc, i);
 		gl.bindVertexArray(vaos[cur]);
 		gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, bufs[1 - cur]);
 		gl.beginTransformFeedback(gl.POINTS);
 		gl.drawArrays(gl.POINTS, 0, ORBITS);
 		gl.endTransformFeedback();
 		gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null);
-		gl.disable(gl.RASTERIZER_DISCARD);
 		cur = 1 - cur;
 	}
+	if (iters <= BURN_IN) gl.disable(gl.RASTERIZER_DISCARD);
 	gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null);
 	gl.bindVertexArray(null);
 	gl.disable(gl.BLEND);
 
 	const maxProg = program(gl, FULLSCREEN_VS, MAX_FS);
-	const scratch: WebGLTexture[] = [];
-	const fbos: WebGLFramebuffer[] = [densFbo];
+	const maxSrcLoc = loc(gl, maxProg, "uSrc");
+	gl.useProgram(maxProg);
+	gl.uniform1i(maxSrcLoc, 0);
 	let src = dens;
-	let sw = w;
-	let sh = h;
-	while (sw > 1 || sh > 1) {
-		sw = Math.ceil(sw / 4);
-		sh = Math.ceil(sh / 4);
+	for (const st of steps) {
 		gl.activeTexture(gl.TEXTURE0);
-		const t = texture(gl, sw, sh, format);
-		fbos.push(framebuffer(gl, t));
-		scratch.push(t);
-		gl.viewport(0, 0, sw, sh);
-		gl.useProgram(maxProg);
-		gl.uniform1i(loc(gl, maxProg, "uSrc"), 0);
+		gl.bindFramebuffer(gl.FRAMEBUFFER, st.fbo);
+		gl.viewport(0, 0, st.w, st.h);
 		gl.bindTexture(gl.TEXTURE_2D, src);
 		fullscreen(gl);
-		src = t;
+		src = st.tex;
 	}
 
 	gl.activeTexture(gl.TEXTURE0);
-	const toned = texture(gl, w, h, gl.RGBA8, {
-		filter: gl.LINEAR_MIPMAP_LINEAR,
-	});
-	fbos.push(framebuffer(gl, toned));
+	gl.bindFramebuffer(gl.FRAMEBUFFER, tonedFbo);
 	const tone = program(gl, FULLSCREEN_VS, TONE_FS);
 	gl.useProgram(tone);
 	gl.viewport(0, 0, w, h);
@@ -298,10 +279,100 @@ export function drawAttractor(
 	gl.uniform1f(loc(gl, glow, "uLight"), spec.light ? 1 : 0);
 	gl.uniform1f(loc(gl, glow, "uClear"), spec.transparent ? 1 : 0);
 	fullscreen(gl);
+}
 
-	bufs.forEach((b) => gl.deleteBuffer(b));
-	vaos.forEach((v) => gl.deleteVertexArray(v));
-	gl.deleteTransformFeedback(tf);
-	[dens, toned, ...scratch].forEach((t) => gl.deleteTexture(t));
-	fbos.forEach((f) => gl.deleteFramebuffer(f));
+interface AttractorGpu {
+	w: number;
+	h: number;
+	format: number;
+	bufs: [WebGLBuffer, WebGLBuffer];
+	vaos: [WebGLVertexArrayObject, WebGLVertexArrayObject];
+	tf: WebGLTransformFeedback;
+	dens: WebGLTexture;
+	densFbo: WebGLFramebuffer;
+	steps: { w: number; h: number; tex: WebGLTexture; fbo: WebGLFramebuffer }[];
+	toned: WebGLTexture;
+	tonedFbo: WebGLFramebuffer;
+}
+
+const attractorGpuCache = new WeakMap<WebGL2RenderingContext, AttractorGpu>();
+
+function attractorResources(
+	gl: WebGL2RenderingContext,
+	w: number,
+	h: number,
+	format: number,
+): AttractorGpu {
+	const existing = attractorGpuCache.get(gl);
+	if (
+		existing &&
+		existing.w === w &&
+		existing.h === h &&
+		existing.format === format
+	) {
+		return existing;
+	}
+	if (existing) {
+		gl.deleteTexture(existing.dens);
+		gl.deleteFramebuffer(existing.densFbo);
+		gl.deleteTexture(existing.toned);
+		gl.deleteFramebuffer(existing.tonedFbo);
+		for (const st of existing.steps) {
+			gl.deleteTexture(st.tex);
+			gl.deleteFramebuffer(st.fbo);
+		}
+	}
+	let bufs = existing?.bufs;
+	let vaos = existing?.vaos;
+	let tf = existing?.tf;
+	if (!bufs || !vaos || !tf) {
+		const b0 = gl.createBuffer()!;
+		const b1 = gl.createBuffer()!;
+		bufs = [b0, b1];
+		for (const b of bufs) {
+			gl.bindBuffer(gl.ARRAY_BUFFER, b);
+			gl.bufferData(gl.ARRAY_BUFFER, ORBITS * 16, gl.DYNAMIC_COPY);
+		}
+		vaos = bufs.map((b) => {
+			const v = gl.createVertexArray()!;
+			gl.bindVertexArray(v);
+			gl.bindBuffer(gl.ARRAY_BUFFER, b);
+			gl.enableVertexAttribArray(0);
+			gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+			return v;
+		}) as [WebGLVertexArrayObject, WebGLVertexArrayObject];
+		gl.bindVertexArray(null);
+		gl.bindBuffer(gl.ARRAY_BUFFER, null);
+		tf = gl.createTransformFeedback()!;
+	}
+	const dens = texture(gl, w, h, format);
+	const densFbo = framebuffer(gl, dens);
+	const steps: AttractorGpu["steps"] = [];
+	let sw = w;
+	let sh = h;
+	while (sw > 1 || sh > 1) {
+		sw = Math.ceil(sw / 4);
+		sh = Math.ceil(sh / 4);
+		const tex = texture(gl, sw, sh, format);
+		steps.push({ w: sw, h: sh, tex, fbo: framebuffer(gl, tex) });
+	}
+	const toned = texture(gl, w, h, gl.RGBA8, {
+		filter: gl.LINEAR_MIPMAP_LINEAR,
+	});
+	const tonedFbo = framebuffer(gl, toned);
+	const entry: AttractorGpu = {
+		w,
+		h,
+		format,
+		bufs,
+		vaos,
+		tf,
+		dens,
+		densFbo,
+		steps,
+		toned,
+		tonedFbo,
+	};
+	attractorGpuCache.set(gl, entry);
+	return entry;
 }
