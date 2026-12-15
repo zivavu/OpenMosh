@@ -713,13 +713,27 @@
 		audioBank.dispose();
 	});
 
+	// Only changes to driving segments (and their decoded buffers) invalidate the song profile.
+	const driveMixKey = $derived.by(() => {
+		if (!isSequenceMode) return "";
+		const parts: string[] = [String(mixer.duration)];
+		const version = audioBank.version;
+		for (const s of mixer.plan) {
+			if (!s.drives) continue;
+			const hasBuf = audioBank.buffer(s.sourceId) ? "1" : "0";
+			parts.push(
+				`${s.sourceId}:${hasBuf}:${s.start}:${s.end}:${s.offset}:${s.rate}:${s.reversed ? 1 : 0}:${s.gain}:${s.fade.fadeIn}:${s.fade.fadeOut}:${s.fade.curve ?? ""}`,
+			);
+		}
+		void version;
+		return parts.join("|");
+	});
+
 	// The audio links and Audio Bars read each moment against the whole song, so the
-	// song on screen is analysed once it's known, and again when the mix changes.
+	// song on screen is analysed once it's known, and again when the driving mix changes.
 	$effect(() => {
 		if (isSequenceMode) {
-			void mixer.plan;
-			void mixer.duration;
-			void audioBank.version;
+			void driveMixKey;
 			const timer = setTimeout(
 				() => publishSongProfile(() => mixer.analyseDrive()),
 				400,

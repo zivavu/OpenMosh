@@ -414,6 +414,8 @@
 		addKey("mask", edit, { ...xf, mask: live.mask });
 	}
 
+	let proxyVideoUrl: string | null = null;
+
 	$effect(() => {
 		const src = source;
 		let cancelled = false;
@@ -437,9 +439,17 @@
 		return () => {
 			cancelled = true;
 			playing = false;
+			if (paintRaf) {
+				cancelAnimationFrame(paintRaf);
+				paintRaf = 0;
+			}
 			buildAbort?.abort();
 			if (media && "pause" in media) media.pause();
 			media = null;
+			if (proxyVideoUrl) {
+				URL.revokeObjectURL(proxyVideoUrl);
+				proxyVideoUrl = null;
+			}
 			sampler?.dispose();
 			sampler = null;
 		};
@@ -448,12 +458,18 @@
 	/** Opens the transport, and for a video the decoder the editor's preview reads:
 	 * the proxy when there is one, as the preview does. */
 	async function load(src: SequenceSource): Promise<SlideVideoSampler | null> {
+		let url = src.objectUrl;
+		if (src.kind === "video" && src.proxyFile) {
+			if (proxyVideoUrl) URL.revokeObjectURL(proxyVideoUrl);
+			proxyVideoUrl = URL.createObjectURL(src.proxyFile);
+			url = proxyVideoUrl;
+		}
 		const el =
-			src.kind === "video"
-				? await videoElement(src.objectUrl)
-				: await imageElement(src.objectUrl);
-		const w = "videoWidth" in el ? el.videoWidth : el.naturalWidth;
-		const h = "videoHeight" in el ? el.videoHeight : el.naturalHeight;
+			src.kind === "video" ? await videoElement(url) : await imageElement(url);
+		const elW = "videoWidth" in el ? el.videoWidth : el.naturalWidth;
+		const elH = "videoHeight" in el ? el.videoHeight : el.naturalHeight;
+		const w = (src.kind === "video" && src.width) || elW;
+		const h = (src.kind === "video" && src.height) || elH;
 		if (!w || !h) throw new Error("no dimensions");
 		// Null falls back to the element's own frames; the preview couldn't decode it either.
 		const opened =
@@ -488,6 +504,7 @@
 		}
 		preview = made;
 		plateUploaded = -1;
+		maskUploaded = false;
 		untrack(() => showFrame(true));
 		return () => {
 			if (preview === made) preview = null;
@@ -642,6 +659,19 @@
 	let maskCtx: CanvasRenderingContext2D | null = null;
 	/** The data URL the canvas was last built from, so an edit made elsewhere reloads it. */
 	let maskLoaded: string | null = null;
+	/** Bumped whenever the mask pixels or morph SDFs change, so paint() skips idle uploads. */
+	let maskVersion = 0;
+	let maskUploaded = false;
+	let uploadedMaskVersion = -1;
+	let uploadedPainting = false;
+	let uploadedMaskFrom: string | null = null;
+	let uploadedMaskTo: string | null = null;
+	let uploadedMaskMix = -1;
+	let uploadedMaskX = 0;
+	let uploadedMaskY = 0;
+	let uploadedMaskScale = 1;
+	let uploadedMaskW = 0;
+	let uploadedMaskH = 0;
 
 	function ensureMask(): CanvasRenderingContext2D | null {
 		if (maskCtx) return maskCtx;
@@ -657,6 +687,7 @@
 		// White is "keep": the shader multiplies coverage by the red channel.
 		maskCtx.fillStyle = "#fff";
 		maskCtx.fillRect(0, 0, maskCanvas.width, maskCanvas.height);
+		maskVersion++;
 		return maskCtx;
 	}
 
@@ -668,6 +699,7 @@
 		maskLoaded = url;
 		maskCanvas = null;
 		maskCtx = null;
+		maskVersion++;
 		const ctx = ensureMask();
 		if (!ctx || !url) {
 			paint();
@@ -678,6 +710,7 @@
 			// Another source may have been opened while this decoded.
 			if (maskLoaded !== url || !maskCtx || !maskCanvas) return;
 			maskCtx.drawImage(img, 0, 0, maskCanvas.width, maskCanvas.height);
+			maskVersion++;
 			paint();
 		};
 		img.src = url;
@@ -696,6 +729,7 @@
 		const u = unmoved(x / raw.width, y / raw.height);
 		const r = (brush * Math.max(maskCanvas.width, maskCanvas.height)) / 2;
 		stroke(u.x * maskCanvas.width, u.y * maskCanvas.height, r);
+		maskVersion++;
 	}
 
 	/** A point in source space, put back into the mask's own space. */
@@ -721,6 +755,7 @@
 		maskCanvas = null;
 		maskCtx = null;
 		maskLoaded = null;
+		maskVersion++;
 		// The track goes with the mask: keys moving an unpainted shape have nothing to move.
 		onChange(withTrack({ ...edit, mask: null }, "mask", []));
 	}
@@ -891,6 +926,16 @@
 		onChange({ ...edit, still: { ...still, plate: url } });
 	}
 
+	let paintRaf = 0;
+
+	function schedulePaint() {
+		if (paintRaf) return;
+		paintRaf = requestAnimationFrame(() => {
+			paintRaf = 0;
+			paint();
+		});
+	}
+
 	/** The frame on the preview, keyed and erased by the renderer's own shader. Drawn
 	 * at the canvas's on-screen pixels, so every pixel shown is one the key judged. */
 	function paint() {
@@ -909,8 +954,36 @@
 		);
 		if (canvas.width !== w) canvas.width = w;
 		if (canvas.height !== h) canvas.height = h;
-		const maskPx = maskPixels();
-		preview.setMask(maskPx, raw.width, raw.height);
+		const curFrom = live.mask ?? null;
+		const curTo = live.maskNext ?? null;
+		const curMix = live.maskMix ?? 0;
+		const maskDirty =
+			!maskUploaded ||
+			uploadedMaskVersion !== maskVersion ||
+			uploadedPainting !== painting ||
+			uploadedMaskFrom !== curFrom ||
+			uploadedMaskTo !== curTo ||
+			uploadedMaskMix !== curMix ||
+			uploadedMaskX !== maskXform.x ||
+			uploadedMaskY !== maskXform.y ||
+			uploadedMaskScale !== maskXform.scale ||
+			uploadedMaskW !== raw.width ||
+			uploadedMaskH !== raw.height;
+		if (maskDirty) {
+			const maskPx = maskPixels();
+			preview.setMask(maskPx, raw.width, raw.height);
+			maskUploaded = true;
+			uploadedMaskVersion = maskVersion;
+			uploadedPainting = painting;
+			uploadedMaskFrom = curFrom;
+			uploadedMaskTo = curTo;
+			uploadedMaskMix = curMix;
+			uploadedMaskX = maskXform.x;
+			uploadedMaskY = maskXform.y;
+			uploadedMaskScale = maskXform.scale;
+			uploadedMaskW = raw.width;
+			uploadedMaskH = raw.height;
+		}
 		if (plateUploaded !== plateVersion) {
 			preview.setPlate(plate?.px ?? null, plate?.w ?? 0, plate?.h ?? 0);
 			plateUploaded = plateVersion;
@@ -965,6 +1038,7 @@
 			ctx.drawImage(img, 0, 0);
 			const px = ctx.getImageData(0, 0, w, h);
 			sdfCache.set(url, { field: maskToSdf(px.data, w, h), w, h });
+			maskVersion++;
 			// The morph was showing the shape it was leaving until this landed.
 			if (ready && !playing) paint();
 		};
@@ -1059,6 +1133,7 @@
 		if (!morphed || !ctx || !maskCanvas) return;
 		ctx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
 		ctx.drawImage(morphed, 0, 0, maskCanvas.width, maskCanvas.height);
+		maskVersion++;
 	}
 
 	let maskScratch: HTMLCanvasElement | null = null;
@@ -1184,11 +1259,17 @@
 
 	// One handler for all three tools: only the selected one gets the drag.
 
+	/** Cached canvas rect during a drag so pointermove never forces layout. */
+	let dragRect: DOMRect | null = null;
+
 	/** Pointer position in raw-buffer pixels. */
-	function atEvent(e: PointerEvent): { x: number; y: number } | null {
+	function atEvent(
+		e: PointerEvent,
+		rectOverride?: DOMRect | null,
+	): { x: number; y: number } | null {
 		const canvas = canvasEl;
 		if (!canvas || !raw) return null;
-		const rect = canvas.getBoundingClientRect();
+		const rect = rectOverride ?? dragRect ?? canvas.getBoundingClientRect();
 		return {
 			x: ((e.clientX - rect.left) / rect.width) * raw.width,
 			y: ((e.clientY - rect.top) / rect.height) * raw.height,
@@ -1196,8 +1277,11 @@
 	}
 
 	/** Normalized, for the crop rectangle. */
-	function normAt(e: PointerEvent): { x: number; y: number } | null {
-		const p = atEvent(e);
+	function normAt(
+		e: PointerEvent,
+		rectOverride?: DOMRect | null,
+	): { x: number; y: number } | null {
+		const p = atEvent(e, rectOverride);
 		if (!p || !raw) return null;
 		return {
 			x: Math.min(Math.max(p.x / raw.width, 0), 1),
@@ -1234,14 +1318,21 @@
 
 	function onPreviewDown(e: PointerEvent) {
 		if (e.button !== 0) return;
-		const p = atEvent(e);
-		if (!p) return;
+		dragRect = canvasEl?.getBoundingClientRect() ?? null;
+		const p = atEvent(e, dragRect);
+		if (!p) {
+			dragRect = null;
+			return;
+		}
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 		gestureTime = currentTime;
 
 		if (tool === "motion") {
 			// Alt is the transient form of the Remove / Keep switch.
-			if (!still.plate || !startPlateStroke(keeping !== e.altKey)) return;
+			if (!still.plate || !startPlateStroke(keeping !== e.altKey)) {
+				dragRect = null;
+				return;
+			}
 			beforeEdit();
 			drag = { kind: "plate" };
 			plateStrokeTo(p.x, p.y);
@@ -1275,8 +1366,11 @@
 			if (e.altKey) restoring = held;
 			return;
 		}
-		const n = normAt(e);
-		if (!n) return;
+		const n = normAt(e, dragRect);
+		if (!n) {
+			dragRect = null;
+			return;
+		}
 		const started = startCropDrag(crop, n, cropTolerance());
 		drag = {
 			kind: "crop",
@@ -1287,7 +1381,7 @@
 
 	function onPreviewMove(e: PointerEvent) {
 		if (tool === "motion" && still.plate) {
-			const rect = canvasEl?.getBoundingClientRect();
+			const rect = dragRect ?? canvasEl?.getBoundingClientRect();
 			ring = rect
 				? {
 						x: e.clientX - rect.left,
@@ -1299,8 +1393,15 @@
 		if (!drag) {
 			// Nothing is being dragged, so the only job is to say what a press here would do.
 			if (tool === "crop") {
-				const n = normAt(e);
-				const edges = n && edgesAt(crop, n, cropTolerance());
+				const rect = canvasEl?.getBoundingClientRect() ?? null;
+				const n = normAt(e, rect);
+				const edges =
+					n &&
+					edgesAt(
+						crop,
+						n,
+						grabTolerance(crop, rect?.width ?? 0, rect?.height ?? 0),
+					);
 				cropCursor = edges
 					? cropCursorFor(edges)
 					: n && insideCrop(crop, n)
@@ -1317,14 +1418,14 @@
 				y: drag.from.y + (p.y / raw.height - drag.ay),
 				scale: drag.from.scale,
 			});
-			paint();
+			schedulePaint();
 			return;
 		}
 		if (drag.kind === "plate") {
 			const p = atEvent(e);
 			if (!p) return;
 			plateStrokeTo(p.x, p.y);
-			paint();
+			schedulePaint();
 			return;
 		}
 		if (drag.kind === "erase") {
@@ -1333,7 +1434,7 @@
 			const held = restoring;
 			if (e.altKey) restoring = !restoring;
 			strokeTo(p.x, p.y);
-			paint();
+			schedulePaint();
 			if (e.altKey) restoring = held;
 			return;
 		}
@@ -1359,6 +1460,11 @@
 	}
 
 	function endDrag() {
+		if (paintRaf) {
+			cancelAnimationFrame(paintRaf);
+			paintRaf = 0;
+			paint();
+		}
 		if (drag?.kind === "erase") {
 			commitMask();
 			painting = false;
@@ -1366,6 +1472,7 @@
 		}
 		if (drag?.kind === "plate") commitPlate();
 		drag = null;
+		dragRect = null;
 		gestureTime = null;
 	}
 
@@ -1487,6 +1594,7 @@
 		maskCanvas = null;
 		maskCtx = null;
 		maskLoaded = null;
+		maskVersion++;
 		selectedPoint = 0;
 		// Every track goes with it; speed and trim belong to the media, not a tool.
 		const { speed, span } = edit;

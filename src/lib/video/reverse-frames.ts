@@ -1,8 +1,9 @@
 import { sleep, type FrameQueue } from "./decode";
 
 /** Seconds of media each chunk holds: what one backward stretch decodes in a go. */
-const CHUNK_SEC = 0.5;
+const CHUNK_SEC = 1.5;
 const TURN_EPS = 0.002;
+const BITMAP_CONCURRENCY = 4;
 
 interface Chunk {
 	index: number;
@@ -112,8 +113,20 @@ export class ReverseFrames {
 		const queue = await this.#queue;
 		if (!queue) return;
 		const from = chunk.index * CHUNK_SEC;
-		const end = (chunk.index + 1) * CHUNK_SEC * 1e6;
-		queue.start(from);
+		const toSec = (chunk.index + 1) * CHUNK_SEC;
+		const end = toSec * 1e6;
+		queue.start(from, toSec);
+		const pending: Promise<{ timestamp: number; image: ImageBitmap } | null>[] =
+			[];
+		const drainOne = async () => {
+			const done = await pending.shift()!;
+			if (!done) return;
+			if (chunk.dropped || this.#disposed) {
+				done.image.close();
+				return;
+			}
+			chunk.frames.push(done);
+		};
 		while (!chunk.dropped && !this.#disposed) {
 			const frame = queue.takeHead();
 			if (!frame) {
@@ -127,14 +140,22 @@ export class ReverseFrames {
 				break;
 			}
 			const timestamp = frame.timestamp;
-			const image = await createImageBitmap(frame, this.#size(frame));
-			frame.close();
-			if (chunk.dropped) {
-				image.close();
-				break;
-			}
-			chunk.frames.push({ timestamp, image });
+			const opts = this.#size(frame);
+			pending.push(
+				createImageBitmap(frame, opts).then(
+					(image) => {
+						frame.close();
+						return { timestamp, image };
+					},
+					() => {
+						frame.close();
+						return null;
+					},
+				),
+			);
+			if (pending.length >= BITMAP_CONCURRENCY) await drainOne();
 		}
+		while (pending.length > 0) await drainOne();
 	}
 
 	#size(frame: VideoFrame): ImageBitmapOptions | undefined {

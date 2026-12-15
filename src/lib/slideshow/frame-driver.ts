@@ -181,6 +181,16 @@ export class SlideshowFrameDriver {
 	#advanceVideo(slide: SlideshowSlide, time: number): Promise<void> | null {
 		const sampler = this.#sources.getSampler(slide);
 		if (!sampler) return null;
+		if (!this.#waitForFrames && typeof sampler.takeSync === "function") {
+			const syncFrame = sampler.takeSync(time);
+			if (syncFrame !== "async") {
+				if (syncFrame) {
+					this.#getRenderer().updateSourceFrame(syncFrame);
+					syncFrame.close();
+				}
+				return null;
+			}
+		}
 		// The clip runs against the song, not its own appearances: a slide that
 		// comes back shows where the track has got to.
 		return sampler.at(time, this.#waitForFrames).then((frame) => {

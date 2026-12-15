@@ -83,27 +83,66 @@ export function barEdges(count: number): Float32Array {
 	return edges;
 }
 
+interface BarBinLayout {
+	i0: Int32Array;
+	i1: Int32Array;
+	frac: Float32Array;
+	kStart: Int32Array;
+	kEnd: Int32Array;
+	tiltDb: Float32Array;
+}
+
+const layoutCache = new Map<string, BarBinLayout>();
+const DB_SCALE = (SPECTRUM_MAX_DB - SPECTRUM_MIN_DB) / 255;
+
+function getBarBinLayout(
+	bars: number,
+	binCount: number,
+	sampleRate: number,
+): BarBinLayout {
+	const key = `${bars}:${binCount}:${sampleRate}`;
+	let layout = layoutCache.get(key);
+	if (layout) return layout;
+	const edges = barEdges(bars);
+	const binHz = sampleRate / 2 / binCount;
+	const last = binCount - 1;
+	const i0 = new Int32Array(bars);
+	const i1 = new Int32Array(bars);
+	const frac = new Float32Array(bars);
+	const kStart = new Int32Array(bars);
+	const kEnd = new Int32Array(bars);
+	const tiltDb = new Float32Array(bars);
+	for (let b = 0; b < bars; b++) {
+		const lo = edges[b];
+		const hi = edges[b + 1];
+		const centre = Math.sqrt(lo * hi);
+		const x = Math.min(centre / binHz, last);
+		const idx0 = Math.floor(x);
+		i0[b] = idx0;
+		i1[b] = Math.min(idx0 + 1, last);
+		frac[b] = x - idx0;
+		kStart[b] = Math.ceil(lo / binHz);
+		kEnd[b] = Math.min(Math.floor(hi / binHz), last);
+		tiltDb[b] = TILT_DB_PER_OCTAVE * Math.log2(centre / TILT_PIVOT);
+	}
+	layout = { i0, i1, frac, kStart, kEnd, tiltDb };
+	if (layoutCache.size >= 16) {
+		layoutCache.delete(layoutCache.keys().next().value!);
+	}
+	layoutCache.set(key, layout);
+	return layout;
+}
+
 /** Loudest bin in the band, or the value interpolated at its centre when the band is
  * narrower than a bin, in dB with the tilt applied. */
-function bandDb(
-	bins: Uint8Array,
-	binHz: number,
-	lo: number,
-	hi: number,
-): number {
-	const last = bins.length - 1;
-	const centre = Math.sqrt(lo * hi);
-	const x = Math.min(centre / binHz, last);
-	const i0 = Math.floor(x);
-	const t = x - i0;
-	let byte = bins[i0] * (1 - t) + bins[Math.min(i0 + 1, last)] * t;
-	const end = Math.min(Math.floor(hi / binHz), last);
-	for (let k = Math.ceil(lo / binHz); k <= end; k++) {
+function readBandDb(bins: Uint8Array, layout: BarBinLayout, b: number): number {
+	const t = layout.frac[b];
+	let byte = bins[layout.i0[b]] * (1 - t) + bins[layout.i1[b]] * t;
+	const end = layout.kEnd[b];
+	for (let k = layout.kStart[b]; k <= end; k++) {
 		if (bins[k] > byte) byte = bins[k];
 	}
-	const db =
-		SPECTRUM_MIN_DB + (byte / 255) * (SPECTRUM_MAX_DB - SPECTRUM_MIN_DB);
-	return db + TILT_DB_PER_OCTAVE * Math.log2(centre / TILT_PIVOT);
+	return SPECTRUM_MIN_DB + byte * DB_SCALE + layout.tiltDb[b];
 }
 
 function topOf(ceil: number, own: number): number {
@@ -123,12 +162,15 @@ function songTopsOf(profile: SongProfile, bars: number): Float32Array {
 	}
 	let tops = byCount.get(bars);
 	if (!tops) {
-		const edges = barEdges(bars);
-		const binHz = profile.sampleRate / 2 / profile.loud.length;
+		const layout = getBarBinLayout(
+			bars,
+			profile.loud.length,
+			profile.sampleRate,
+		);
 		tops = new Float32Array(bars);
 		let ceil = -Infinity;
 		for (let b = 0; b < bars; b++) {
-			tops[b] = bandDb(profile.loud, binHz, edges[b], edges[b + 1]);
+			tops[b] = readBandDb(profile.loud, layout, b);
 			if (tops[b] > ceil) ceil = tops[b];
 		}
 		for (let b = 0; b < bars; b++) tops[b] = topOf(ceil, tops[b]);
@@ -191,27 +233,35 @@ export function stepSpectrumBars(
 	target.fill(0);
 
 	if (bins && bins.length > 1 && sampleRate > 0) {
-		const edges = barEdges(bars);
-		const binHz = sampleRate / 2 / bins.length;
-		let loudest = -Infinity;
-		for (let b = 0; b < bars; b++) {
-			target[b] = bandDb(bins, binHz, edges[b], edges[b + 1]);
-			if (target[b] > loudest) loudest = target[b];
-		}
+		const layout = getBarBinLayout(bars, bins.length, sampleRate);
 		const profile = activeSongProfile();
 		const tops = profile ? songTopsOf(profile, bars) : null;
-		// Without a profile yet, the ceilings learn the song as it plays.
-		const tau = loudest > state.ceil ? CEIL_RISE_TAU : CEIL_FALL_TAU;
-		state.ceil += (loudest - state.ceil) * (1 - Math.exp(-step / tau));
-		const riseK = 1 - Math.exp(-step / CEIL_RISE_TAU);
-		const fallK = 1 - Math.exp(-step / CEIL_FALL_TAU);
-		for (let b = 0; b < bars; b++) {
-			const db = target[b];
-			const bc = state.bandCeil[b];
-			state.bandCeil[b] += (db - bc) * (db > bc ? riseK : fallK);
-			const top = tops ? tops[b] : topOf(state.ceil, state.bandCeil[b]);
-			const v = (db - (top - RANGE_DB)) / RANGE_DB;
-			target[b] = v < 0 ? 0 : v > 1 ? 1 : v;
+		if (tops) {
+			for (let b = 0; b < bars; b++) {
+				const db = readBandDb(bins, layout, b);
+				const v = (db - (tops[b] - RANGE_DB)) / RANGE_DB;
+				target[b] = v < 0 ? 0 : v > 1 ? 1 : v;
+			}
+		} else {
+			let loudest = -Infinity;
+			for (let b = 0; b < bars; b++) {
+				const db = readBandDb(bins, layout, b);
+				target[b] = db;
+				if (db > loudest) loudest = db;
+			}
+			// Without a profile yet, the ceilings learn the song as it plays.
+			const tau = loudest > state.ceil ? CEIL_RISE_TAU : CEIL_FALL_TAU;
+			state.ceil += (loudest - state.ceil) * (1 - Math.exp(-step / tau));
+			const riseK = 1 - Math.exp(-step / CEIL_RISE_TAU);
+			const fallK = 1 - Math.exp(-step / CEIL_FALL_TAU);
+			for (let b = 0; b < bars; b++) {
+				const db = target[b];
+				const bc = state.bandCeil[b];
+				state.bandCeil[b] += (db - bc) * (db > bc ? riseK : fallK);
+				const top = topOf(state.ceil, state.bandCeil[b]);
+				const v = (db - (top - RANGE_DB)) / RANGE_DB;
+				target[b] = v < 0 ? 0 : v > 1 ? 1 : v;
+			}
 		}
 	}
 

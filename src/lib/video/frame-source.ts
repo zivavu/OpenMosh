@@ -174,7 +174,7 @@ class WorkerFrameQueue implements FrameQueue {
 		return this.#received;
 	}
 
-	start(startTime: number) {
+	start(startTime: number, endTime?: number) {
 		if (this.#disposed) return;
 		// No credit for these: the worker resets the whole allowance on start.
 		for (const frame of this.#frames) frame.close();
@@ -183,7 +183,13 @@ class WorkerFrameQueue implements FrameQueue {
 		this.#started = true;
 		this.#done = false;
 		this.#head = startTime;
-		this.#post({ type: "start", id: this.#id, gen: this.#gen, startTime });
+		this.#post({
+			type: "start",
+			id: this.#id,
+			gen: this.#gen,
+			startTime,
+			...(endTime !== undefined ? { endTime } : {}),
+		});
 	}
 
 	takeDue(t: number): VideoFrame | null {

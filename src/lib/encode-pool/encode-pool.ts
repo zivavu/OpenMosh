@@ -31,9 +31,10 @@ export class EncoderPool {
 	private nextEmitIndex = 0;
 	private inFlight = 0;
 	private readonly maxInFlight: number;
+	private readonly maxPending: number;
 	private slotWaiters: (() => void)[] = [];
 	private failure: Error | null = null;
-	private failureWaiters: ((err: Error) => void)[] = [];
+	private failureWaiters = new Set<(err: Error) => void>();
 	private flushedCount = 0;
 	private flushWaiter: (() => void) | null = null;
 
@@ -46,9 +47,10 @@ export class EncoderPool {
 	}
 
 	constructor(private opts: EncoderPoolOptions) {
-		// One chunk per worker in flight keeps every worker fed; every submitted
-		// frame produces a packet independently, so this can never deadlock.
+		// One chunk per worker in flight keeps every worker fed; compressed packets
+		// waiting to reorder are tiny compared to raw VideoFrames, so they get a wider cap.
 		this.maxInFlight = opts.chunkSize * opts.workerCount;
+		this.maxPending = this.maxInFlight * 4;
 	}
 
 	/** Spawns and configures the workers. Throws if any worker rejects the config. */
@@ -100,7 +102,10 @@ export class EncoderPool {
 		durationS: number,
 	): Promise<void> {
 		this.throwIfFailed();
-		while (this.inFlight + this.pending.size >= this.maxInFlight) {
+		while (
+			this.inFlight >= this.maxInFlight ||
+			this.pending.size >= this.maxPending
+		) {
 			await this.waitUnlessFailed((resolve) => this.slotWaiters.push(resolve));
 			this.throwIfFailed();
 		}
@@ -201,7 +206,8 @@ export class EncoderPool {
 	private wakeSlotWaiters() {
 		while (
 			this.slotWaiters.length > 0 &&
-			this.inFlight + this.pending.size < this.maxInFlight
+			this.inFlight < this.maxInFlight &&
+			this.pending.size < this.maxPending
 		) {
 			this.slotWaiters.shift()?.();
 		}
@@ -222,9 +228,9 @@ export class EncoderPool {
 	 * wait leaves the failure list, which would otherwise grow by a frame each time. */
 	private waitUnlessFailed(register: (resolve: () => void) => void) {
 		return new Promise<void>((resolve, reject) => {
-			this.failureWaiters.push(reject);
+			this.failureWaiters.add(reject);
 			register(() => {
-				this.failureWaiters = this.failureWaiters.filter((r) => r !== reject);
+				this.failureWaiters.delete(reject);
 				resolve();
 			});
 		});
@@ -234,7 +240,7 @@ export class EncoderPool {
 		if (this.failure) return;
 		this.failure = err;
 		for (const reject of this.failureWaiters) reject(err);
-		this.failureWaiters = [];
+		this.failureWaiters.clear();
 		this.slotWaiters = [];
 	}
 

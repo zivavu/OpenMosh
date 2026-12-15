@@ -42,6 +42,8 @@ export async function probeSlideVideo(
 	};
 }
 
+let thumbCanvas: OffscreenCanvas | null = null;
+
 /** Cover-cropped square JPEG of a frame. */
 export async function drawThumb(
 	frame: VideoFrame,
@@ -53,8 +55,14 @@ export async function drawThumb(
 	const scale = Math.max(size / w, size / h);
 	const cropW = size / scale;
 	const cropH = size / scale;
-	const canvas = new OffscreenCanvas(size, size);
-	const ctx = canvas.getContext("2d")!;
+	if (
+		!thumbCanvas ||
+		thumbCanvas.width !== size ||
+		thumbCanvas.height !== size
+	) {
+		thumbCanvas = new OffscreenCanvas(size, size);
+	}
+	const ctx = thumbCanvas.getContext("2d")!;
 	ctx.drawImage(
 		frame,
 		(w - cropW) / 2,
@@ -66,7 +74,7 @@ export async function drawThumb(
 		size,
 		size,
 	);
-	return canvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+	return thumbCanvas.convertToBlob({ type: "image/jpeg", quality: 0.8 });
 }
 
 /** Forward jump past this many seconds is seeked, not decoded through. */
@@ -146,6 +154,47 @@ export class SlideVideoSampler {
 		this.position = 0;
 		this.#delivered = false;
 		if (this.#queue.started) this.#queue.start(0);
+	}
+
+	/** Synchronous preview fast-path: returns a due frame immediately without a
+	 * microtask hop (avoiding 1-frame latency on cuts), null when the current frame
+	 * is still valid, or "async" when the caller must fall back to `at()`. */
+	takeSync(
+		t: number,
+		lost = false,
+		bounce?: SamplerBounce,
+	): VideoFrame | null | "async" {
+		if (this.#disposed || this.duration <= 0 || this.#busy) return null;
+		if (bounce?.reverse || lost || !this.#queue.started) return "async";
+		const want = ((t % this.duration) + this.duration) % this.duration;
+		const delta = want - this.position;
+		if (delta < -BACK_EPS || delta > SEEK_AHEAD) return "async";
+		if (
+			this.#delivered &&
+			!this.#queue.done &&
+			this.#queue.size === 0 &&
+			want - this.#queue.head > MAX_DECODE_LAG
+		) {
+			return "async";
+		}
+		this.#reverseShown = null;
+		this.#parkedAt = null;
+		if (bounce && bounce.turnAt - want < TURN_LEAD) {
+			this.#reverseFrames().prefetch(bounce.turnAt);
+		}
+		this.position = want;
+		const due = this.#queue.takeDue(want);
+		if (due) {
+			this.#delivered = true;
+			return due;
+		}
+		if (this.#queue.size > 0) {
+			if (this.#delivered) return null;
+			this.#delivered = true;
+			return this.#queue.takeHead()!;
+		}
+		if (this.#queue.done || this.#delivered) return null;
+		return "async";
 	}
 
 	/** Move to absolute position `t` (wrapped into the clip) and return the frame due

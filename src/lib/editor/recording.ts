@@ -264,9 +264,15 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 	};
 
 	// Single mode's video: one sample per recorder frame, uploaded as it lands.
+	let lastSampleTs = Number.NaN;
 	const decodeBeforeRender = async () => {
 		const sample = (await videoFrames!.next()).value;
 		if (!sample) return;
+		if (sample.timestamp === lastSampleTs) {
+			sample.close();
+			return;
+		}
+		lastSampleTs = sample.timestamp;
 		const frame = await uprightFrame(sample);
 		renderer.updateSourceFrame(frame);
 		frame.close();
@@ -315,7 +321,9 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 	let exportLayers: Awaited<ReturnType<typeof createMediaExportLayers>> | null =
 		null;
 
-	const sequenceBeforeRender = async (_frameIndex: number, time: number) => {
+	const fxLaneById = new Map((sequence?.fxLanes ?? []).map((l) => [l.id, l]));
+
+	const sequenceBeforeRender = (_frameIndex: number, time: number) => {
 		const t = seqTimeAt(time);
 		// The base is black; the layers are the picture.
 		const fxLayers = fxSource?.(t) ?? [];
@@ -323,7 +331,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 		audioGroupsRef.current =
 			fxLayers.length > 0
 				? fxLayers.map((layer) => {
-						const lane = sequence!.fxLanes!.find((l) => l.id === layer.laneId);
+						const lane = fxLaneById.get(layer.laneId);
 						return {
 							scope: layer.laneId,
 							effects: layer.effects,
@@ -339,6 +347,33 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 			mediaLayers: ResolvedMediaLayer[],
 		) => renderer.render([], time, textLayers, fxLayers, mediaLayers);
 	};
+
+	const chainNeedsAudio = (list: readonly EffectInstance[]) => {
+		for (const e of list) {
+			if (e.enabled && e.defId === "audio-bars") return true;
+			if (e.volumeLinks) {
+				for (const _ in e.volumeLinks) return true;
+			}
+		}
+		return false;
+	};
+	const clipNeedsAudio = (c: { mode?: string; effects: EffectInstance[] }) =>
+		c.mode === "interval" || chainNeedsAudio(c.effects);
+	const needsAudioAnalysis =
+		chainNeedsAudio(effects) ||
+		(sequence?.fxLanes ?? []).some(
+			(l) => l.enabled && l.clips.some(clipNeedsAudio),
+		) ||
+		(mediaTimeline?.enabled
+			? mediaTimeline.lanes.some(
+					(l) => l.enabled && l.clips.some(clipNeedsAudio),
+				)
+			: false) ||
+		(textTimeline?.enabled
+			? textTimeline.lanes.some(
+					(l) => l.enabled && l.clips.some(clipNeedsAudio),
+				)
+			: false);
 
 	// A file gets every frame of a live generator, in full.
 	const { generatorQuality, capGeneratorRate } = renderer;
@@ -405,6 +440,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 			textTimeScale,
 			bpm,
 			beatOffset,
+			needsAudioAnalysis,
 			cycleClock: { ...cycleClock() },
 			effects: effects.map((e): EffectInstance => ({
 				...e,

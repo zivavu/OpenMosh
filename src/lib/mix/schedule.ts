@@ -46,16 +46,23 @@ export function scheduleMix(
 		const node = ctx.createBufferSource();
 		node.buffer = buffer;
 		node.playbackRate.value = seg.rate;
-		const fade = ctx.createGain();
-		const envelope = segmentEnvelope({ ...seg, gain: 1 });
-		fade.gain.setValueAtTime(envelope[0]?.gain ?? 1, when(seg.start));
-		for (const point of envelope.slice(1)) {
-			fade.gain.linearRampToValueAtTime(point.gain, when(point.t));
-		}
 		const trim = ctx.createGain();
 		trim.gain.value = seg.gain;
-		node.connect(fade);
-		fade.connect(trim);
+		if (seg.fade.fadeIn > 0 || seg.fade.fadeOut > 0) {
+			const fade = ctx.createGain();
+			const envelope = segmentEnvelope({ ...seg, gain: 1 });
+			fade.gain.setValueAtTime(envelope[0]?.gain ?? 1, when(seg.start));
+			for (let i = 1; i < envelope.length; i++) {
+				fade.gain.linearRampToValueAtTime(
+					envelope[i].gain,
+					when(envelope[i].t),
+				);
+			}
+			node.connect(fade);
+			fade.connect(trim);
+		} else {
+			node.connect(trim);
+		}
 		if (heard) trim.connect(buses.mix!);
 		if (drives) trim.connect(buses.drive!);
 		node.start(when(seg.start), offset, (seg.end - seg.start) * seg.rate);
@@ -70,13 +77,16 @@ const reversed = new WeakMap<AudioBuffer, AudioBuffer>();
 function reversedBuffer(buffer: AudioBuffer): AudioBuffer {
 	const held = reversed.get(buffer);
 	if (held) return held;
+	const len = buffer.length;
 	const out = new AudioBuffer({
 		numberOfChannels: buffer.numberOfChannels,
-		length: buffer.length,
+		length: len,
 		sampleRate: buffer.sampleRate,
 	});
 	for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-		out.copyToChannel(buffer.getChannelData(ch).slice().reverse(), ch);
+		const src = buffer.getChannelData(ch);
+		const dst = out.getChannelData(ch);
+		for (let i = 0, j = len - 1; i < len; i++, j--) dst[i] = src[j];
 	}
 	reversed.set(buffer, out);
 	return out;

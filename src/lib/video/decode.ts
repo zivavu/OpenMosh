@@ -108,8 +108,8 @@ export interface FrameQueue {
 	readonly head: number;
 	/** Frames landed since creation, for a decode rate. */
 	readonly received: number;
-	/** (Re)start decoding from `startTime`, dropping anything queued. */
-	start(startTime: number): void;
+	/** (Re)start decoding from `startTime` (optionally stopping at `endTime`), dropping anything queued. */
+	start(startTime: number, endTime?: number): void;
 	/** Newest frame due at `t`; older due frames are dropped so a lagging consumer
 	 * catches up. */
 	takeDue(t: number): VideoFrame | null;
@@ -136,6 +136,7 @@ export class SampleQueue implements FrameQueue {
 	/** Resolver for a pump parked on a full queue; null when it isn't parked. */
 	#room: (() => void) | null = null;
 	#waiters: (() => void)[] = [];
+	#iter: AsyncGenerator<unknown, void, unknown> | null = null;
 
 	constructor(sink: VideoSampleSink, depth = QUEUE_DEPTH) {
 		this.#sink = sink;
@@ -162,10 +163,11 @@ export class SampleQueue implements FrameQueue {
 		return this.#received;
 	}
 
-	start(startTime: number) {
+	start(startTime: number, endTime?: number) {
+		this.#stopIter();
 		this.#clear();
 		this.#started = true;
-		void this.#pump(startTime);
+		void this.#pump(startTime, endTime);
 	}
 
 	takeDue(t: number): VideoFrame | null {
@@ -205,8 +207,16 @@ export class SampleQueue implements FrameQueue {
 	dispose() {
 		this.#disposed = true;
 		this.#genId++;
+		this.#stopIter();
 		this.#clear();
 		this.#notify();
+	}
+
+	#stopIter() {
+		const iter = this.#iter;
+		if (!iter) return;
+		this.#iter = null;
+		void iter.return().catch(() => {});
 	}
 
 	#notify() {
@@ -230,12 +240,14 @@ export class SampleQueue implements FrameQueue {
 		resume();
 	}
 
-	async #pump(startTime: number) {
+	async #pump(startTime: number, endTime?: number) {
 		const id = ++this.#genId;
 		this.#done = false;
 		this.#head = startTime;
+		const iter = this.#sink.samples(startTime, endTime);
+		this.#iter = iter;
 		try {
-			for await (const sample of this.#sink.samples(startTime)) {
+			for await (const sample of iter) {
 				while (
 					id === this.#genId &&
 					!this.#disposed &&
@@ -269,6 +281,8 @@ export class SampleQueue implements FrameQueue {
 				this.#done = true;
 				this.#notify();
 			}
+		} finally {
+			if (this.#iter === iter) this.#iter = null;
 		}
 	}
 }
@@ -284,6 +298,7 @@ export async function decodeAudioTrackToBuffer(
 	// Rate/channels come from the first decoded chunk, not container metadata: mediabunny
 	// reads HE-AAC's rate as half the real output (SBR) and 1 channel (PS).
 	let out: AudioBuffer | null = null;
+	let outChannels: Float32Array[] | null = null;
 	let sampleRate = 0;
 	let channels = 0;
 	let length = 0;
@@ -296,6 +311,9 @@ export async function decodeAudioTrackToBuffer(
 			if (!sampleRate || !channels) return null;
 			length = Math.ceil(duration * sampleRate);
 			out = new AudioBuffer({ numberOfChannels: channels, length, sampleRate });
+			outChannels = Array.from({ length: channels }, (_, ch) =>
+				out!.getChannelData(ch),
+			);
 		}
 		const offset = Math.round(timestamp * sampleRate);
 		if (offset >= length) break;
@@ -304,9 +322,8 @@ export async function decodeAudioTrackToBuffer(
 			const src = buffer.getChannelData(
 				Math.min(ch, buffer.numberOfChannels - 1),
 			);
-			out.copyToChannel(
+			outChannels![ch].set(
 				src.length > room ? src.subarray(0, room) : src,
-				ch,
 				offset,
 			);
 		}
