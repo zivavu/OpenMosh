@@ -716,10 +716,11 @@
 								{@const waiting = keyOutside && keyed}
 								{@const resettable =
 									!keyed && !linked && !cycle && +shown !== param.defaultValue}
+								{@const canKey = keyTime !== null}
 								<div
 									class="param-range-wrap"
 									title={waiting ? KEY_OUTSIDE_HINT : undefined}
-									data-key-state={keyTime === null
+									data-key-state={!canKey
 										? undefined
 										: keyState({
 												keyed,
@@ -727,8 +728,8 @@
 													!keyed || !seen
 														? false
 														: keyLink
-															? !!keyNear(keyLink.keys, keyTime)
-															: !!keyAtTime(effect, param.key, keyTime),
+															? !!keyNear(keyLink.keys, keyTime!)
+															: !!keyAtTime(effect, param.key, keyTime!),
 												grouped: !!keyLink,
 												recording: recordingKey === param.key,
 											})}
@@ -763,7 +764,7 @@
 									>
 										<RotateCcw size={10} />
 									</button>
-									{#if keyTime !== null && onKeyToggle && !linked && !cycle}
+									{#if canKey && onKeyToggle && !linked && !cycle}
 										{@const keys = keyLink?.keys ?? effect.keys?.[param.key]}
 										<KeyDiamond
 											label={param.label}
@@ -771,21 +772,21 @@
 											here={!keyed || !seen
 												? false
 												: keyLink
-													? !!keyNear(keyLink.keys, keyAt ?? keyTime)
-													: !!keyAtTime(effect, param.key, keyAt ?? keyTime)}
+													? !!keyNear(keyLink.keys, keyAt ?? keyTime!)
+													: !!keyAtTime(effect, param.key, keyAt ?? keyTime!)}
 											startHint={KEY_START_HINT}
 											blocked={keyOutside ? KEY_OUTSIDE_HINT : null}
 											onToggle={(clear) => onKeyToggle(param.key, clear)}
 											prev={keyed &&
 											seen &&
 											onKeySeek &&
-											adjacentKeyTime(keys, keyTime, -1) !== null
+											adjacentKeyTime(keys, keyTime!, -1) !== null
 												? () => onKeySeek(param.key, -1)
 												: null}
 											next={keyed &&
 											seen &&
 											onKeySeek &&
-											adjacentKeyTime(keys, keyTime, 1) !== null
+											adjacentKeyTime(keys, keyTime!, 1) !== null
 												? () => onKeySeek(param.key, 1)
 												: null}
 											group={keyLink

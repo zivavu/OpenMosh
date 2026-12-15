@@ -1111,6 +1111,8 @@
 	}
 
 	.tl-clock {
+		display: inline-block;
+		min-width: 4.5rem;
 		padding: 0 0.2rem;
 		color: var(--text-2);
 		font-size: 0.72rem;
@@ -1118,6 +1120,7 @@
 		font-family: var(--font-mono);
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
+		contain: layout style;
 	}
 
 	.tl-clock-ms {

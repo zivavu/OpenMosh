@@ -1,47 +1,56 @@
 import { loadInitialEffects, type EffectInstance } from "../effects";
+import { plainCopy } from "../plain-copy.svelte";
 import { NO_EDIT, nextEditSeq } from "./edit-clock";
 
 export function createEffectHistory(
 	initial: EffectInstance[] = loadInitialEffects(),
 ) {
-	let history = $state<EffectInstance[][]>([$state.snapshot(initial)]);
+	let history = $state.raw<EffectInstance[][]>([plainCopy(initial)]);
 	// Edit-clock stamp per entry; see createSnapshotHistory for the same
 	// bookkeeping and why Ctrl+Z needs it.
-	let seqs = $state<number[]>([NO_EDIT]);
+	let seqs = $state.raw<number[]>([NO_EDIT]);
 	let historyIndex = $state(0);
 	const canUndo = $derived(historyIndex > 0);
 	const canRedo = $derived(historyIndex < history.length - 1);
 
 	function push(effects: EffectInstance[]) {
-		history.length = historyIndex + 1;
-		seqs.length = historyIndex + 1;
-		history.push($state.snapshot(effects));
-		seqs.push(nextEditSeq());
+		const nextHistory = history.slice(0, historyIndex + 1);
+		nextHistory.push(plainCopy(effects));
+		history = nextHistory;
+		const nextSeqs = seqs.slice(0, historyIndex + 1);
+		nextSeqs.push(nextEditSeq());
+		seqs = nextSeqs;
 		historyIndex = history.length - 1;
 	}
 
 	function undo(): EffectInstance[] | null {
 		if (!canUndo) return null;
 		// The entry left behind is now the newest thing to redo.
-		seqs[historyIndex] = nextEditSeq();
+		const nextSeqs = seqs.slice();
+		nextSeqs[historyIndex] = nextEditSeq();
+		seqs = nextSeqs;
 		historyIndex--;
-		return $state.snapshot(history[historyIndex]) as EffectInstance[];
+		return plainCopy(history[historyIndex]);
 	}
 
 	function redo(): EffectInstance[] | null {
 		if (!canRedo) return null;
 		historyIndex++;
-		seqs[historyIndex] = nextEditSeq();
-		return $state.snapshot(history[historyIndex]) as EffectInstance[];
+		const nextSeqs = seqs.slice();
+		nextSeqs[historyIndex] = nextEditSeq();
+		seqs = nextSeqs;
+		return plainCopy(history[historyIndex]);
 	}
 
 	/** Overwrite the current entry in place, keeping its spot on the edit clock. */
 	function replace(effects: EffectInstance[]) {
-		history[historyIndex] = $state.snapshot(effects);
+		const nextHistory = history.slice();
+		nextHistory[historyIndex] = plainCopy(effects);
+		history = nextHistory;
 	}
 
 	function reset(effects: EffectInstance[]) {
-		history = [$state.snapshot(effects)];
+		history = [plainCopy(effects)];
 		seqs = [NO_EDIT];
 		historyIndex = 0;
 	}

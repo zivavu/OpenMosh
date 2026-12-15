@@ -179,6 +179,9 @@
 		writeJson(DISMISSED_NOTES_KEY, dismissedNotes);
 	}
 
+	/** Whether keyframes are active on this chain; stable across playback frames. */
+	let canKey = $derived(keyTime !== null);
+
 	/** Where a key set now lands: the playhead, or the grid line nearest it. */
 	let keyAt = $derived(
 		keyTime === null ? null : (snapKeyTime?.(keyTime) ?? keyTime),
@@ -1310,7 +1313,7 @@
 						: null}
 					onKeyToggle={(key, clear) => keyToggle(i, key, clear)}
 					{groups}
-					onGroup={keyTime !== null
+					onGroup={canKey
 						? (key, group) => groupChange(i, key, group)
 						: undefined}
 					onGroupRange={(key, range) => groupRange(i, key, range)}

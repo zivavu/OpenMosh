@@ -1,4 +1,5 @@
-import { FREQ_PRESETS, getDefinition, type EffectInstance } from "../effects";
+import { FREQ_PRESETS, type EffectInstance } from "../effects";
+import { getRangeParam } from "../effects/hydrate";
 import { sampledFrom } from "../effects/param-keys";
 import {
 	autoRangeLevel,
@@ -141,13 +142,12 @@ export function applyVolumeLinksToEffects(
 	for (const effect of effects) {
 		const links = effect.volumeLinks;
 		if (!links) continue;
-		const def = getDefinition(effect.defId);
-		if (!def) continue;
 		const source = sampledFrom(effect);
-		for (const param of def.params) {
-			if (param.type !== "range") continue;
-			const link = links[param.key];
+		for (const key in links) {
+			const link = links[key];
 			if (!link) continue;
+			const param = getRangeParam(effect.defId, key);
+			if (!param) continue;
 			let level = levelForBand(
 				link.freqMin ?? FREQ_PRESETS.full.min,
 				link.freqMax ?? FREQ_PRESETS.full.max,
@@ -162,8 +162,8 @@ export function applyVolumeLinksToEffects(
 				value = Math.round((value - pMin) / step) * step + pMin;
 				value = Math.max(pMin, Math.min(pMax, value));
 			}
-			effect.values[param.key] = value;
-			if (source) source.values[param.key] = value;
+			effect.values[key] = value;
+			if (source) source.values[key] = value;
 		}
 	}
 }

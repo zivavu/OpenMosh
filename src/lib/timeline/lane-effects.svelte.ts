@@ -3,7 +3,6 @@
  * written back on every edit. Both clip panels need the same mirror. */
 
 import { untrack } from "svelte";
-import { plainCopy } from "../plain-copy.svelte";
 import {
 	setVolumeLink,
 	type EffectInstance,
@@ -66,9 +65,9 @@ export class LaneEffects<L extends EffectLane> {
 	commit(): void {
 		const lane = this.#getLane();
 		if (!lane) return;
-		const effects = plainCopy(this.#effects);
-		this.#loadedFrom = effects;
+		const effects = [...this.#effects];
 		this.#onLaneChange({ ...lane, effects });
+		this.#loadedFrom = untrack(() => this.#getLane()?.effects ?? effects);
 	}
 
 	/** Link one of the chain's params to the music, so a layer's own effects follow the

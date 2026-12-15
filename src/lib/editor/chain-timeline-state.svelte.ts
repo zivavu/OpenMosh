@@ -2,6 +2,7 @@
  * selection, its undo stack and its clip moshes. Text and media lanes are two of these. */
 
 import type { Preset } from "../effects";
+import { plainCopy } from "../plain-copy.svelte";
 import {
 	createSnapshotHistory,
 	type SnapshotHistory,
@@ -163,9 +164,7 @@ export class ChainTimelineState<
 		const clip = this.selectedClip;
 		// Only a multi-selection replays the edit, so only it needs the clip as it was.
 		this.#editBase =
-			clip && this.#otherSelected(clip.id).length > 0
-				? ($state.snapshot(clip) as C)
-				: null;
+			clip && this.selectedClipIds.length > 1 ? plainCopy(clip) : null;
 		this.pushHistory(coalesceKey);
 	};
 
@@ -174,9 +173,17 @@ export class ChainTimelineState<
 	updateClip = (next: C) => {
 		const base = this.#editBase;
 		this.#editBase = null;
+		if (this.selectedClipIds.length <= 1 && !base) {
+			this.timeline = this.#ops.replaceClip(this.timeline, next);
+			return;
+		}
 		const before =
 			base?.id === next.id ? base : this.#ops.findClip(this.timeline, next.id);
-		const others = $state.snapshot(this.#otherSelected(next.id)) as C[];
+		const others = plainCopy(this.#otherSelected(next.id));
+		if (others.length === 0) {
+			this.timeline = this.#ops.replaceClip(this.timeline, next);
+			return;
+		}
 		const chained = fanOutEdit(before, next, others);
 		const fanned = before
 			? (chained.length > 0 ? chained : others).map((c) =>
@@ -206,7 +213,7 @@ export class ChainTimelineState<
 			selected.length > 1
 				? this.timeline.lanes.find((l) => l.id === next.id)
 				: undefined;
-		const snapshot = before ? ($state.snapshot(before) as L) : null;
+		const snapshot = before ? plainCopy(before) : null;
 		this.timeline = {
 			...this.timeline,
 			lanes: this.timeline.lanes.map((l) => {

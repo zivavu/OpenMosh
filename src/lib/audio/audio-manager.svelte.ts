@@ -53,7 +53,6 @@ export class AudioManager {
 	normalizeGainNode = $state<GainNode | null>(null);
 	mediaSource = $state<MediaElementAudioSourceNode | null>(null);
 
-	volumeLevel = $state(0);
 	frequencyData = $state<Uint8Array | null>(null);
 	audioSampleRate = $state(0);
 	audioFrequencyBinCount = $state(0);
@@ -106,7 +105,6 @@ export class AudioManager {
 				// Source-agnostic pause check (works for <audio> and <video> sources).
 				isPaused: () => !!this.mediaSource?.mediaElement.paused,
 				getLinkGroups: this.#getLinkGroups,
-				onLevel: (level) => (this.volumeLevel = level),
 			});
 		});
 	}
@@ -150,7 +148,6 @@ export class AudioManager {
 		this.audioSampleRate = 0;
 		this.audioFrequencyBinCount = 0;
 		this.audioContext = null;
-		this.volumeLevel = 0;
 	}
 
 	onAudioLoadedMetadata() {

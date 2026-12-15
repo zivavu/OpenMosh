@@ -134,10 +134,18 @@
 		return selectedClipOn(lane) ?? clipAt(lane, playhead);
 	}
 
+	let keyedLaneIds = $derived.by(() => {
+		const set = new Set<string>();
+		for (const l of timeline.lanes) {
+			if (l.clips.some((c) => chainHasKeys(c.effects))) set.add(l.id);
+		}
+		return set;
+	});
+
 	function keyedRowClip(lane: TextLane) {
+		if (!keyedLaneIds.has(lane.id)) return undefined;
 		const picked = selectedClipOn(lane);
 		if (picked) return chainHasKeys(picked.effects) ? picked : undefined;
-		if (!lane.clips.some((c) => chainHasKeys(c.effects))) return undefined;
 		return clipAt(lane, playhead);
 	}
 

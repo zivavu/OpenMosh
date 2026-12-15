@@ -36,6 +36,8 @@ export interface TimelinePersistenceHost {
 	storeKey(): string | null;
 	/** What to save, read deep; null while there's nothing to save yet. */
 	entry(): SeqEntry | null;
+	/** Optional deep reactive read so scheduling does not clone the whole project. */
+	track?(): boolean;
 	playing(): boolean;
 	/** The opened file's pool id, which a legacy entry's base media becomes. */
 	baseSourceId(): string;
@@ -113,13 +115,13 @@ export class TimelinePersistence {
 			this.#pending = true;
 			return;
 		}
-		const entry = host.entry();
+		const ready = host.track ? host.track() : !!host.entry();
 		if (this.#resuming) {
 			this.#resuming = false;
 			return;
 		}
 		const key = host.storeKey();
-		if (!key || key !== this.loadedKey || !entry) return;
+		if (!key || key !== this.loadedKey || !ready) return;
 		if (this.#held.has(key)) return;
 		untrack(() => host.saves.schedule("timeline"));
 		this.#pending = true;
