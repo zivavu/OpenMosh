@@ -7,6 +7,11 @@ const FOCUSABLE =
 /** Open dialogs, innermost last; only the innermost traps Tab. */
 const stack: HTMLElement[] = [];
 
+/** Whether this dialog is the innermost open one. */
+export function isTopModal(node: HTMLElement | undefined): boolean {
+	return !!node && stack.at(-1) === node;
+}
+
 function onKeydown(e: KeyboardEvent) {
 	const node = stack.at(-1);
 	if (e.key !== "Tab" || !node) return;
