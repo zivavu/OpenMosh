@@ -1,4 +1,4 @@
-import { renderPng } from "./render";
+import { renderPng, renderSpec } from "./render";
 import type { GeneratedSpec } from "./types";
 
 export interface RenderRequest {
@@ -6,6 +6,8 @@ export interface RenderRequest {
 	spec: GeneratedSpec;
 	width: number;
 	height: number;
+	/** Present for throwaway re-renders (e.g. size-sync); absent embeds the spec in PNG. */
+	type?: "image/png" | "image/jpeg";
 }
 
 export type RenderResponse =
@@ -15,9 +17,12 @@ const post = (msg: RenderResponse) =>
 	(self as unknown as Worker).postMessage(msg);
 
 self.onmessage = async (e: MessageEvent<RenderRequest>) => {
-	const { id, spec, width, height } = e.data;
+	const { id, spec, width, height, type } = e.data;
 	try {
-		post({ id, blob: await renderPng(spec, width, height) });
+		const blob = type
+			? await renderSpec(spec, width, height, type)
+			: await renderPng(spec, width, height);
+		post({ id, blob });
 	} catch (err) {
 		post({ id, error: String(err) });
 	}

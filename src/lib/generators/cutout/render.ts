@@ -6,7 +6,6 @@ import {
 	loc,
 	program,
 	setInks,
-	texture,
 } from "../gpu";
 import { makeNoise } from "../noise";
 import { CUTOUT_SCENES, type CutoutSpec } from "./spec";
@@ -90,6 +89,56 @@ void main(){
 }`;
 
 const LUT_SIZE = 1024;
+const lutCache = new WeakMap<
+	WebGL2RenderingContext,
+	{ tex: WebGLTexture; rows: number; buf: Float32Array }
+>();
+
+function uploadCutoutLut(
+	gl: WebGL2RenderingContext,
+	rows: number,
+	data: Float32Array,
+): WebGLTexture {
+	let entry = lutCache.get(gl);
+	if (!entry) {
+		const tex = gl.createTexture()!;
+		gl.bindTexture(gl.TEXTURE_2D, tex);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+		entry = { tex, rows: 0, buf: data };
+		lutCache.set(gl, entry);
+	} else {
+		gl.bindTexture(gl.TEXTURE_2D, entry.tex);
+	}
+	if (entry.rows === rows) {
+		gl.texSubImage2D(
+			gl.TEXTURE_2D,
+			0,
+			0,
+			0,
+			LUT_SIZE,
+			rows,
+			gl.RED,
+			gl.FLOAT,
+			data,
+		);
+	} else {
+		gl.texImage2D(
+			gl.TEXTURE_2D,
+			0,
+			gl.R16F,
+			LUT_SIZE,
+			rows,
+			0,
+			gl.RED,
+			gl.FLOAT,
+			data,
+		);
+		entry.rows = rows;
+	}
+	return entry.tex;
+}
 
 /** Draws into the bound framebuffer at w×h. Every rng draw is part of the
  * saved format: reorder one and old images re-render differently. */
@@ -126,14 +175,20 @@ export function drawCutout(
 
 	// One row per layer (per layer and island for islands), along x or angle.
 	const rows = scene === 2 ? L * 5 : L;
-	const table = new Float32Array(LUT_SIZE * rows * 4);
+	const cached = lutCache.get(gl);
+	const needed = LUT_SIZE * rows;
+	const table =
+		cached && cached.buf.length >= needed
+			? cached.buf.subarray(0, needed)
+			: new Float32Array(needed);
+	if (cached && cached.buf.length < needed) cached.buf = table;
+	table.fill(0);
 	const noise = makeNoise(rng);
 	for (let i = 1; i < L; i++)
 		for (let k = 0; k < LUT_SIZE; k++) {
 			const t = (k + 0.5) / LUT_SIZE;
 			const a = t * Math.PI * 2 - Math.PI;
-			const put = (row: number, v: number) =>
-				(table[(row * LUT_SIZE + k) * 4] = v);
+			const put = (row: number, v: number) => (table[row * LUT_SIZE + k] = v);
 			if (scene === 0) {
 				const freq = (1.2 + i * 0.25) / u;
 				const x = t * w;
@@ -155,10 +210,7 @@ export function drawCutout(
 	const prog = program(gl, FULLSCREEN_VS, FS);
 	gl.useProgram(prog);
 	gl.activeTexture(gl.TEXTURE0);
-	const lut = texture(gl, LUT_SIZE, rows, gl.RGBA16F, {
-		data: table,
-		filter: gl.LINEAR,
-	});
+	uploadCutoutLut(gl, rows, table);
 	const polar = scene === 1 || scene === 2;
 	gl.texParameteri(
 		gl.TEXTURE_2D,
@@ -188,5 +240,4 @@ export function drawCutout(
 	gl.uniform1f(loc(gl, prog, "uClear"), spec.transparent ? 1 : 0);
 	setInks(gl, prog, spec.colors);
 	fullscreen(gl);
-	gl.deleteTexture(lut);
 }

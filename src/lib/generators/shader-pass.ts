@@ -17,6 +17,8 @@ const MAX_HI = 6144;
 /** Texels per vortex cell in a live scatter's baked field: plenty for a field that
  * smooth, read back bilinearly. */
 const VEL_DENSITY = 16;
+/** Higher density for stills so baked scatter matches exact evaluation cleanly. */
+const STILL_VEL_DENSITY = 24;
 /** Room baked past what a frame needs, so a drifting view reuses one bake a while. */
 const VEL_SLACK = 0.25;
 const VEL_MAX_SIDE = 1024;
@@ -126,6 +128,7 @@ export class ShaderSpecPass {
 	/** What the baked field holds, so a frame inside it reuses it. */
 	#velHeld: {
 		seed: number;
+		density: number;
 		origin: [number, number];
 		span: [number, number];
 	} | null = null;
@@ -168,10 +171,15 @@ export class ShaderSpecPass {
 		const hh = Math.max(1, Math.round(h * ss));
 		const direct = hw === w && hh === h;
 		gl.disable(gl.BLEND);
-		// A live scatter walks a field baked once for the frame; a still sums it exactly.
+		// Bake the vortex field for both live layers and stills (stills at higher density).
 		const baked =
-			motion && spec.gen === "gradient" && spec.mode === 1
-				? this.#bakeVelocity(spec, w, h)
+			spec.gen === "gradient" && spec.mode === 1
+				? this.#bakeVelocity(
+						spec,
+						w,
+						h,
+						motion ? VEL_DENSITY : STILL_VEL_DENSITY,
+					)
 				: null;
 
 		const hi = direct ? null : this.#ensureHi(hw, hh);
@@ -286,6 +294,7 @@ export class ShaderSpecPass {
 		spec: GradientSpec,
 		w: number,
 		h: number,
+		density = VEL_DENSITY,
 	): { origin: [number, number]; span: [number, number] } | null {
 		if (!this.#canBake) return null;
 		const gl = this.#gl;
@@ -312,6 +321,7 @@ export class ShaderSpecPass {
 		if (
 			held &&
 			held.seed === spec.seed &&
+			held.density >= density &&
 			need.x0 >= held.origin[0] &&
 			need.y0 >= held.origin[1] &&
 			need.x1 <= held.origin[0] + held.span[0] &&
@@ -327,7 +337,7 @@ export class ShaderSpecPass {
 			need.y1 - need.y0 + 2 * padY,
 		];
 		const side = (n: number) =>
-			Math.max(8, Math.min(VEL_MAX_SIDE, Math.ceil(n * VEL_DENSITY)));
+			Math.max(8, Math.min(VEL_MAX_SIDE, Math.ceil(n * density)));
 		this.#velHeld = null;
 		if (!this.#ensureVel(side(span[0]), side(span[1]))) return null;
 		const { prog, u } = this.#velProg;
@@ -339,7 +349,7 @@ export class ShaderSpecPass {
 		gl.uniform2fv(u.uSpan, span);
 		gl.uniform2f(u.uSize, this.#velW, this.#velH);
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
-		this.#velHeld = { seed: spec.seed, origin, span };
+		this.#velHeld = { seed: spec.seed, density, origin, span };
 		return this.#velHeld;
 	}
 

@@ -151,6 +151,35 @@ const MAKERS: Record<AttractorSystem, (rng: Rand) => System> = {
 const SAMPLES = 4000;
 const GRID = 48;
 
+function quickselect(
+	arr: Float64Array,
+	k: number,
+	left = 0,
+	right = arr.length - 1,
+): number {
+	while (right > left) {
+		const mid = (left + right) >> 1;
+		const pivot = arr[mid];
+		let i = left;
+		let j = right;
+		while (i <= j) {
+			while (arr[i] < pivot) i++;
+			while (arr[j] > pivot) j--;
+			if (i <= j) {
+				const tmp = arr[i];
+				arr[i] = arr[j];
+				arr[j] = tmp;
+				i++;
+				j--;
+			}
+		}
+		if (k <= j) right = j;
+		else if (k >= i) left = i;
+		else return arr[k];
+	}
+	return arr[k];
+}
+
 /**
  * Try up to 60 coefficient sets on a short orbit and keep the one covering the
  * most of a 48×48 grid; most random sets collapse to a point or a loop.
@@ -163,6 +192,11 @@ export function searchSystem(
 	const o = new Float64Array(2);
 	const xs = new Float64Array(SAMPLES);
 	const ys = new Float64Array(SAMPLES);
+	const sx = new Float64Array(SAMPLES);
+	const sy = new Float64Array(SAMPLES);
+	const occ = new Uint8Array(GRID * GRID);
+	const lo = Math.floor(SAMPLES * 0.01);
+	const hi = SAMPLES - 1 - lo;
 	let system = MAKERS[kind](rng);
 	let bounds: [number, number, number, number] = [-2, 2, -2, 2];
 	let best = -1;
@@ -185,20 +219,24 @@ export function searchSystem(
 			}
 		}
 		if (!ok) continue;
-		const sx = xs.slice().sort();
-		const sy = ys.slice().sort();
-		const lo = Math.floor(SAMPLES * 0.01);
-		const hi = SAMPLES - 1 - lo;
-		const [x0, x1, y0, y1] = [sx[lo], sx[hi], sy[lo], sy[hi]];
+		sx.set(xs);
+		sy.set(ys);
+		const x0 = quickselect(sx, lo, 0, SAMPLES - 1);
+		const x1 = quickselect(sx, hi, lo, SAMPLES - 1);
+		const y0 = quickselect(sy, lo, 0, SAMPLES - 1);
+		const y1 = quickselect(sy, hi, lo, SAMPLES - 1);
 		if (x1 - x0 < 1e-3 || y1 - y0 < 1e-3) continue;
-		const occ = new Uint8Array(GRID * GRID);
+		occ.fill(0);
 		let count = 0;
+		const invX = GRID / (x1 - x0);
+		const invY = GRID / (y1 - y0);
 		for (let i = 0; i < SAMPLES; i++) {
-			const gx = Math.floor(((xs[i] - x0) / (x1 - x0)) * GRID);
-			const gy = Math.floor(((ys[i] - y0) / (y1 - y0)) * GRID);
+			const gx = Math.floor((xs[i] - x0) * invX);
+			const gy = Math.floor((ys[i] - y0) * invY);
 			if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) continue;
-			if (occ[gy * GRID + gx]) continue;
-			occ[gy * GRID + gx] = 1;
+			const cell = gy * GRID + gx;
+			if (occ[cell]) continue;
+			occ[cell] = 1;
 			count++;
 		}
 		if (count > best) {
