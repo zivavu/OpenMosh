@@ -8,11 +8,11 @@ export const MASK_SDF_RANGE = 128;
 /** Squared 1-D distance transform (Felzenszwalb & Huttenlocher): the lower envelope
  * of parabolas rooted at each cell. `v` and `z` are caller-provided scratch buffers. */
 function edt1d(
-	f: Float64Array,
+	f: Float32Array,
 	n: number,
-	out: Float64Array,
+	out: Float32Array,
 	v: Int32Array,
-	z: Float64Array,
+	z: Float32Array,
 ): void {
 	// v: parabola roots in the envelope; z: where consecutive ones intersect.
 	let k = 0;
@@ -43,12 +43,11 @@ function edt1d(
 }
 
 interface EdtScratch {
-	col: Float64Array;
-	colOut: Float64Array;
-	row: Float64Array;
-	rowOut: Float64Array;
+	col: Float32Array;
+	colOut: Float32Array;
+	rowOut: Float32Array;
 	v: Int32Array;
-	z: Float64Array;
+	z: Float32Array;
 }
 
 /** Squared euclidean distance to the nearest cell where `inside` is true. */
@@ -58,23 +57,40 @@ function edt2d(
 	h: number,
 	want: 0 | 1,
 	scratch: EdtScratch,
-): Float64Array {
-	const INF = 1e12;
-	const grid = new Float64Array(w * h);
+): Float32Array {
+	const INF = 1e10;
+	const grid = new Float32Array(w * h);
 	for (let i = 0; i < grid.length; i++) {
 		grid[i] = inside[i] === want ? 0 : INF;
 	}
-	const { col, colOut, row, rowOut, v, z } = scratch;
+	const { col, colOut, rowOut, v, z } = scratch;
 	for (let x = 0; x < w; x++) {
-		for (let y = 0; y < h; y++) col[y] = grid[y * w + x];
+		let hasZero = false;
+		let hasInf = false;
+		for (let y = 0, idx = x; y < h; y++, idx += w) {
+			const val = grid[idx];
+			col[y] = val;
+			if (val === 0) hasZero = true;
+			else hasInf = true;
+		}
+		if (!hasZero || !hasInf) continue;
 		edt1d(col, h, colOut, v, z);
-		for (let y = 0; y < h; y++) grid[y * w + x] = colOut[y];
+		for (let y = 0, idx = x; y < h; y++, idx += w) grid[idx] = colOut[y];
 	}
 	for (let y = 0; y < h; y++) {
 		const base = y * w;
-		for (let x = 0; x < w; x++) row[x] = grid[base + x];
+		const row = grid.subarray(base, base + w);
+		let allZero = true;
+		let allInf = true;
+		for (let x = 0; x < w; x++) {
+			const val = row[x];
+			if (val !== 0) allZero = false;
+			if (val < INF) allInf = false;
+			if (!allZero && !allInf) break;
+		}
+		if (allZero || allInf) continue;
 		edt1d(row, w, rowOut, v, z);
-		for (let x = 0; x < w; x++) grid[base + x] = rowOut[x];
+		grid.set(rowOut, base);
 	}
 	return grid;
 }
@@ -104,12 +120,11 @@ export function maskToSdf(
 
 	const maxDim = Math.max(w, h);
 	const scratch: EdtScratch = {
-		col: new Float64Array(h),
-		colOut: new Float64Array(h),
-		row: new Float64Array(w),
-		rowOut: new Float64Array(w),
+		col: new Float32Array(h),
+		colOut: new Float32Array(h),
+		rowOut: new Float32Array(w),
 		v: new Int32Array(maxDim),
-		z: new Float64Array(maxDim + 1),
+		z: new Float32Array(maxDim + 1),
 	};
 	const toInside = edt2d(inside, w, h, 1, scratch);
 	const toOutside = edt2d(inside, w, h, 0, scratch);

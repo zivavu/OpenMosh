@@ -8,15 +8,36 @@ export { SPECTRUM_MAX_DB, SPECTRUM_MIN_DB };
 
 export const FFT_SIZE = 2048;
 
+let sharedDecodeCtx: AudioContext | null = null;
+
+function decodeContext(): AudioContext {
+	if (!sharedDecodeCtx || sharedDecodeCtx.state === "closed") {
+		sharedDecodeCtx = new AudioContext();
+		void sharedDecodeCtx.suspend().catch(() => {});
+	}
+	return sharedDecodeCtx;
+}
+
 export async function decodeAudioFile(file: File): Promise<AudioBuffer> {
 	const arrayBuffer = await file.arrayBuffer();
-	const ctx = new AudioContext();
-	try {
-		const buffer = await ctx.decodeAudioData(arrayBuffer);
-		return buffer;
-	} finally {
-		await ctx.close();
+	const ctx = decodeContext();
+	return ctx.decodeAudioData(arrayBuffer);
+}
+
+/** Yield a macrotask without setTimeout(0)'s 4 ms foreground / 1 s background clamp. */
+function yieldMacrotask(): Promise<void> {
+	if (typeof MessageChannel === "undefined") {
+		return new Promise((r) => setTimeout(r, 0));
 	}
+	return new Promise((resolve) => {
+		const { port1, port2 } = new MessageChannel();
+		port1.onmessage = () => {
+			port1.close();
+			port2.close();
+			resolve();
+		};
+		port2.postMessage(null);
+	});
 }
 
 /** Samples in [start, end] seconds, as a new AudioBuffer. */
@@ -168,8 +189,43 @@ function realFftMagSq(
 		}
 	}
 
-	let stageBase = 0;
-	for (let len = 2; len <= half; len <<= 1) {
+	// Stage len = 2: twiddle is (1, 0), no multiplies needed.
+	for (let i = 0; i < half; i += 2) {
+		const r0 = real[i];
+		const i0 = imag[i];
+		const r1 = real[i + 1];
+		const i1 = imag[i + 1];
+		real[i] = r0 + r1;
+		imag[i] = i0 + i1;
+		real[i + 1] = r0 - r1;
+		imag[i + 1] = i0 - i1;
+	}
+	// Stage len = 4: twiddles are (1, 0) and (0, -1), no multiplies needed.
+	if (half >= 4) {
+		for (let i = 0; i < half; i += 4) {
+			const r0 = real[i];
+			const i0 = imag[i];
+			const r2 = real[i + 2];
+			const i2 = imag[i + 2];
+			real[i] = r0 + r2;
+			imag[i] = i0 + i2;
+			real[i + 2] = r0 - r2;
+			imag[i + 2] = i0 - i2;
+
+			const r1 = real[i + 1];
+			const i1 = imag[i + 1];
+			const r3 = real[i + 3];
+			const i3 = imag[i + 3];
+			// (r3 + j*i3) * (0 - j) = i3 - j*r3
+			real[i + 1] = r1 + i3;
+			imag[i + 1] = i1 - r3;
+			real[i + 3] = r1 - i3;
+			imag[i + 3] = i1 + r3;
+		}
+	}
+
+	let stageBase = 3;
+	for (let len = 8; len <= half; len <<= 1) {
 		const h = len >> 1;
 		for (let i = 0; i < half; i += len) {
 			for (let j = 0; j < h; j++) {
@@ -343,7 +399,8 @@ export async function analyzeFrames(
 		maxMagSq,
 	};
 	const results: FrameAudioData[] = new Array(frameTimes.length);
-	const yieldEvery = 64;
+	const SLICE_MS = 12;
+	let sliceStart = performance.now();
 	for (let i = 0; i < frameTimes.length; i++) {
 		results[i] = computeFrameAnalysis(
 			mono,
@@ -354,9 +411,13 @@ export async function analyzeFrames(
 			scratch,
 			windowCurve,
 		);
-		if (i % yieldEvery === yieldEvery - 1 && i < frameTimes.length - 1) {
-			onProgress?.(i / frameTimes.length);
-			await new Promise((r) => setTimeout(r, 0));
+		if ((i & 31) === 31 && i < frameTimes.length - 1) {
+			const now = performance.now();
+			if (now - sliceStart >= SLICE_MS) {
+				onProgress?.(i / frameTimes.length);
+				await yieldMacrotask();
+				sliceStart = performance.now();
+			}
 		}
 	}
 	onProgress?.(1);

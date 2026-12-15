@@ -134,18 +134,58 @@ function gifScreen(bytes: Uint8Array): { width: number; height: number } {
 	return { width, height };
 }
 
+const IS_LITTLE_ENDIAN =
+	new Uint32Array(new Uint8Array([1, 0, 0, 0]).buffer)[0] === 1;
+
+const INTERLACE_PASS: readonly (readonly [number, number])[] = [
+	[0, 8],
+	[4, 8],
+	[2, 4],
+	[1, 2],
+];
+
+interface LzwScratch {
+	prefix: Int32Array;
+	suffix: Uint8Array;
+	length: Uint16Array;
+	firstChar: Uint8Array;
+	out: Uint8Array;
+}
+
+function packPalette32(palette: Uint8Array, out: Uint32Array): void {
+	const entries = Math.min(256, Math.floor(palette.length / 3));
+	for (let i = 0, p = 0; i < entries; i++, p += 3) {
+		out[i] =
+			0xff000000 | (palette[p + 2] << 16) | (palette[p + 1] << 8) | palette[p];
+	}
+}
+
 /** Each frame in turn, as decodeGif reads them. */
 function* decodeGifFrames(bytes: Uint8Array): Generator<GifFrame> {
 	const { width, height } = gifScreen(bytes);
 	let pos = 13;
 	let globalPalette: Uint8Array | null = null;
+	let globalPalette32: Uint32Array | null = null;
 	if (bytes[10] & 0x80) {
 		const size = 3 * (1 << ((bytes[10] & 7) + 1));
 		globalPalette = bytes.subarray(pos, pos + size);
 		pos += size;
+		if (IS_LITTLE_ENDIAN) {
+			globalPalette32 = new Uint32Array(256);
+			packPalette32(globalPalette, globalPalette32);
+		}
 	}
 
 	const canvas = new Uint8ClampedArray(new ArrayBuffer(width * height * 4));
+	const canvas32 = IS_LITTLE_ENDIAN ? new Uint32Array(canvas.buffer) : null;
+	const localPalette32 = IS_LITTLE_ENDIAN ? new Uint32Array(256) : null;
+	const lzw: LzwScratch = {
+		prefix: new Int32Array(4096),
+		suffix: new Uint8Array(4096),
+		length: new Uint16Array(4096),
+		firstChar: new Uint8Array(4096),
+		out: new Uint8Array(0),
+	};
 	const snapshot = () => new Uint8ClampedArray(canvas.slice().buffer);
 	// Graphic control state for the next image descriptor.
 	let delayMs = DEFAULT_DELAY_MS;
@@ -184,32 +224,56 @@ function* decodeGifFrames(bytes: Uint8Array): Generator<GifFrame> {
 		const packed = bytes[pos + 8];
 		pos += 9;
 		let palette = globalPalette;
+		let palette32 = globalPalette32;
 		if (packed & 0x80) {
 			const size = 3 * (1 << ((packed & 7) + 1));
 			palette = bytes.subarray(pos, pos + size);
 			pos += size;
+			if (localPalette32) {
+				packPalette32(palette, localPalette32);
+				palette32 = localPalette32;
+			}
 		}
 		const interlaced = (packed & 0x40) !== 0;
 		const minCodeSize = bytes[pos++];
 		const dataStart = pos;
 		skipSubBlocks();
-		if (w * h > MAX_GIF_PIXELS) throw new Error("GIF frame too large");
-		const indices = lzwDecode(bytes, dataStart, minCodeSize, w * h);
+		const pixelCount = w * h;
+		if (pixelCount > MAX_GIF_PIXELS) throw new Error("GIF frame too large");
+		const indices = lzwDecode(bytes, dataStart, minCodeSize, pixelCount, lzw);
 
 		const previous = disposal === 3 ? canvas.slice() : null;
-		for (let row = 0; row < h; row++) {
-			const y = top + (interlaced ? interlacedRow(row, h) : row);
-			if (y >= height) continue;
-			for (let col = 0; col < w; col++) {
-				const x = left + col;
-				if (x >= width) continue;
-				const idx = indices[row * w + col];
-				if (idx === transparent || !palette) continue;
-				const o = (y * width + x) * 4;
-				canvas[o] = palette[idx * 3];
-				canvas[o + 1] = palette[idx * 3 + 1];
-				canvas[o + 2] = palette[idx * 3 + 2];
-				canvas[o + 3] = 255;
+		if (palette) {
+			const colEnd = Math.min(w, width - left);
+			if (canvas32 && palette32) {
+				for (let row = 0; row < h; row++) {
+					const y = top + (interlaced ? interlacedRow(row, h) : row);
+					if (y >= height) continue;
+					const srcOff = row * w;
+					const dstOff = y * width + left;
+					for (let col = 0; col < colEnd; col++) {
+						const idx = indices[srcOff + col];
+						if (idx === transparent) continue;
+						canvas32[dstOff + col] = palette32[idx];
+					}
+				}
+			} else {
+				for (let row = 0; row < h; row++) {
+					const y = top + (interlaced ? interlacedRow(row, h) : row);
+					if (y >= height) continue;
+					const srcOff = row * w;
+					const dstRow = y * width + left;
+					for (let col = 0; col < colEnd; col++) {
+						const idx = indices[srcOff + col];
+						if (idx === transparent) continue;
+						const o = (dstRow + col) * 4;
+						const po = idx * 3;
+						canvas[o] = palette[po];
+						canvas[o + 1] = palette[po + 1];
+						canvas[o + 2] = palette[po + 2];
+						canvas[o + 3] = 255;
+					}
+				}
 			}
 		}
 		yield { pixels: snapshot(), delayMs };
@@ -232,13 +296,8 @@ function* decodeGifFrames(bytes: Uint8Array): Generator<GifFrame> {
 }
 
 function interlacedRow(row: number, h: number): number {
-	const pass = [
-		[0, 8],
-		[4, 8],
-		[2, 4],
-		[1, 2],
-	];
-	for (const [start, step] of pass) {
+	for (let i = 0; i < INTERLACE_PASS.length; i++) {
+		const [start, step] = INTERLACE_PASS[i];
 		const count = Math.ceil(Math.max(0, h - start) / step);
 		if (row < count) return start + row * step;
 		row -= count;
@@ -252,21 +311,26 @@ function lzwDecode(
 	pos: number,
 	minCodeSize: number,
 	pixelCount: number,
+	scratch: LzwScratch,
 ): Uint8Array {
-	const out = new Uint8Array(pixelCount);
+	if (scratch.out.length < pixelCount) {
+		scratch.out = new Uint8Array(pixelCount);
+	}
+	const out = scratch.out;
+	if (pixelCount > 0) out.fill(0, 0, pixelCount);
 	let outPos = 0;
+	if (minCodeSize > 11) return out;
 	const clear = 1 << minCodeSize;
 	const eoi = clear + 1;
 	let codeSize = minCodeSize + 1;
 	let next = eoi + 1;
-	// Dictionary as prefix links: each code stores its prefix code, last byte and length.
-	const prefix = new Int32Array(4096);
-	const suffix = new Uint8Array(4096);
-	const length = new Uint16Array(4096);
+	// Dictionary as prefix links: each code stores its prefix, last byte, length and first byte.
+	const { prefix, suffix, length, firstChar } = scratch;
 	for (let i = 0; i < clear; i++) {
 		prefix[i] = -1;
 		suffix[i] = i;
 		length[i] = 1;
+		firstChar[i] = i;
 	}
 
 	let bitBuf = 0;
@@ -287,7 +351,7 @@ function lzwDecode(
 		bitCount -= codeSize;
 		return code;
 	};
-	// Both walks are bounded by the entry's length: a crafted stream can point an
+	// Walk is bounded by the entry's length: a crafted stream can point an
 	// entry at itself, and an unbounded walk would never end.
 	const emit = (code: number) => {
 		const len = length[code];
@@ -295,16 +359,11 @@ function lzwDecode(
 		outPos += len;
 		let c = code;
 		for (let n = 0; n < len && c >= 0; n++, c = prefix[c]) {
-			if (p < out.length) out[p] = suffix[c];
+			if (p < pixelCount) out[p] = suffix[c];
 			p--;
 		}
 		// Past the end: keep the cursor clamped so a corrupt stream can't overrun.
-		if (outPos > out.length) outPos = out.length;
-	};
-	const firstByte = (code: number): number => {
-		for (let n = length[code]; n > 1 && prefix[code] >= 0; n--)
-			code = prefix[code];
-		return suffix[code];
+		if (outPos > pixelCount) outPos = pixelCount;
 	};
 
 	let prev = -1;
@@ -327,18 +386,19 @@ function lzwDecode(
 		let first: number;
 		if (code < next) {
 			emit(code);
-			first = firstByte(code);
+			first = firstChar[code];
 		} else {
 			// KwKwK case: the code being defined right now.
-			first = firstByte(prev);
+			first = firstChar[prev];
 			emit(prev);
-			if (outPos < out.length) out[outPos] = first;
-			outPos = Math.min(outPos + 1, out.length);
+			if (outPos < pixelCount) out[outPos] = first;
+			if (outPos < pixelCount) outPos++;
 		}
 		if (next < 4096) {
 			prefix[next] = prev;
 			suffix[next] = first;
 			length[next] = length[prev] + 1;
+			firstChar[next] = firstChar[prev];
 			next++;
 			if (next === 1 << codeSize && codeSize < 12) codeSize++;
 		}

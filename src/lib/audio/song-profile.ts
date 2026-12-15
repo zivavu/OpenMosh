@@ -135,19 +135,70 @@ export function stepBandHits(
 	return powerToLevel(sum / (last - first + 1));
 }
 
+/** In-place 3-way quickselect: places the k-th smallest value at arr[k] and partitions
+ * arr[0..k-1] <= arr[k] <= arr[k+1..right]. O(n) even with many repeated values. */
+function quickselect(
+	arr: Float32Array,
+	k: number,
+	left = 0,
+	right = arr.length - 1,
+): number {
+	while (left < right) {
+		const mid = (left + right) >>> 1;
+		// Median-of-three pivot
+		const a = arr[left];
+		const b = arr[mid];
+		const c = arr[right];
+		const pivot =
+			a < b ? (b < c ? b : a < c ? c : a) : a < c ? a : b < c ? c : b;
+		let lt = left;
+		let gt = right;
+		let i = left;
+		while (i <= gt) {
+			const v = arr[i];
+			if (v < pivot) {
+				arr[i] = arr[lt];
+				arr[lt] = v;
+				lt++;
+				i++;
+			} else if (v > pivot) {
+				arr[i] = arr[gt];
+				arr[gt] = v;
+				gt--;
+			} else {
+				i++;
+			}
+		}
+		if (k < lt) right = lt - 1;
+		else if (k > gt) left = gt + 1;
+		else return pivot;
+	}
+	return arr[k];
+}
+
 function rangeAt(
-	sorted: Float32Array,
+	values: Float32Array,
 	[lo, hi]: readonly [number, number],
 	maxSpan = 1,
 ): Range {
-	const at = (q: number) => sorted[Math.floor((sorted.length - 1) * q)] ?? 0;
-	const ceil = at(hi);
-	const floor = Math.max(at(lo), ceil - maxSpan);
+	const n = values.length;
+	if (n === 0) return { floor: -MIN_SPAN, ceil: 0 };
+	const hiIdx = Math.floor((n - 1) * hi);
+	const loIdx = Math.floor((n - 1) * lo);
+	const ceil = quickselect(values, hiIdx, 0, n - 1);
+	// Since quickselect partitioned around hiIdx, loIdx <= hiIdx lies inside [0..hiIdx].
+	const loVal =
+		loIdx === hiIdx
+			? ceil
+			: quickselect(values, loIdx, 0, Math.max(0, hiIdx - 1));
+	const floor = Math.max(loVal, ceil - maxSpan);
 	return { floor: Math.min(floor, ceil - MIN_SPAN), ceil };
 }
 
 function loudValues(values: Float32Array, loud: Uint32Array): Float32Array {
-	return Float32Array.from(loud, (i) => values[i]).sort();
+	const out = new Float32Array(loud.length);
+	for (let i = 0; i < loud.length; i++) out[i] = values[loud[i]];
+	return out;
 }
 
 /** A band's level and hits through the song, and where its loud parts sit. */
@@ -172,36 +223,60 @@ export function songBand(
 		profile.bands.set(key, band);
 		return band;
 	}
-	const floors = new Float32Array(Math.max(0, last - first + 1)).fill(-1);
-	const levels = new Float32Array(frames.length);
-	const hitLevels = new Float32Array(frames.length);
-	frames.forEach((frame, i) => {
-		levels[i] = getLevelFromFrequencyRange(
-			frame,
-			sampleRate,
-			fftSize,
-			freqMin,
-			freqMax,
-		);
-		hitLevels[i] = stepBandHits(frame, first, last, floors, 1 / PROFILE_FPS);
-	});
-	const stretches: number[] = [];
-	for (let start = 0; start < levels.length; start += STRETCH) {
-		const end = Math.min(levels.length, start + STRETCH);
+	const frameCount = frames.length;
+	const binWidth = Math.max(0, last - first + 1);
+	const levels = new Float32Array(frameCount);
+	const hitLevels = new Float32Array(frameCount);
+	if (binWidth > 0 && frameCount > 0) {
+		const floors = new Float32Array(binWidth).fill(-1);
+		const invCount = 1 / binWidth;
+		const dt = 1 / PROFILE_FPS;
+		const fall = 1 - Math.exp(-dt / HIT_FLOOR_FALL);
+		const rise = 1 - Math.exp(-dt / HIT_FLOOR_RISE);
+		for (let f = 0; f < frameCount; f++) {
+			const frame = frames[f];
+			let levelSum = 0;
+			let hitSum = 0;
+			for (let i = first; i <= last; i++) {
+				const p = BYTE_POWER[frame[i]];
+				levelSum += p;
+				const j = i - first;
+				const floor = floors[j] < 0 ? p : floors[j];
+				if (p > floor) hitSum += p - floor;
+				floors[j] = floor + (p - floor) * (p < floor ? fall : rise);
+			}
+			levels[f] = powerToLevel(levelSum * invCount);
+			hitLevels[f] = powerToLevel(hitSum * invCount);
+		}
+	}
+	const stretchCount = Math.ceil(frameCount / STRETCH);
+	const stretches = new Float32Array(stretchCount);
+	for (let s = 0; s < stretchCount; s++) {
+		const start = s * STRETCH;
+		const end = Math.min(frameCount, start + STRETCH);
 		let sum = 0;
 		for (let i = start; i < end; i++) sum += levels[i];
-		stretches.push(sum / (end - start));
+		stretches[s] = sum / (end - start);
 	}
-	const cut = stretches.slice().sort((a, b) => a - b)[
-		Math.floor((stretches.length - 1) * LOUD_STRETCH_RANK)
-	];
-	const loud: number[] = [];
-	stretches.forEach((mean, s) => {
-		if (mean < cut) return;
-		const end = Math.min(levels.length, (s + 1) * STRETCH);
-		for (let i = s * STRETCH; i < end; i++) loud.push(i);
-	});
-	const loudFrames = Uint32Array.from(loud);
+	const cut =
+		stretchCount > 0
+			? quickselect(
+					stretches.slice(),
+					Math.floor((stretchCount - 1) * LOUD_STRETCH_RANK),
+				)
+			: 0;
+	let loudCount = 0;
+	for (let s = 0; s < stretchCount; s++) {
+		if (stretches[s] < cut) continue;
+		loudCount += Math.min(frameCount, (s + 1) * STRETCH) - s * STRETCH;
+	}
+	const loudFrames = new Uint32Array(loudCount);
+	let loudPos = 0;
+	for (let s = 0; s < stretchCount; s++) {
+		if (stretches[s] < cut) continue;
+		const end = Math.min(frameCount, (s + 1) * STRETCH);
+		for (let i = s * STRETCH; i < end; i++) loudFrames[loudPos++] = i;
+	}
 	band = {
 		level: rangeAt(
 			loudValues(levels, loudFrames),
@@ -250,9 +325,16 @@ export function songRideRange(
 	smoothing: number,
 	punch: number,
 ): Range {
+	const { first, last } = bandBins(
+		profile.fftSize / 2,
+		profile.sampleRate,
+		profile.fftSize,
+		freqMin,
+		freqMax,
+	);
 	const qSmooth = Math.round(smoothing * 1000);
 	const qPunch = Math.round(punch * 1000);
-	const key = `${freqMin}:${freqMax}:${qSmooth}:${qPunch}`;
+	const key = `${first}:${last}:${qSmooth}:${qPunch}`;
 	let range = profile.rides.get(key);
 	if (range) {
 		profile.rides.delete(key);

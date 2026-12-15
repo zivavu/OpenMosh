@@ -19,7 +19,13 @@ import { uprightFrame } from "./upright";
 
 export type DecodeWorkerRequest =
 	| { type: "open"; id: number; file: File; depth: number }
-	| { type: "start"; id: number; gen: number; startTime: number }
+	| {
+			type: "start";
+			id: number;
+			gen: number;
+			startTime: number;
+			endTime?: number;
+	  }
 	| { type: "credit"; id: number; gen: number; n: number }
 	| { type: "close"; id: number };
 
@@ -46,6 +52,8 @@ interface Stream {
 	credit: number;
 	/** Resolver for a pump parked on zero credit; null when it isn't parked. */
 	wake: (() => void) | null;
+	/** Active sample iterator, returned on restart/close so its VideoDecoder closes immediately. */
+	iter: AsyncGenerator<unknown, void, unknown> | null;
 }
 
 const streams = new Map<number, Stream>();
@@ -63,6 +71,13 @@ function wake(stream: Stream) {
 	resume();
 }
 
+function stopIter(stream: Stream) {
+	const iter = stream.iter;
+	if (!iter) return;
+	stream.iter = null;
+	void iter.return().catch(() => {});
+}
+
 self.onmessage = (e: MessageEvent<DecodeWorkerRequest>) => {
 	const msg = e.data;
 	if (msg.type === "open") {
@@ -78,8 +93,9 @@ self.onmessage = (e: MessageEvent<DecodeWorkerRequest>) => {
 		case "start":
 			stream.gen = msg.gen;
 			stream.credit = stream.depth;
+			stopIter(stream);
 			wake(stream);
-			void pump(msg.id, stream, msg.gen, msg.startTime);
+			void pump(msg.id, stream, msg.gen, msg.startTime, msg.endTime);
 			break;
 		case "credit":
 			// A credit from before the last restart is for dropped frames; ignore it.
@@ -90,6 +106,7 @@ self.onmessage = (e: MessageEvent<DecodeWorkerRequest>) => {
 		case "close":
 			streams.delete(msg.id);
 			stream.gen++;
+			stopIter(stream);
 			wake(stream);
 			stream.input.dispose();
 			break;
@@ -124,6 +141,7 @@ async function open(id: number, file: File, depth: number) {
 			gen: 0,
 			credit: 0,
 			wake: null,
+			iter: null,
 		});
 		post({
 			type: "opened",
@@ -144,9 +162,12 @@ async function pump(
 	stream: Stream,
 	gen: number,
 	startTime: number,
+	endTime?: number,
 ) {
+	const iter = stream.sink.samples(startTime, endTime);
+	stream.iter = iter;
 	try {
-		for await (const sample of stream.sink.samples(startTime)) {
+		for await (const sample of iter) {
 			while (stream.gen === gen && stream.credit <= 0) {
 				await new Promise<void>((resolve) => (stream.wake = resolve));
 			}
@@ -166,5 +187,7 @@ async function pump(
 	} catch {
 		// Decode failure mid-stream, or the input disposed under us.
 		if (stream.gen === gen) post({ type: "done", id, gen });
+	} finally {
+		if (stream.iter === iter) stream.iter = null;
 	}
 }

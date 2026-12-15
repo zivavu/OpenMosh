@@ -42,9 +42,11 @@ export async function renderMix(
 	const mix = await renderPart(audible, bufferOf, from, to, "mix");
 	const driving = audible.filter((s) => s.drives);
 	const drive =
-		driving.length > 0
-			? await renderPart(driving, bufferOf, from, to, "drive")
-			: null;
+		driving.length === 0
+			? null
+			: driving.length === audible.length
+				? mix
+				: await renderPart(driving, bufferOf, from, to, "drive", 1);
 	return { mix, drive };
 }
 

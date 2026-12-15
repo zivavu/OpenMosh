@@ -45,7 +45,7 @@ export class MediaLayerDriver {
 		if (this.#disposed) return;
 		const renderer = this.#getRenderer();
 		const sides = mediaLayerSides(layers);
-		this.#active = new Set();
+		this.#active.clear();
 		const upcoming: string[] = [];
 		for (const layer of sides) {
 			const shown = this.#registry.get(layer.sourceId);
@@ -125,6 +125,17 @@ export class MediaLayerDriver {
 			// A render that skips a lane frees its texture, though its decoder still counts
 			// the frame as shown.
 			const lost = !renderer?.hasLayerTexture(key);
+			const syncFrame =
+				typeof sampler.takeSync === "function"
+					? sampler.takeSync(sourceTime, lost, bounce)
+					: "async";
+			if (syncFrame !== "async") {
+				if (syncFrame) {
+					renderer?.updateLayerFrame(key, syncFrame, frame);
+					syncFrame.close();
+				}
+				continue;
+			}
 			// Non-blocking: a lane whose decoder has nothing new keeps its current frame.
 			void sampler.at(sourceTime, false, lost, bounce).then((videoFrame) => {
 				if (!videoFrame) return;

@@ -43,12 +43,44 @@ export function plateRows(
 	const near = SAME_COLOR * SAME_COLOR;
 	for (let p = y0 * w; p < y1 * w; p++) {
 		const i = p * 4;
+		let minR = 255;
+		let maxR = 0;
+		let minG = 255;
+		let maxG = 0;
+		let minB = 255;
+		let maxB = 0;
+		let sumR = 0;
+		let sumG = 0;
+		let sumB = 0;
 		for (let f = 0; f < n; f++) {
 			const fr = frames[f];
-			r[f] = fr[i];
-			g[f] = fr[i + 1];
-			b[f] = fr[i + 2];
+			const rv = fr[i];
+			const gv = fr[i + 1];
+			const bv = fr[i + 2];
+			r[f] = rv;
+			g[f] = gv;
+			b[f] = bv;
+			if (rv < minR) minR = rv;
+			if (rv > maxR) maxR = rv;
+			if (gv < minG) minG = gv;
+			if (gv > maxG) maxG = gv;
+			if (bv < minB) minB = bv;
+			if (bv > maxB) maxB = bv;
+			sumR += rv;
+			sumG += gv;
+			sumB += bv;
 			counts[f] = 1;
+		}
+		// Static pixel fast path: every pair lies within SAME_COLOR, so all n frames win together.
+		const drSpan = maxR - minR;
+		const dgSpan = maxG - minG;
+		const dbSpan = maxB - minB;
+		if (drSpan * drSpan + dgSpan * dgSpan + dbSpan * dbSpan < near) {
+			out[i] = sumR / n;
+			out[i + 1] = sumG / n;
+			out[i + 2] = sumB / n;
+			out[i + 3] = 255;
+			continue;
 		}
 		// Distance is symmetric, so test each unordered pair once and count both sides.
 		for (let f = 0; f < n; f++) {
@@ -105,7 +137,22 @@ export function plateRows(
 	}
 }
 
-/** The whole plate, a few rows at a time so the page stays responsive. */
+function yieldMacrotask(): Promise<void> {
+	if (typeof MessageChannel !== "undefined") {
+		return new Promise((resolve) => {
+			const { port1, port2 } = new MessageChannel();
+			port1.onmessage = () => {
+				port1.close();
+				port2.close();
+				resolve();
+			};
+			port2.postMessage(0);
+		});
+	}
+	return new Promise((r) => setTimeout(r, 0));
+}
+
+/** The whole plate, time-sliced so the page stays responsive. */
 export async function buildPlate(
 	frames: readonly Uint8ClampedArray[],
 	w: number,
@@ -116,11 +163,15 @@ export async function buildPlate(
 	const out = new Uint8ClampedArray(w * h * 4);
 	if (frames.length === 0) return out;
 	const rows = Math.max(1, Math.floor(20000 / w));
+	let sliceStart = performance.now();
 	for (let y = 0; y < h; y += rows) {
 		if (signal?.aborted) throw signal.reason;
 		plateRows(frames, w, y, Math.min(h, y + rows), out);
 		onProgress?.(Math.min(1, (y + rows) / h));
-		await new Promise((r) => setTimeout(r));
+		if (y + rows < h && performance.now() - sliceStart >= 12) {
+			await yieldMacrotask();
+			sliceStart = performance.now();
+		}
 	}
 	return out;
 }

@@ -16,11 +16,16 @@ interface FftPlan {
 	rIm: Float64Array;
 }
 
+const MAX_FFT_PLANS = 8;
 const fftPlans = new Map<number, FftPlan>();
 
 function getFftPlan(n: number): FftPlan {
 	let plan = fftPlans.get(n);
-	if (plan) return plan;
+	if (plan) {
+		fftPlans.delete(n);
+		fftPlans.set(n, plan);
+		return plan;
+	}
 	const bitRev = new Uint32Array(n);
 	for (let i = 1, j = 0; i < n; i++) {
 		let bit = n >> 1;
@@ -49,6 +54,9 @@ function getFftPlan(n: number): FftPlan {
 		rIm[k] = Math.sin(rAngle * k);
 	}
 	plan = { bitRev, wRe, wIm, rRe, rIm };
+	if (fftPlans.size >= MAX_FFT_PLANS) {
+		fftPlans.delete(fftPlans.keys().next().value!);
+	}
 	fftPlans.set(n, plan);
 	return plan;
 }
@@ -68,9 +76,64 @@ function fft(re: Float64Array, im: Float64Array, inverse = false): void {
 			im[j] = ti;
 		}
 	}
-	let stageBase = 0;
+	// Stage len = 2: twiddle is (1, 0).
+	for (let i = 0; i < n; i += 2) {
+		const r0 = re[i];
+		const i0 = im[i];
+		const r1 = re[i + 1];
+		const i1 = im[i + 1];
+		re[i] = r0 + r1;
+		im[i] = i0 + i1;
+		re[i + 1] = r0 - r1;
+		im[i + 1] = i0 - i1;
+	}
+	// Stage len = 4: twiddles are (1, 0) and (0, +-1).
+	if (n >= 4) {
+		if (inverse) {
+			for (let i = 0; i < n; i += 4) {
+				const r0 = re[i];
+				const i0 = im[i];
+				const r2 = re[i + 2];
+				const i2 = im[i + 2];
+				re[i] = r0 + r2;
+				im[i] = i0 + i2;
+				re[i + 2] = r0 - r2;
+				im[i + 2] = i0 - i2;
+
+				const r1 = re[i + 1];
+				const i1 = im[i + 1];
+				const r3 = re[i + 3];
+				const i3 = im[i + 3];
+				re[i + 1] = r1 - i3;
+				im[i + 1] = i1 + r3;
+				re[i + 3] = r1 + i3;
+				im[i + 3] = i1 - r3;
+			}
+		} else {
+			for (let i = 0; i < n; i += 4) {
+				const r0 = re[i];
+				const i0 = im[i];
+				const r2 = re[i + 2];
+				const i2 = im[i + 2];
+				re[i] = r0 + r2;
+				im[i] = i0 + i2;
+				re[i + 2] = r0 - r2;
+				im[i + 2] = i0 - i2;
+
+				const r1 = re[i + 1];
+				const i1 = im[i + 1];
+				const r3 = re[i + 3];
+				const i3 = im[i + 3];
+				re[i + 1] = r1 + i3;
+				im[i + 1] = i1 - r3;
+				re[i + 3] = r1 - i3;
+				im[i + 3] = i1 + r3;
+			}
+		}
+	}
+	let stageBase = 3;
 	if (inverse) {
-		for (let len = 2; len <= n; len <<= 1) {
+		for (let len = 8; len <= n; len <<= 1) {
 			const half = len >> 1;
 			for (let i = 0; i < n; i += len) {
 				for (let j = 0; j < half; j++) {
@@ -91,7 +154,7 @@ function fft(re: Float64Array, im: Float64Array, inverse = false): void {
 			stageBase += half;
 		}
 	} else {
-		for (let len = 2; len <= n; len <<= 1) {
+		for (let len = 8; len <= n; len <<= 1) {
 			const half = len >> 1;
 			for (let i = 0; i < n; i += len) {
 				for (let j = 0; j < half; j++) {
@@ -290,14 +353,35 @@ export function estimateTempo(
 	if (!(bestScore > 0)) throw new Error("No beat to measure");
 
 	// Refine on the whole song: a tempo even 1% off drifts out of phase with the beats.
+	// Coarse scan then fine 0.01 BPM refinement around the top peaks.
 	const envMean = meanOf(env);
+	const loBpm = best * 0.98;
+	const hiBpm = best * 1.02;
+	const coarseStep = 0.08;
+	const coarse: { bpm: number; score: number; phase: number }[] = [];
+	for (let bpm = loBpm; bpm <= hiBpm + 1e-9; bpm += coarseStep) {
+		const f = gridFit(env, (fps * 60) / bpm, envMean);
+		coarse.push({ bpm, score: f.score, phase: f.phase });
+	}
+	coarse.sort((a, b) => b.score - a.score);
+	const seeds: number[] = [best];
+	for (const c of coarse) {
+		if (seeds.length >= 4) break;
+		if (seeds.every((s) => Math.abs(s - c.bpm) >= coarseStep * 1.5)) {
+			seeds.push(c.bpm);
+		}
+	}
 	let fit = gridFit(env, (fps * 60) / best, envMean);
 	let refined = best;
-	for (let bpm = best * 0.98; bpm <= best * 1.02; bpm += 0.01) {
-		const f = gridFit(env, (fps * 60) / bpm, envMean);
-		if (f.score > fit.score) {
-			fit = f;
-			refined = bpm;
+	for (const seed of seeds) {
+		const start = Math.max(loBpm, seed - coarseStep * 1.5);
+		const end = Math.min(hiBpm, seed + coarseStep * 1.5);
+		for (let bpm = start; bpm <= end + 1e-9; bpm += 0.01) {
+			const f = gridFit(env, (fps * 60) / bpm, envMean);
+			if (f.score > fit.score) {
+				fit = f;
+				refined = bpm;
+			}
 		}
 	}
 
@@ -319,11 +403,20 @@ export function estimateTempo(
 const MAX_ONSET_FLATNESS = 0.12;
 
 function hasOnsets(env: Float64Array): boolean {
+	const n = env.length;
 	let peak = 0;
-	for (const v of env) if (v > peak) peak = v;
+	for (let i = 0; i < n; i++) if (env[i] > peak) peak = env[i];
 	if (!(peak > 0)) return false;
-	const sorted = Float64Array.from(env).sort();
-	return sorted[Math.floor(sorted.length * 0.75)] / peak <= MAX_ONSET_FLATNESS;
+	const cutoff = peak * MAX_ONSET_FLATNESS;
+	const target = Math.floor(n * 0.75);
+	let below = 0;
+	for (let i = 0; i < n; i++) {
+		if (env[i] <= cutoff) {
+			below++;
+			if (below > target) return true;
+		}
+	}
+	return false;
 }
 
 function gridSum(env: Float64Array, period: number, phase: number): number {

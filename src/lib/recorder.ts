@@ -123,6 +123,8 @@ export interface RecordOptions {
 	/** Runs the chain's cycles on the master clock. Unset leaves them still, as the
 	 * slideshow's preview does. */
 	cycleClock?: CycleClock | null;
+	/** Set false when no effect can read audio links or spectrum bars, skipping full-song FFT. */
+	needsAudioAnalysis?: boolean;
 }
 
 /** Encoding backend that consumes rendered canvas frames. */
@@ -223,6 +225,7 @@ async function prepareFrameAudio(
 	normalizeGain: number = 1.0,
 	audioSpeed: number = 1,
 	onProgress?: (progress: number) => void,
+	analyze = true,
 ): Promise<{
 	frameAudioData: FrameAudioData[];
 	sampleRate: number;
@@ -236,17 +239,21 @@ async function prepareFrameAudio(
 		trimAudioBuffer(decoded, audioStart, end),
 		audioSpeed,
 	);
-	const audioBuffer = loop ? loopAudioBuffer(trimmed, duration) : trimmed;
-	// Normalize gain goes on before analyzeFrames, so FFT and muxed audio agree.
-	// When looping, `trimmed` feeds the analysis and `audioBuffer` is muxed.
+	// Scale once before looping instead of scaling both trimmed and the longer tiled buffer.
 	if (normalizeGain !== 1.0) {
-		const buffersToScale = loop ? [trimmed, audioBuffer] : [audioBuffer];
-		for (const buf of buffersToScale) {
-			for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-				const data = buf.getChannelData(ch);
-				for (let i = 0; i < data.length; i++) data[i] *= normalizeGain;
-			}
+		for (let ch = 0; ch < trimmed.numberOfChannels; ch++) {
+			const data = trimmed.getChannelData(ch);
+			for (let i = 0; i < data.length; i++) data[i] *= normalizeGain;
 		}
+	}
+	const audioBuffer = loop ? loopAudioBuffer(trimmed, duration) : trimmed;
+	if (!analyze) {
+		onProgress?.(1);
+		return {
+			frameAudioData: [],
+			sampleRate: audioBuffer.sampleRate,
+			audioBuffer,
+		};
 	}
 	const loopDuration = trimmed.duration;
 	const frameTimes = Array.from({ length: totalFrames }, (_, i) => {
@@ -398,6 +405,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		textTimeScale = 1,
 		bpm = 0,
 		beatOffset = 0,
+		needsAudioAnalysis = true,
 	} = opts;
 	const totalFrames = Math.ceil(duration * fps);
 	const frameDuration = 1 / fps;
@@ -413,11 +421,11 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 	let frameAudioData: FrameAudioData[] = [];
 	let audioSampleRate = 0;
 	// The links and bars read the song's profile; the preview's must be in first.
-	await songProfileReady();
+	if (needsAudioAnalysis) await songProfileReady();
 
 	if (audioMix) {
 		audioBufferForMux = audioMix.mix;
-		const drive = audioMix.drive;
+		const drive = needsAudioAnalysis ? audioMix.drive : null;
 		if (drive) {
 			const last = Math.max(0, drive.duration - 0.001);
 			const frameTimes = Array.from({ length: totalFrames }, (_, i) =>
@@ -427,7 +435,11 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 				onProgress?.(p * 0.15),
 			);
 			audioSampleRate = drive.sampleRate;
+		} else {
+			onProgress?.(0.15);
 		}
+		// Release drive buffer as soon as analysis finishes so it isn't held through video encode.
+		audioMix.drive = null;
 	} else if (audioFile) {
 		const audio = await prepareFrameAudio(
 			audioFile,
@@ -441,6 +453,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			normalizeGain,
 			audioSpeed,
 			(p) => onProgress?.(p * 0.15),
+			needsAudioAnalysis,
 		);
 		audioBufferForMux = audio.audioBuffer;
 		frameAudioData = audio.frameAudioData;
@@ -690,6 +703,14 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		let drain: Promise<void> = Promise.resolve();
 		let drainDepth = 0;
 		let drainError: unknown = null;
+		let drainWaiter: (() => void) | null = null;
+		const wakeDrain = () => {
+			if (drainWaiter && drainDepth < CHUNK_SIZE) {
+				const w = drainWaiter;
+				drainWaiter = null;
+				w();
+			}
+		};
 		let first = true;
 		let encoded = 0;
 		const pool = new EncoderPool({
@@ -725,10 +746,12 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 						() => {
 							drainDepth--;
 							reportEncoded(++encoded);
+							wakeDrain();
 						},
 						(err) => {
 							drainDepth--;
 							drainError = err;
+							wakeDrain();
 						},
 					);
 			},
@@ -745,7 +768,14 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			label: `worker-pool x${workerCount}`,
 			async submit(frameIndex, time) {
 				if (drainError) throw drainError;
-				if (drainDepth >= CHUNK_SIZE) await untilAborted(drain, signal);
+				if (drainDepth >= CHUNK_SIZE) {
+					await untilAborted(
+						new Promise<void>((r) => {
+							drainWaiter = r;
+						}),
+						signal,
+					);
+				}
 				if (drainError) throw drainError;
 				await pool.submit(canvas, frameIndex, time, frameDuration);
 			},
@@ -831,87 +861,130 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		}
 		// Release the decoded PCM buffer before video encoding allocates frames.
 		audioBufferForMux = null;
+		if (audioMix) audioMix.mix = null;
 
 		// Otherwise the output's first seconds depend on where the preview was scrubbed.
 		resetAutoRange();
 		resetSpectrumBars();
 
-		for (let i = 0; i < totalFrames; i++) {
-			checkAbort(signal);
+		// One shared abort promise for the whole frame loop instead of per-frame listeners.
+		let onLoopAbort: (() => void) | null = null;
+		const loopAborted: Promise<never> | null = signal
+			? new Promise<never>((_, reject) => {
+					const onAbort = () =>
+						reject(new DOMException("Recording cancelled", "AbortError"));
+					if (signal.aborted) onAbort();
+					else {
+						onLoopAbort = onAbort;
+						signal.addEventListener("abort", onAbort, { once: true });
+					}
+				})
+			: null;
+		const raceAbort = <T>(work: T | Promise<T>): T | Promise<T> => {
+			if (!loopAborted) return work;
+			if (!(work instanceof Promise)) {
+				checkAbort(signal);
+				return work;
+			}
+			return Promise.race([work, loopAborted]);
+		};
+		const hasFrameAudio = frameAudioData.length > 0;
 
-			const time = i * frameDuration;
-			const skipRender = await untilAborted(onBeforeRender?.(i, time), signal);
-			const renderEffects = effectsRef ? effectsRef.current : effects;
-			const clockTime = textTimeOffset + time * textTimeScale;
-			const beat = bpm > 0 ? ((clockTime - beatOffset) * bpm) / 60 : null;
-			const textLayers = textTimeline
-				? resolveTextLayersAt(
-						textTimeline,
-						clockTime,
-						textChains ?? undefined,
-						beat,
-						bpm,
-					)
-				: [];
-			const mediaLayers = mediaTimeline
-				? resolveMediaLayersAt(
-						mediaTimeline,
-						clockTime,
-						sourceEdits,
-						mediaChains ?? undefined,
-						sourceDurations,
-					)
-				: [];
-			if (mediaLayers.length > 0 && mediaLayerSink) {
-				await untilAborted(mediaLayerSink(mediaLayers), signal);
-			}
-			// The layers' chains are per clip, so they are read off the resolved layers every
-			// frame; the lane is the scope, so one lane's smoothing never steps another's.
-			const layerGroups = [
-				...mediaLayers.map((l) => ({
-					scope: l.laneId,
-					effects: l.effects,
-					response: l.response ?? audioResponse,
-				})),
-				...textLayers.map((l) => ({
-					scope: l.laneId,
-					effects: l.effects,
-					response: audioResponse,
-				})),
-			];
-			applyFrameAudio(
-				renderEffects,
-				frameAudioData,
-				i,
-				audioSampleRate,
-				frameDuration,
-				audioResponse,
-				audioGroupsRef?.current,
-				layerGroups.length > 0 ? layerGroups : null,
-			);
-			// The bars read this straight off the GPU, so push the same bins the preview would.
-			renderer.setSpectrum(
-				frameAudioData[i]?.frequencyData ?? null,
-				time,
-				audioSampleRate,
-			);
-			// Beat-synced effects read the grid off the same master clock the text lanes do.
-			renderer.setBeat(beat, bpm / 60);
-			if (typeof skipRender === "function") skipRender(textLayers, mediaLayers);
-			else if (!skipRender) {
-				renderer.render(
-					cycleClock
-						? chainAtCycleTime(renderEffects, clockTime, cycleClock)
-						: renderEffects,
+		try {
+			for (let i = 0; i < totalFrames; i++) {
+				checkAbort(signal);
+
+				const time = i * frameDuration;
+				const before = onBeforeRender?.(i, time);
+				const skipRender =
+					before instanceof Promise ? await raceAbort(before) : before;
+				const renderEffects = effectsRef ? effectsRef.current : effects;
+				const clockTime = textTimeOffset + time * textTimeScale;
+				const beat = bpm > 0 ? ((clockTime - beatOffset) * bpm) / 60 : null;
+				const textLayers = textTimeline
+					? resolveTextLayersAt(
+							textTimeline,
+							clockTime,
+							textChains ?? undefined,
+							beat,
+							bpm,
+						)
+					: [];
+				const mediaLayers = mediaTimeline
+					? resolveMediaLayersAt(
+							mediaTimeline,
+							clockTime,
+							sourceEdits,
+							mediaChains ?? undefined,
+							sourceDurations,
+						)
+					: [];
+				if (mediaLayers.length > 0 && mediaLayerSink) {
+					const sinkRes = mediaLayerSink(mediaLayers);
+					if (sinkRes instanceof Promise) await raceAbort(sinkRes);
+				}
+				if (hasFrameAudio) {
+					// The layers' chains are per clip, so they are read off the resolved layers every
+					// frame; the lane is the scope, so one lane's smoothing never steps another's.
+					let layerGroups: AudioLinkGroup[] | null = null;
+					if (mediaLayers.length > 0 || textLayers.length > 0) {
+						layerGroups = [];
+						for (let m = 0; m < mediaLayers.length; m++) {
+							const l = mediaLayers[m];
+							layerGroups.push({
+								scope: l.laneId,
+								effects: l.effects,
+								response: l.response ?? audioResponse,
+							});
+						}
+						for (let t = 0; t < textLayers.length; t++) {
+							const l = textLayers[t];
+							layerGroups.push({
+								scope: l.laneId,
+								effects: l.effects,
+								response: audioResponse,
+							});
+						}
+					}
+					applyFrameAudio(
+						renderEffects,
+						frameAudioData,
+						i,
+						audioSampleRate,
+						frameDuration,
+						audioResponse,
+						audioGroupsRef?.current,
+						layerGroups,
+					);
+				}
+				// The bars read this straight off the GPU, so push the same bins the preview would.
+				renderer.setSpectrum(
+					hasFrameAudio ? (frameAudioData[i]?.frequencyData ?? null) : null,
 					time,
-					textLayers,
-					[],
-					mediaLayers,
+					audioSampleRate,
 				);
+				// Beat-synced effects read the grid off the same master clock the text lanes do.
+				renderer.setBeat(beat, bpm / 60);
+				if (typeof skipRender === "function")
+					skipRender(textLayers, mediaLayers);
+				else if (!skipRender) {
+					renderer.render(
+						cycleClock
+							? chainAtCycleTime(renderEffects, clockTime, cycleClock)
+							: renderEffects,
+						time,
+						textLayers,
+						[],
+						mediaLayers,
+					);
+				}
+				// The preview rebuilds onto a fresh context, but this export's frames are gone.
+				if (renderer.contextLost) throw new Error(CONTEXT_LOST);
+				await sink.submit(i, time);
 			}
-			// The preview rebuilds onto a fresh context, but this export's frames are gone.
-			if (renderer.contextLost) throw new Error(CONTEXT_LOST);
-			await sink.submit(i, time);
+		} finally {
+			if (signal && onLoopAbort)
+				signal.removeEventListener("abort", onLoopAbort);
 		}
 
 		// Free per-frame FFT buffers before muxing and final blob assembly.

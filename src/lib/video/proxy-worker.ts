@@ -250,28 +250,28 @@ async function drawViaPixels(
 	}
 }
 
+let pixelCanvas: OffscreenCanvas | null = null;
+let pixelRgbaBuf: Uint8ClampedArray<ArrayBuffer> | null = null;
+let pixelRawBuf: Uint8Array<ArrayBuffer> | null = null;
+
 /** The frame's pixels converted to RGBA and put on a canvas. */
 async function copyToCanvas(frame: VideoFrame): Promise<OffscreenCanvas> {
 	// Sized off the visible rect; an anamorphic display size makes ImageData reject it.
 	const rect = frame.visibleRect;
-	const canvas = new OffscreenCanvas(
-		rect?.width ?? frame.codedWidth,
-		rect?.height ?? frame.codedHeight,
-	);
-	const ctx = canvas.getContext("2d", { alpha: false });
+	const w = rect?.width ?? frame.codedWidth;
+	const h = rect?.height ?? frame.codedHeight;
+	if (!pixelCanvas || pixelCanvas.width !== w || pixelCanvas.height !== h) {
+		pixelCanvas = new OffscreenCanvas(w, h);
+	}
+	const ctx = pixelCanvas.getContext("2d", { alpha: false });
 	if (!ctx) throw new Error("proxy pixel canvas has no 2d context");
-	const buffer = new Uint8Array(frame.allocationSize({ format: "RGBA" }));
-	await frame.copyTo(buffer, { format: "RGBA" });
-	ctx.putImageData(
-		new ImageData(
-			new Uint8ClampedArray(buffer.buffer),
-			canvas.width,
-			canvas.height,
-		),
-		0,
-		0,
-	);
-	return canvas;
+	const bytes = frame.allocationSize({ format: "RGBA" });
+	if (!pixelRgbaBuf || pixelRgbaBuf.byteLength !== bytes) {
+		pixelRgbaBuf = new Uint8ClampedArray(new ArrayBuffer(bytes));
+	}
+	await frame.copyTo(pixelRgbaBuf, { format: "RGBA" });
+	ctx.putImageData(new ImageData(pixelRgbaBuf, w, h), 0, 0);
+	return pixelCanvas;
 }
 
 /** The frame's pixels in its own format, rewrapped so a canvas can take them. */
@@ -280,9 +280,12 @@ async function copyToFrame(
 	format: VideoPixelFormat,
 ): Promise<VideoFrame> {
 	const rect = frame.visibleRect;
-	const buffer = new Uint8Array(frame.allocationSize());
-	const layout = await frame.copyTo(buffer);
-	return new VideoFrame(buffer, {
+	const bytes = frame.allocationSize();
+	if (!pixelRawBuf || pixelRawBuf.byteLength !== bytes) {
+		pixelRawBuf = new Uint8Array(bytes);
+	}
+	const layout = await frame.copyTo(pixelRawBuf);
+	return new VideoFrame(pixelRawBuf, {
 		format,
 		codedWidth: rect?.width ?? frame.codedWidth,
 		codedHeight: rect?.height ?? frame.codedHeight,
@@ -459,5 +462,11 @@ async function convert(id: number, file: File) {
 	} finally {
 		input?.dispose();
 		cancelled.delete(id);
+		if (conversions.size === 0) {
+			resizeCanvases.clear();
+			pixelCanvas = null;
+			pixelRgbaBuf = null;
+			pixelRawBuf = null;
+		}
 	}
 }

@@ -41,6 +41,58 @@ export async function createMediaExportLayers(
 	/** Source whose frame is on each lane's texture, keyed by lane. */
 	const uploaded = new Map<string, string>();
 
+	// Deduplicate concurrent loads of the same image/model/live-spec across lanes.
+	const imageLoads = new Map<string, Promise<void>>();
+	const meshLoads = new Map<string, Promise<void>>();
+	const liveLoads = new Map<string, Promise<void>>();
+
+	const ensureImage = (src: SequenceSource) => {
+		if (images.has(src.id)) return Promise.resolve();
+		let p = imageLoads.get(src.id);
+		if (!p) {
+			p = decodeImage(src.objectUrl).then((img) => {
+				if (img) images.set(src.id, img);
+			});
+			imageLoads.set(src.id, p);
+		}
+		return p;
+	};
+
+	const ensureMesh = (src: SequenceSource) => {
+		if (meshes.has(src.id)) return Promise.resolve();
+		const cached = meshOf?.(src.id);
+		if (cached) {
+			meshes.set(src.id, cached);
+			return Promise.resolve();
+		}
+		let p = meshLoads.get(src.id);
+		if (!p) {
+			p = import("../mesh")
+				.then(({ parseMesh }) => parseMesh(src.file))
+				.then((mesh) => {
+					if (mesh) meshes.set(src.id, mesh);
+				});
+			meshLoads.set(src.id, p);
+		}
+		return p;
+	};
+
+	const ensureLive = (src: SequenceSource) => {
+		if (lives.has(src.id)) return Promise.resolve();
+		if (src.live) {
+			lives.set(src.id, src.live);
+			return Promise.resolve();
+		}
+		let p = liveLoads.get(src.id);
+		if (!p) {
+			p = readGenerated(src.file).then((info) => {
+				if (info && isLiveSpec(info.spec)) lives.set(src.id, info.spec);
+			});
+			liveLoads.set(src.id, p);
+		}
+		return p;
+	};
+
 	// Opened up front: creating a decoder mid-export would stall the frame it happens on.
 	// A cut list opens its slides; its video slides open on their first cut.
 	await Promise.all(
@@ -49,33 +101,22 @@ export async function createMediaExportLayers(
 				const src = byId.get(sourceId);
 				if (!src) return;
 				if (src.kind === "video") {
+					const key = samplerKey(laneId, src.id);
+					if (samplers.has(key)) return;
 					const sampler = await SlideVideoSampler.create(src.file, {
 						reverseMaxSide,
 					});
-					if (sampler) samplers.set(samplerKey(laneId, src.id), sampler);
+					if (sampler) samplers.set(key, sampler);
 					return;
 				}
 				if (src.kind === "model") {
-					if (meshes.has(src.id)) return;
-					const cached = meshOf?.(src.id);
-					if (cached) {
-						meshes.set(src.id, cached);
-						return;
-					}
-					const { parseMesh } = await import("../mesh");
-					const mesh = await parseMesh(src.file);
-					if (mesh) meshes.set(src.id, mesh);
+					await ensureMesh(src);
 					return;
 				}
 				// Read here too: the pool fills `live` in a beat after adding. The picture
 				// is still decoded, for a cut list showing it as a slide.
-				if (sourceIds.includes(src.id) && !lives.has(src.id)) {
-					const spec = src.live ?? (await readGenerated(src.file))?.spec;
-					if (isLiveSpec(spec)) lives.set(src.id, spec);
-				}
-				if (images.has(src.id)) return;
-				const img = await decodeImage(src.objectUrl);
-				if (img) images.set(src.id, img);
+				if (sourceIds.includes(src.id)) await ensureLive(src);
+				await ensureImage(src);
 			}),
 		),
 	);
@@ -91,66 +132,75 @@ export async function createMediaExportLayers(
 	};
 
 	return {
-		async advance(layers) {
-			// Run the lanes together rather than in series: each holds its own decoder and texture.
-			await Promise.all(
-				mediaLayerSides(layers).map(async (layer) => {
-					const { src, sourceTime, bounce, frame } = throughCuts(
-						byId.get(layer.sourceId),
-						layer.sourceTime,
-						layer.bounce,
-						(id) => byId.get(id),
-						layer.slideFrame,
-					);
-					if (!src) return;
+		advance(layers) {
+			let pending: Promise<void>[] | null = null;
+			for (const layer of mediaLayerSides(layers)) {
+				const { src, sourceTime, bounce, frame } = throughCuts(
+					byId.get(layer.sourceId),
+					layer.sourceTime,
+					layer.bounce,
+					(id) => byId.get(id),
+					layer.slideFrame,
+				);
+				if (!src) continue;
 
-					if (src.kind === "model") {
-						if (
-							uploaded.get(layer.key) === src.id &&
-							renderer.hasLayerTexture(layer.key)
-						) {
-							return;
-						}
-						const mesh = meshes.get(src.id);
-						if (!mesh) return;
-						renderer.updateLayerModel(layer.key, src.id, mesh);
-						uploaded.set(layer.key, src.id);
-						return;
+				if (src.kind === "model") {
+					if (
+						uploaded.get(layer.key) === src.id &&
+						renderer.hasLayerTexture(layer.key)
+					) {
+						continue;
 					}
-
-					const live = lives.get(src.id);
-					if (live && src.id === layer.sourceId) {
-						renderer.updateLayerGenerator(layer.key, live);
-						uploaded.set(layer.key, src.id);
-						return;
-					}
-
-					if (src.kind === "image") {
-						// Same as the preview driver: the renderer collects a lane's texture when it stops resolving.
-						const wanted = shownAs(src.id, frame);
-						if (
-							uploaded.get(layer.key) === wanted &&
-							renderer.hasLayerTexture(layer.key)
-						) {
-							return;
-						}
-						const img = images.get(src.id);
-						if (!img) return;
-						renderer.updateLayerImage(layer.key, img, frame);
-						uploaded.set(layer.key, wanted);
-						return;
-					}
-
-					const sampler = await samplerFor(layer.key, src.file, src.id);
-					if (!sampler) return;
+					const mesh = meshes.get(src.id);
+					if (!mesh) continue;
+					renderer.updateLayerModel(layer.key, src.id, mesh);
 					uploaded.set(layer.key, src.id);
-					const videoFrame = await sampler.at(sourceTime, true, false, bounce);
-					if (videoFrame) {
-						renderer.updateLayerFrame(layer.key, videoFrame, frame);
-						videoFrame.close();
+					continue;
+				}
+
+				const live = lives.get(src.id);
+				if (live && src.id === layer.sourceId) {
+					renderer.updateLayerGenerator(layer.key, live);
+					uploaded.set(layer.key, src.id);
+					continue;
+				}
+
+				if (src.kind === "image") {
+					// Same as the preview driver: the renderer collects a lane's texture when it stops resolving.
+					const wanted = shownAs(src.id, frame);
+					if (
+						uploaded.get(layer.key) === wanted &&
+						renderer.hasLayerTexture(layer.key)
+					) {
+						continue;
 					}
-				}),
-			);
+					const img = images.get(src.id);
+					if (!img) continue;
+					renderer.updateLayerImage(layer.key, img, frame);
+					uploaded.set(layer.key, wanted);
+					continue;
+				}
+
+				pending ??= [];
+				pending.push(
+					(async () => {
+						const sampler = await samplerFor(layer.key, src.file, src.id);
+						if (!sampler) return;
+						uploaded.set(layer.key, src.id);
+						const videoFrame = await sampler.at(
+							sourceTime,
+							true,
+							false,
+							bounce,
+						);
+						if (videoFrame) {
+							renderer.updateLayerFrame(layer.key, videoFrame, frame);
+							videoFrame.close();
+						}
+					})(),
+				);
+			}
+			return pending ? Promise.all(pending).then(() => {}) : Promise.resolve();
 		},
 		dispose() {
 			for (const s of samplers.values()) s.dispose();
