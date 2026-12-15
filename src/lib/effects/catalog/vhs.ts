@@ -61,30 +61,33 @@ void main() {
   float row = floor(v_uv.y * res.y);
   float colPx = floor(v_uv.x * res.x);
 
-  // Phases: busy and quiet spells, and patches that drift, swell and fade,
-  // with quick bursts on top.
-  float tick = mod(floor(t * 15.0), 997.0);
-  float burst = 0.6 + pow(hash12(vec2(tick, 3.1)), 3.0) * 1.6;
-  float spell = smoothstep(0.25, 0.75, vnoise(vec2(t * 0.6, 5.3)));
-  float area = 0.25 + 0.75 * smoothstep(0.3, 0.75,
-    vnoise(v_uv * vec2(1.6, 1.2) + vec2(t * 0.25, t * 0.7)));
-  // Waves: a band that rolls down the frame now and then, and a busy zone that
-  // wanders, lingering near the top or the bottom.
-  float rollY = fract(t * 0.16 + 0.4 * vnoise(vec2(t * 0.2, 1.7)));
-  float rollD = abs(v_uv.y - rollY);
-  rollD = min(rollD, 1.0 - rollD) / 0.12;
-  float roll = exp(-rollD * rollD) * smoothstep(0.35, 0.65, vnoise(vec2(t * 0.35, 2.2)));
-  float zoneY = smoothstep(0.2, 0.8, vnoise(vec2(t * 0.15, 9.1)));
-  float zoneD = (v_uv.y - zoneY) / 0.25;
-  float wave = 0.2 + 1.8 * max(roll, 0.8 * exp(-zoneD * zoneD));
-  float density = u_noise * u_noise * burst * (0.3 + 1.4 * spell) * area * wave;
-  float fr = mod(tFrame, 997.0);
-  float lineV = floor(v_uv.y * 480.0);
-
   vec3 fleck = vec3(0.0);
   float streak = 0.0;
   vec3 streakCol = vec3(0.0);
+  float density = 0.0;
+  float fr = mod(tFrame, 997.0);
+  float lineNoise = 0.0;
+  float warpA = 0.0;
   if (u_noise > 0.0001) {
+    // Phases: busy and quiet spells, and patches that drift, swell and fade,
+    // with quick bursts on top.
+    float tick = mod(floor(t * 15.0), 997.0);
+    float burst = 0.6 + pow(hash12(vec2(tick, 3.1)), 3.0) * 1.6;
+    float spell = smoothstep(0.25, 0.75, vnoise(vec2(t * 0.6, 5.3)));
+    float area = 0.25 + 0.75 * smoothstep(0.3, 0.75,
+      vnoise(v_uv * vec2(1.6, 1.2) + vec2(t * 0.25, t * 0.7)));
+    // Waves: a band that rolls down the frame now and then, and a busy zone that
+    // wanders, lingering near the top or the bottom.
+    float rollY = fract(t * 0.16 + 0.4 * vnoise(vec2(t * 0.2, 1.7)));
+    float rollD = abs(v_uv.y - rollY);
+    rollD = min(rollD, 1.0 - rollD) / 0.12;
+    float roll = exp(-rollD * rollD) * smoothstep(0.35, 0.65, vnoise(vec2(t * 0.35, 2.2)));
+    float zoneY = smoothstep(0.2, 0.8, vnoise(vec2(t * 0.15, 9.1)));
+    float zoneD = (v_uv.y - zoneY) / 0.25;
+    float wave = 0.2 + 1.8 * max(roll, 0.8 * exp(-zoneD * zoneD));
+    density = u_noise * u_noise * burst * (0.3 + 1.4 * spell) * area * wave;
+    float lineV = floor(v_uv.y * 480.0);
+
     // Flecks: a haze of faint short dashes, the grain of the static. Every line
     // gets its own spacing and offset each frame, so nothing lines up.
     float fw = 0.006 + hash12(vec2(lineV, fr + 3.0)) * 0.014;
@@ -120,14 +123,12 @@ void main() {
         streakCol = col * sig;
       }
     }
+    lineNoise = (hash(vec2(lineV, floor(t * 10.0))) - 0.5) * u_noise * burst * 3.0 * px.x;
+    warpA = (hash(vec2(floor(v_uv.y * 80.0), floor(t * 6.0))) - 0.5)
+      * step(0.75, hash(vec2(floor(v_uv.y * 80.0) + 100.0, floor(t * 6.0))))
+      * u_noise * 15.0 * px.x;
   }
   float shiftAmt = streak * u_noise * 4.0 * px.x;
-
-  float scanY = floor(v_uv.y * 480.0);
-  float lineNoise = (hash(vec2(scanY, floor(t * 10.0))) - 0.5) * u_noise * burst * 3.0 * px.x;
-  float warpA = (hash(vec2(floor(v_uv.y * 80.0), floor(t * 6.0))) - 0.5)
-    * step(0.75, hash(vec2(floor(v_uv.y * 80.0) + 100.0, floor(t * 6.0))))
-    * u_noise * 15.0 * px.x;
 
   float bars = 0.0;
   if (u_tracking > 0.0001) {
@@ -144,28 +145,36 @@ void main() {
     }
     bars *= u_tracking;
   }
-  float barNoise = bars * hash(vec2(colPx, row + tFrame * 31.0));
+  float barNoise = bars > 0.0001 ? bars * hash(vec2(colPx, row + tFrame * 31.0)) : 0.0;
 
   float totalWarp = lineNoise + warpA + shiftAmt + bars * 25.0 * px.x;
-  float rOff = totalWarp * 1.2;
-  float bOff = totalWarp * -0.8;
+  vec4 c;
+  if (abs(totalWarp) <= 1e-6) {
+    c = texture(u_texture, v_uv);
+  } else {
+    float rOff = totalWarp * 1.2;
+    float bOff = totalWarp * -0.8;
+    vec4 sR = texture(u_texture, v_uv + vec2(rOff, 0.0));
+    vec4 sB = texture(u_texture, v_uv + vec2(bOff, 0.0));
+    c = vec4(sR.r, texture(u_texture, v_uv + vec2(totalWarp * 0.3, 0.0)).g, sB.b, max(sR.a, sB.a));
+  }
 
-  vec4 sR = texture(u_texture, v_uv + vec2(rOff, 0.0));
-  vec4 sB = texture(u_texture, v_uv + vec2(bOff, 0.0));
-  vec4 c = vec4(sR.r, texture(u_texture, v_uv + vec2(totalWarp * 0.3, 0.0)).g, sB.b, max(sR.a, sB.a));
-
-  // Colour grain, heaviest where the static is busy.
-  vec2 grainCell = floor(v_uv * vec2(360.0, 480.0)) + fr * vec2(1.31, 2.17);
-  float grainOn = hash12(grainCell) < u_noise * (0.04 + 0.2 * min(density, 1.0)) ? 1.0 : 0.0;
-  vec3 grainDot = grainOn * hue(hash12(grainCell + 9.0)) * (0.15 + 0.3 * hash12(grainCell + 17.0));
-  vec3 lift = max(streakCol, fleck) + grainDot;
-  c.rgb = 1.0 - (1.0 - c.rgb) * (1.0 - clamp(lift, 0.0, 1.0));
+  if (u_noise > 0.0001) {
+    // Colour grain, heaviest where the static is busy.
+    vec2 grainCell = floor(v_uv * vec2(360.0, 480.0)) + fr * vec2(1.31, 2.17);
+    float grainOn = hash12(grainCell) < u_noise * (0.04 + 0.2 * min(density, 1.0)) ? 1.0 : 0.0;
+    vec3 grainDot = grainOn * hue(hash12(grainCell + 9.0)) * (0.15 + 0.3 * hash12(grainCell + 17.0));
+    vec3 lift = max(streakCol, fleck) + grainDot;
+    c.rgb = 1.0 - (1.0 - c.rgb) * (1.0 - clamp(lift, 0.0, 1.0));
+  }
 
   c.rgb = mix(c.rgb, vec3(barNoise), min(bars * 0.45, 0.85));
 
   outColor = vec4(clamp(c.rgb, 0.0, 1.0), c.a);
 }`,
 	animated: true,
+	isNoop: (v) =>
+		(v.static as number) <= 0.0001 && (v.tracking as number) <= 0.0001,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_noise", v.static as number);
 		setFloat(gl, l, "u_tracking", v.tracking as number);

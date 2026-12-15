@@ -24,16 +24,19 @@ export const shader: EffectShaderDef = {
 		`uniform float u_strength;
 void main() {
   if (u_strength <= 0.0001) { outColor = texture(u_texture, v_uv); return; }
-  vec2 c = v_uv - 0.5;
+  vec2 stepUv = (0.5 - v_uv) * (u_strength * (0.25 / 11.0));
+  vec2 uv = v_uv;
   vec4 col = vec4(0.0);
-  float total = 0.0;
+  float w = 1.0;
+  const float DW = 0.5 / 11.0;
   for (int i = 0; i < 12; i++) {
-    float t = float(i) / 11.0;
-    float w = 1.0 - 0.5 * t;
-    col += texture(u_texture, v_uv - c * t * u_strength * 0.25) * w;
-    total += w;
+    col += texture(u_texture, uv) * w;
+    uv += stepUv;
+    w -= DW;
   }
-  outColor = col / total;
+  // sum_{i=0..11}(1 - 0.5*i/11) = 9.0
+  outColor = col * (1.0 / 9.0);
 }`,
+	isNoop: (v) => (v.strength as number) <= 0.0001,
 	setUniforms: floats("strength"),
 };

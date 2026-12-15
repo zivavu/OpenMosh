@@ -129,6 +129,9 @@ void main() {
   }
 }`,
 	animated: true,
+	isNoop: (v) =>
+		(v.amount as number) <= 0.0001 &&
+		(v.mode !== "prismatic" || (v.saturation as number) <= 0.0001),
 	setUniforms: (gl, l, v) => {
 		const mode = v.mode === "radial" ? 1 : v.mode === "prismatic" ? 2 : 0;
 		setInt(gl, l, "u_mode", mode);

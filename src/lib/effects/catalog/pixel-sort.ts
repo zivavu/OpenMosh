@@ -69,6 +69,9 @@ void main() {
   vec2 offset = u_direction == 0 ? vec2(disp * px.x, 0.0) : vec2(0.0, disp * px.y);
   outColor = texture(u_texture, v_uv + offset);
 }`,
+	isNoop: (v) =>
+		(v.range as number) <= 0.0001 ||
+		Math.abs((v.threshold as number) - (v.ceiling as number)) <= 0.001,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_threshold", v.threshold as number);
 		setFloat(gl, l, "u_ceiling", v.ceiling as number);

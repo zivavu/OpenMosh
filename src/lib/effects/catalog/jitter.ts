@@ -64,5 +64,6 @@ void main() {
   outColor = c;
 }`,
 	animated: true,
+	isNoop: (v) => (v.amount as number) <= 0.0001,
 	setUniforms: floats("amount"),
 };

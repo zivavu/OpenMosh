@@ -150,6 +150,8 @@ export class SequenceSourceRegistry {
 	#pendingIds = new Set<string>();
 	/** In-flight proxy transcodes, keyed by id, so remove() can stop one. */
 	#proxyJobs = new Map<string, ProxyJob>();
+	/** Hidden cut-list slides: frozen to their slideshow's PNG, never size-synced to output. */
+	#frozenSlides: ReadonlySet<string> = new Set();
 	#disposed = false;
 	#onReady: (() => void) | undefined;
 	#onPersist: ((write: Promise<void>) => void) | undefined;
@@ -279,17 +281,20 @@ export class SequenceSourceRegistry {
 					}
 					void readGenerated(s.file).then((info) => {
 						const live = info && !this.#disposed && this.get(s.id);
-						if (live && isLiveSpec(info.spec)) {
+						if (!live) return;
+						if (isLiveSpec(info.spec)) {
+							// Drawn live on the GPU at output size; its PNG never needs re-rendering.
 							live.live = info.spec;
 							this.#onReady?.();
+							return;
 						}
-						if (live)
-							this.#sizeSync.track(
-								s.id,
-								specRender(info.spec),
-								info.width,
-								info.height,
-							);
+						if (this.#frozenSlides.has(s.id)) return;
+						this.#sizeSync.track(
+							s.id,
+							specRender(info.spec),
+							info.width,
+							info.height,
+						);
 					});
 				}
 			}
@@ -400,6 +405,12 @@ export class SequenceSourceRegistry {
 
 	setOutputSize(width: number, height: number) {
 		this.#sizeSync.resize(width, height);
+	}
+
+	/** Keep hidden slideshow slides out of background size-sync re-renders. */
+	setFrozenSlides(ids: ReadonlySet<string>) {
+		this.#frozenSlides = ids;
+		for (const id of ids) this.#sizeSync.untrack(id);
 	}
 
 	/** Wait for any generated image still catching up with a size change. */
@@ -548,15 +559,30 @@ export class SequenceSourceRegistry {
 	 * which an image decoded on an earlier add has passed. */
 	async #fillThumbnails(list: SequenceSource[]) {
 		const stored = await getMediaProbes(list.map((s) => s.id));
-		const made: MediaProbe[] = [];
+		let made: MediaProbe[] = [];
 		const failed: SequenceSource[] = [];
+		const flushProbes = () => {
+			if (made.length === 0) return;
+			const batch = made;
+			made = [];
+			void putMediaProbes(batch).catch(() => {});
+		};
 		/** False when the decode failed and the source is still in the pool. */
 		const fill = async (src: SequenceSource): Promise<boolean> => {
 			let thumb: MediaProbe | null = stored.get(src.id) ?? null;
 			if (!thumb?.thumb) {
+				// Hidden cut-list slides never show as pool chips; their cut list makes its own thumb.
+				if (this.#frozenSlides.has(src.id)) {
+					const live = this.#disposed ? undefined : this.get(src.id);
+					if (live) live.thumbPending = false;
+					return true;
+				}
 				const fresh = await makeThumb(src.file);
 				thumb = fresh && { id: src.id, ...fresh, duration: 0 };
-				if (thumb) made.push(thumb);
+				if (thumb) {
+					made.push(thumb);
+					if (made.length >= 12) flushProbes();
+				}
 			}
 			// Removed while we were decoding, or the registry is gone.
 			const live = this.#disposed ? undefined : this.get(src.id);
@@ -590,7 +616,7 @@ export class SequenceSourceRegistry {
 			unreadable.push(live);
 			this.remove(src.id);
 		}
-		void putMediaProbes(made).catch(() => {});
+		flushProbes();
 		if (unreadable.length > 0 && !this.#disposed) {
 			this.#onUnreadable?.(unreadable);
 		}

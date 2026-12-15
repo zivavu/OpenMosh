@@ -83,6 +83,7 @@ void main() {
   else ramp = nightVisionRamp(luma);
   outColor = vec4(mix(c.rgb, ramp, u_intensity), c.a);
 }`,
+	isNoop: (v) => (v.intensity as number) <= 0.0001,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_intensity", v.intensity as number);
 		const p = v.palette as string;

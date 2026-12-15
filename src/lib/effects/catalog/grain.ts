@@ -95,6 +95,7 @@ void main() {
   }
   outColor = vec4(clamp(result, 0.0, 1.0), c.a);
 }`,
+	isNoop: (v) => (v.amount as number) <= 0.0001,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_amount", v.amount as number);
 		setFloat(gl, l, "u_rgb", v.rgb as number);

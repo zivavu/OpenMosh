@@ -55,10 +55,10 @@ void main() {
   if (abs(u_amount) <= 0.0001) { outColor = orig; return; }
   // Each pixel is pushed by its own red/green, read as a vector, so content flows
   // with its colour. One lookup keeps the result crisp.
-  float rad = u_angle * 3.14159265 / 180.0;
+  float rad = u_angle * (3.14159265 / 180.0);
   float ca = cos(rad);
   float sa = sin(rad);
-  vec2 push = mat2(ca, -sa, sa, ca) * (orig.rg - 0.5) * u_amount * 0.2;
+  vec2 push = mat2(ca, -sa, sa, ca) * (orig.rg - 0.5) * (u_amount * 0.2);
   vec4 moved = at(v_uv + push);
   if (u_trail <= 0.0) {
     outColor = moved;
@@ -66,10 +66,14 @@ void main() {
   }
   // Trail ghosts the path the pixel was pushed along; endpoints reuse orig & moved.
   vec4 path = orig + moved;
+  vec2 stepUv = push * (1.0 / float(TRAIL_STEPS - 1));
+  vec2 p = v_uv;
   for (int i = 1; i < TRAIL_STEPS - 1; i++) {
-    path += at(v_uv + push * (float(i) / float(TRAIL_STEPS - 1)));
+    p += stepUv;
+    path += at(p);
   }
-  outColor = mix(moved, path / float(TRAIL_STEPS), u_trail);
+  outColor = mix(moved, path * (1.0 / float(TRAIL_STEPS)), u_trail);
 }`,
+	isNoop: (v) => Math.abs(v.amount as number) <= 0.0001,
 	setUniforms: floats("amount", "angle", "trail"),
 };

@@ -71,5 +71,6 @@ void main() {
 }`,
 	animated: true,
 	linearFilter: true,
+	isNoop: (v) => (v.amplitude as number) <= 0.0001,
 	setUniforms: floats("amplitude", "decay"),
 };

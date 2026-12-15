@@ -44,5 +44,6 @@ void main() {
   outColor = texture(u_texture, v_uv + off);
 }`,
 	animated: true,
+	isNoop: (v) => (v.amount as number) <= 0.0001,
 	setUniforms: floats("amount"),
 };

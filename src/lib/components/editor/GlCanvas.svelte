@@ -1170,6 +1170,9 @@
 			} else {
 				r = new GlRenderer(canvas);
 				activeCanvas = canvas;
+				// Direct loads (e.g. #editor/<id>) skip UploadScreen's warm-up, so link
+				// remaining shaders in idle slices before an auto-mosh clip rolls them.
+				void r.warmShaders();
 			}
 
 			renderer = r;

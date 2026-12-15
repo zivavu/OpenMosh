@@ -26,6 +26,7 @@ import {
 	type ResolvedMediaLayer,
 } from "../media/resolve";
 import {
+	isIdleSourceEdit,
 	sampleSourceEdit,
 	wrapSourceTime,
 	type SourceEdit,
@@ -59,6 +60,7 @@ import {
 	TEXT_BLEND_FRAG,
 	TEXT_MOVE_FRAG,
 	LAYER_TRANSFORM_FRAG,
+	LAYER_PLACE_PLAIN_FRAG,
 	EFFECT_SHADERS,
 	type EffectShaderDef,
 } from "./effect-shaders";
@@ -139,7 +141,21 @@ interface OverlayTexture {
 	sig: string;
 	mipmapped?: boolean;
 	pivot?: [number, number] | null;
+	/** True when `tex` is borrowed from `stillTextureCache` rather than owned by the lane. */
+	cached?: boolean;
+	cacheKey?: string;
 }
+
+interface StillCacheEntry {
+	tex: WebGLTexture;
+	w: number;
+	h: number;
+	mipmapped: boolean;
+	bytes: number;
+}
+
+/** GPU budget for cached cut-list slide textures so fast cuts reuse resident textures. */
+const MAX_STILL_CACHE_BYTES = 256 * 1024 * 1024;
 
 function liveSignature(
 	w: number,
@@ -383,10 +399,16 @@ const MODEL_MAX_TEXTURE = 2;
 /** How far a layer's chain buffer grows past the frame to keep its media sharp
  * inside a bleed margin; a wider bleed renders the media softer from here. */
 const MAX_LAYER_CHAIN_SCALE = 2;
+/** Preview caps wide bleeds tighter than export so stacked bled layers stay fluid. */
+const MAX_PREVIEW_LAYER_CHAIN_SCALE = 1.5;
 /** A rotation this small still lands a layer's pixels on the frame's. */
 const UNROTATED = 1e-6;
 /** Chain buffer sets kept for bled layers, one per size in use. */
-const MAX_LAYER_CHAIN_SETS = 3;
+const MAX_LAYER_CHAIN_SETS = 12;
+/** Idle frames before an unused chain buffer set or pooled feedback pair is freed. */
+const LAYER_CHAIN_IDLE_FRAMES = 120;
+/** Retired feedback pairs held for reuse by auto-mosh cuts at the same layer size. */
+const MAX_FEEDBACK_POOL = 8;
 
 interface FxFeedbackPair {
 	textures: [WebGLTexture, WebGLTexture];
@@ -416,6 +438,8 @@ interface LayerChainSet {
 	/** The media placed for the chain, and where the chain ends. */
 	src: { tex: WebGLTexture; fbo: WebGLFramebuffer };
 	dst: { tex: WebGLTexture; fbo: WebGLFramebuffer };
+	/** Render sequence number when this set was last used. */
+	lastUsed: number;
 }
 
 export class GlRenderer {
@@ -483,6 +507,8 @@ export class GlRenderer {
 	/** Private history buffers for feedback-reading effects (u_feedback), keyed by
 	 * instanceId: each feeds back its own output, so downstream effects can't loop. */
 	private fxFeedback = new Map<string, FxFeedbackPair>();
+	/** Retired feedback pairs pooled by size/format so auto-mosh cuts reuse GPU buffers. */
+	private fxFeedbackPool: { pair: FxFeedbackPair; lastUsed: number }[] = [];
 	private passthrough: CompiledProgram;
 	private compiled = new Map<
 		string,
@@ -501,6 +527,7 @@ export class GlRenderer {
 	private textBlendProgram: CompiledProgram | null = null;
 	private textMoveProgram: CompiledProgram | null = null;
 	private layerTransformProgram: CompiledProgram | null = null;
+	private layerPlacePlainProgram: CompiledProgram | null = null;
 	/** How many painted shapes stay resident: loose enough not to thrash a hand-keyed
 	 * track, tight enough to bound a long session. */
 	private static readonly MAX_MASK_TEXTURES = 24;
@@ -574,6 +601,9 @@ export class GlRenderer {
 		null;
 	/** By size, least recently used first. */
 	private layerChainSets = new Map<string, LayerChainSet>();
+	private renderSeq = 0;
+	private checkedFbo = false;
+	private checkedHdrFbo = false;
 	/** Set while a layer's chain runs at its own size: effects still measure the frame. */
 	private chainFrame: [number, number] | null = null;
 	/** Uploaded (pre-effect) media per media lane, keyed by lane id. */
@@ -582,6 +612,11 @@ export class GlRenderer {
 	private framedLayerFBOs = new Map<string, WebGLFramebuffer>();
 	/** A framed slide's raw upload, drawn into its lane's frame straight away. */
 	private frameStage: { tex: WebGLTexture; w: number; h: number } | null = null;
+	/** LRU cache of uploaded cut-list slide textures on the GPU. */
+	private stillTextureCache = new Map<string, StillCacheEntry>();
+	private stillCacheBytes = 0;
+	/** Reusable FBO for rendering framed cut-list slides into cached textures. */
+	private slideCacheFBO: WebGLFramebuffer | null = null;
 	/** Lanes showing a 3D model, and which one; their texture is redrawn every frame. */
 	private modelLayers = new Map<string, string>();
 	/** Last drawn pose/camera key per model layer, to skip redundant redraws. */
@@ -724,6 +759,7 @@ export class GlRenderer {
 		this.textBlendProgram = this.compile(TEXT_BLEND_FRAG);
 		this.textMoveProgram = this.compile(TEXT_MOVE_FRAG);
 		this.layerTransformProgram = this.compile(LAYER_TRANSFORM_FRAG);
+		this.layerPlacePlainProgram = this.compile(LAYER_PLACE_PLAIN_FRAG);
 		// Effect and transition programs compile on first use: linking all ~60 costs
 		// Firefox nearly two seconds on the main thread, and a constructor can't yield.
 	}
@@ -1443,12 +1479,53 @@ export class GlRenderer {
 		};
 	}
 
+	/** Bind a previously cached cut-list slide texture to `key` without re-uploading. */
+	useCachedLayerImage(key: string, cacheKey: string): boolean {
+		const hit = this.stillTextureCache.get(cacheKey);
+		if (!hit) return false;
+		// Refresh LRU order.
+		this.stillTextureCache.delete(cacheKey);
+		this.stillTextureCache.set(cacheKey, hit);
+		this.leaveModel(key);
+		this.leaveGenerator(key);
+		const prev = this.mediaLayerTextures.get(key);
+		if (prev && !prev.cached) {
+			const fbo = this.framedLayerFBOs.get(key);
+			if (fbo) {
+				this.gl.deleteFramebuffer(fbo);
+				this.framedLayerFBOs.delete(key);
+			}
+			this.gl.deleteTexture(prev.tex);
+		}
+		this.mediaLayerTextures.set(key, {
+			tex: hit.tex,
+			w: hit.w,
+			h: hit.h,
+			sig: "",
+			mipmapped: hit.mipmapped,
+			cached: true,
+			cacheKey,
+		});
+		return true;
+	}
+
 	/** Sized as the image itself, whatever the texture holds: the layer's box comes from
-	 * it. In a slideshow's frame, the box is the frame's. */
-	updateLayerImage(key: string, image: SourceImage, slideFrame?: SlideFrame) {
+	 * it. In a slideshow's frame, the box is the frame's. When `cacheKey` is set (cut-list
+	 * slides), the uploaded/framed texture is kept in a bounded GPU LRU cache. */
+	updateLayerImage(
+		key: string,
+		image: SourceImage,
+		slideFrame?: SlideFrame,
+		cacheKey?: string,
+	) {
+		if (cacheKey && this.useCachedLayerImage(key, cacheKey)) return;
 		const source = this.fitImage(image);
 		const w = imageWidth(image);
 		const h = imageHeight(image);
+		if (cacheKey) {
+			this.uploadCachedLayerImage(key, source, w, h, slideFrame, cacheKey);
+			return;
+		}
 		if (slideFrame) this.uploadFramedLayer(key, source, w, h, slideFrame);
 		else this.uploadLayerTexture(key, source, w, h);
 	}
@@ -1586,7 +1663,7 @@ export class GlRenderer {
 		}
 		const entry = this.mediaLayerTextures.get(key);
 		if (!entry) return;
-		this.gl.deleteTexture(entry.tex);
+		if (!entry.cached) this.gl.deleteTexture(entry.tex);
 		this.mediaLayerTextures.delete(key);
 	}
 
@@ -1629,11 +1706,136 @@ export class GlRenderer {
 
 	private layerEntry(key: string): OverlayTexture {
 		let entry = this.mediaLayerTextures.get(key);
-		if (!entry) {
+		if (!entry || entry.cached) {
 			entry = { tex: this.createLayerTexture(), w: 0, h: 0, sig: "" };
 			this.mediaLayerTextures.set(key, entry);
 		}
 		return entry;
+	}
+
+	private uploadCachedLayerImage(
+		key: string,
+		source: TexImageSource,
+		w: number,
+		h: number,
+		slideFrame: SlideFrame | undefined,
+		cacheKey: string,
+	) {
+		if (w <= 0 || h <= 0) return;
+		const gl = this.gl;
+		const tw = slideFrame ? slideFrame.width : w;
+		const th = slideFrame ? slideFrame.height : h;
+		const bytes = tw * th * 4;
+		if (bytes > MAX_STILL_CACHE_BYTES) {
+			if (slideFrame) this.uploadFramedLayer(key, source, w, h, slideFrame);
+			else this.uploadLayerTexture(key, source, w, h);
+			return;
+		}
+		this.evictStillCache(bytes);
+		const tex = this.createLayerTexture();
+		if (slideFrame) {
+			const stage = (this.frameStage ??= {
+				tex: this.createLayerTexture(),
+				w: 0,
+				h: 0,
+			});
+			this.uploadInto(stage, source, w, h);
+			gl.bindTexture(gl.TEXTURE_2D, tex);
+			gl.texImage2D(
+				gl.TEXTURE_2D,
+				0,
+				gl.RGBA,
+				tw,
+				th,
+				0,
+				gl.RGBA,
+				gl.UNSIGNED_BYTE,
+				null,
+			);
+			const fbo = (this.slideCacheFBO ??= gl.createFramebuffer());
+			if (!fbo) {
+				gl.deleteTexture(tex);
+				this.uploadFramedLayer(key, source, w, h, slideFrame);
+				return;
+			}
+			gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+			gl.framebufferTexture2D(
+				gl.FRAMEBUFFER,
+				gl.COLOR_ATTACHMENT0,
+				gl.TEXTURE_2D,
+				tex,
+				0,
+			);
+			this.drawIntoFrame(stage.tex, w, h, slideFrame);
+			gl.framebufferTexture2D(
+				gl.FRAMEBUFFER,
+				gl.COLOR_ATTACHMENT0,
+				gl.TEXTURE_2D,
+				null,
+				0,
+			);
+			gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+		} else {
+			this.uploadInto({ tex, w: 0, h: 0 }, source, w, h);
+		}
+		this.stillTextureCache.set(cacheKey, {
+			tex,
+			w: tw,
+			h: th,
+			mipmapped: false,
+			bytes,
+		});
+		this.stillCacheBytes += bytes;
+		this.useCachedLayerImage(key, cacheKey);
+	}
+
+	private evictStillCache(neededBytes: number) {
+		if (this.stillCacheBytes + neededBytes <= MAX_STILL_CACHE_BYTES) return;
+		const inUse = new Set<WebGLTexture>();
+		for (const entry of this.mediaLayerTextures.values()) {
+			if (entry.cached) inUse.add(entry.tex);
+		}
+		for (const [k, item] of this.stillTextureCache) {
+			if (this.stillCacheBytes + neededBytes <= MAX_STILL_CACHE_BYTES) break;
+			if (inUse.has(item.tex)) continue;
+			this.gl.deleteTexture(item.tex);
+			this.stillCacheBytes -= item.bytes;
+			this.stillTextureCache.delete(k);
+		}
+	}
+
+	private drawIntoFrame(
+		srcTex: WebGLTexture,
+		w: number,
+		h: number,
+		frame: SlideFrame,
+	) {
+		const gl = this.gl;
+		const fw = frame.width;
+		const fh = frame.height;
+		const k =
+			frame.fit === "cover"
+				? Math.max(fw / w, fh / h)
+				: Math.min(fw / w, fh / h);
+		const dw = frame.fit === "stretch" ? fw : Math.round(w * k);
+		const dh = frame.fit === "stretch" ? fh : Math.round(h * k);
+		gl.viewport(0, 0, fw, fh);
+		if (dw < fw || dh < fh) {
+			gl.clearColor(0, 0, 0, 0);
+			gl.clear(gl.COLOR_BUFFER_BIT);
+		}
+		gl.viewport(Math.round((fw - dw) / 2), Math.round((fh - dh) / 2), dw, dh);
+		gl.useProgram(this.passthrough.program);
+		gl.bindVertexArray(this.quadVAO);
+		gl.activeTexture(gl.TEXTURE0);
+		gl.bindTexture(gl.TEXTURE_2D, srcTex);
+		if (this.passthrough.uniforms["u_texture"]) {
+			gl.uniform1i(this.passthrough.uniforms["u_texture"], 0);
+		}
+		if (this.passthrough.uniforms["u_flipY"]) {
+			gl.uniform1f(this.passthrough.uniforms["u_flipY"], 1.0);
+		}
+		gl.drawArrays(gl.TRIANGLES, 0, 6);
 	}
 
 	/** Upload `source` into `target`, keeping its storage when the size holds: a
@@ -1732,32 +1934,11 @@ export class GlRenderer {
 			fbo = made;
 			this.framedLayerFBOs.set(key, fbo);
 		}
-		const fw = frame.width;
-		const fh = frame.height;
-		const k =
-			frame.fit === "cover"
-				? Math.max(fw / w, fh / h)
-				: Math.min(fw / w, fh / h);
-		const dw = frame.fit === "stretch" ? fw : Math.round(w * k);
-		const dh = frame.fit === "stretch" ? fh : Math.round(h * k);
 		gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-		gl.viewport(0, 0, fw, fh);
-		gl.clearColor(0, 0, 0, 0);
-		gl.clear(gl.COLOR_BUFFER_BIT);
-		gl.viewport(Math.round((fw - dw) / 2), Math.round((fh - dh) / 2), dw, dh);
-		gl.useProgram(this.passthrough.program);
-		gl.bindVertexArray(this.quadVAO);
-		gl.activeTexture(gl.TEXTURE0);
-		gl.bindTexture(gl.TEXTURE_2D, stage.tex);
-		if (this.passthrough.uniforms["u_texture"]) {
-			gl.uniform1i(this.passthrough.uniforms["u_texture"], 0);
-		}
-		if (this.passthrough.uniforms["u_flipY"]) {
-			gl.uniform1f(this.passthrough.uniforms["u_flipY"], 1.0);
-		}
-		gl.drawArrays(gl.TRIANGLES, 0, 6);
+		this.drawIntoFrame(stage.tex, w, h, frame);
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-		this.mipmapLayer(entry.tex);
+		this.mipmapLayer(entry.tex, false);
+		entry.mipmapped = false;
 	}
 
 	get hasAltSource(): boolean {
@@ -1861,6 +2042,7 @@ export class GlRenderer {
 		// frames (Motion Mask's background) must keep their history through the resize.
 		const history = new Map(this.fxFeedback);
 		this.fxFeedback.clear();
+		this.clearFxFeedbackPool();
 		this.setupPingPong();
 		this.rescaleFxFeedback(history);
 	}
@@ -1877,7 +2059,7 @@ export class GlRenderer {
 				? this.createHdrTexture(this.imgW, this.imgH, false)
 				: this.createTexture(this.imgW, this.imgH);
 		const textures: [WebGLTexture, WebGLTexture] = [make(), make()];
-		const fbos = this.createFBOPair(textures);
+		const fbos = this.createFBOPair(textures, old.hdr);
 		const prev = old.textures[old.idx];
 		gl.bindTexture(gl.TEXTURE_2D, prev);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1907,6 +2089,7 @@ export class GlRenderer {
 	) {
 		this.takeBlankSource();
 		if (!this.sourceTexture || !this.ppTextures || !this.ppFBOs) return;
+		this.renderSeq++;
 
 		const post = livePostLayers(postLayers);
 		const live = this.beginLiveIds();
@@ -1934,6 +2117,7 @@ export class GlRenderer {
 			safeDt,
 			trace?.target ?? null,
 		);
+		this.gcLayerChainSets();
 		if (trace) this.startHighlightRead(trace);
 
 		// Nothing stacked, or nothing to interleave and nothing fading: one chain, no
@@ -2028,6 +2212,7 @@ export class GlRenderer {
 			this.render(effectsB, time, textLayers, post, mediaLayers);
 			return;
 		}
+		this.renderSeq++;
 
 		// Every chain stays alive for the whole blend, so collect feedback buffers
 		// against the union or rendering A would drop B's history.
@@ -2317,9 +2502,21 @@ export class GlRenderer {
 			// Stateful pre-passes key their history as "<instanceId>:<pass>".
 			const owner = id.includes(":") ? id.slice(0, id.indexOf(":")) : id;
 			if (!live.has(owner)) {
-				this.deleteTexturePair(pair.textures);
-				this.deleteFBOPair(pair.fbos);
 				this.fxFeedback.delete(id);
+				if (this.fxFeedbackPool.length < MAX_FEEDBACK_POOL) {
+					this.fxFeedbackPool.push({ pair, lastUsed: this.renderSeq });
+				} else {
+					this.deleteTexturePair(pair.textures);
+					this.deleteFBOPair(pair.fbos);
+				}
+			}
+		}
+		for (let i = this.fxFeedbackPool.length - 1; i >= 0; i--) {
+			const entry = this.fxFeedbackPool[i];
+			if (this.renderSeq - entry.lastUsed > LAYER_CHAIN_IDLE_FRAMES) {
+				this.deleteTexturePair(entry.pair.textures);
+				this.deleteFBOPair(entry.pair.fbos);
+				this.fxFeedbackPool.splice(i, 1);
 			}
 		}
 		for (const id of this.phaseMap.keys()) {
@@ -2479,7 +2676,7 @@ export class GlRenderer {
 				if (eff.defId === CAPTION_EFFECT_ID) {
 					this.renderCaption(eff, input, target);
 				} else {
-					this.renderTracking(eff, input, target, time);
+					this.renderTracking(eff, input, target, time, safeDt);
 				}
 				if (isLast) {
 					resultTex = outTex;
@@ -2744,18 +2941,47 @@ export class GlRenderer {
 			pair = this.fxFeedback.get(instanceId);
 		}
 		if (!pair) {
-			const make = () =>
-				hdr
-					? this.createHdrTexture(this.imgW, this.imgH, false)
-					: this.createTexture(this.imgW, this.imgH);
-			const textures: [WebGLTexture, WebGLTexture] = [make(), make()];
-			const fbos = this.createFBOPair(textures);
-			pair = { textures, fbos, idx: 0, hdr, w: this.imgW, h: this.imgH };
+			const recycled = this.takePooledFeedback(this.imgW, this.imgH, hdr);
+			if (recycled) {
+				recycled.idx = 0;
+				pair = recycled;
+			} else {
+				const make = () =>
+					hdr
+						? this.createHdrTexture(this.imgW, this.imgH, false)
+						: this.createTexture(this.imgW, this.imgH);
+				const textures: [WebGLTexture, WebGLTexture] = [make(), make()];
+				const fbos = this.createFBOPair(textures, hdr);
+				pair = { textures, fbos, idx: 0, hdr, w: this.imgW, h: this.imgH };
+			}
 			this.fxFeedback.set(instanceId, pair);
-			this.drawPass(this.passthrough, fbos[0], seedTex, 1.0, time);
-			this.drawPass(this.passthrough, fbos[1], seedTex, 1.0, time);
+			// Callers immediately read slot 0 (pair.idx) and overwrite slot 1, so only slot 0 needs seeding.
+			this.drawPass(this.passthrough, pair.fbos[0], seedTex, 1.0, time);
 		}
 		return pair;
+	}
+
+	private takePooledFeedback(
+		w: number,
+		h: number,
+		hdr: boolean,
+	): FxFeedbackPair | null {
+		for (let i = this.fxFeedbackPool.length - 1; i >= 0; i--) {
+			const { pair } = this.fxFeedbackPool[i];
+			if (pair.w === w && pair.h === h && pair.hdr === hdr) {
+				this.fxFeedbackPool.splice(i, 1);
+				return pair;
+			}
+		}
+		return null;
+	}
+
+	private clearFxFeedbackPool() {
+		for (const { pair } of this.fxFeedbackPool) {
+			this.deleteTexturePair(pair.textures);
+			this.deleteFBOPair(pair.fbos);
+		}
+		this.fxFeedbackPool.length = 0;
 	}
 
 	/** For effects with a speed param, accumulate phase so speed changes don't jump.
@@ -3409,16 +3635,28 @@ export class GlRenderer {
 			) {
 				this.mipmapLayer(entry.tex, true);
 				entry.mipmapped = true;
+				if (entry.cacheKey) {
+					const cached = this.stillTextureCache.get(entry.cacheKey);
+					if (cached) cached.mipmapped = true;
+				}
 			}
 			this.drawLayerPlacement(entry.tex, box, out.fbo, edit, 0, texSize);
 			return true;
 		}
 		const grow = this.bleedFactor(style);
 		const grown = { ...box, drawW: box.drawW * grow, drawH: box.drawH * grow };
-		const size = this.layerChainSize(grown, grow);
+		const softLightLive =
+			!!live &&
+			this.generatorQuality === "light" &&
+			LIGHT_GENERATOR_SCALE[liveKind(live.spec)!] < 1;
+		const size = this.layerChainSize(grown, grow, softLightLive);
 		if (!entry.mipmapped && (size.w < cropW * 0.99 || size.h < cropH * 0.99)) {
 			this.mipmapLayer(entry.tex, true);
 			entry.mipmapped = true;
+			if (entry.cacheKey) {
+				const cached = this.stillTextureCache.get(entry.cacheKey);
+				if (cached) cached.mipmapped = true;
+			}
 		}
 		const fade = this.edgeFade(style, grow);
 		const identityOut =
@@ -3477,8 +3715,14 @@ export class GlRenderer {
 	private layerChainSize(
 		grown: LayerBox,
 		grow: number,
+		softLightLive = false,
 	): { w: number; h: number; exact: boolean } {
-		const scale = Math.min(grow, MAX_LAYER_CHAIN_SCALE);
+		const maxScale = softLightLive
+			? 1
+			: this.capGeneratorRate
+				? MAX_PREVIEW_LAYER_CHAIN_SCALE
+				: MAX_LAYER_CHAIN_SCALE;
+		const scale = Math.min(grow, maxScale);
 		const area = this.imgW * this.imgH * scale * scale;
 		const max = this.maxTextureSize;
 		const w = Math.max(1, grown.drawW);
@@ -3553,14 +3797,19 @@ export class GlRenderer {
 		const key = `${w}x${h}`;
 		const held = this.layerChainSets.get(key);
 		if (held) {
+			held.lastUsed = this.renderSeq;
 			this.layerChainSets.delete(key);
 			this.layerChainSets.set(key, held);
 			return held;
 		}
-		while (this.layerChainSets.size >= MAX_LAYER_CHAIN_SETS) {
-			const oldest = this.layerChainSets.keys().next().value!;
-			this.deleteLayerChainSet(this.layerChainSets.get(oldest)!);
-			this.layerChainSets.delete(oldest);
+		if (this.layerChainSets.size >= MAX_LAYER_CHAIN_SETS) {
+			for (const [k, s] of this.layerChainSets) {
+				if (this.layerChainSets.size < MAX_LAYER_CHAIN_SETS) break;
+				// Never evict a set already used in the current frame.
+				if (s.lastUsed === this.renderSeq) continue;
+				this.deleteLayerChainSet(s);
+				this.layerChainSets.delete(k);
+			}
 		}
 		const target = () => {
 			const tex = this.createTexture(w, h);
@@ -3584,9 +3833,23 @@ export class GlRenderer {
 			maskBase: null,
 			src: target(),
 			dst: target(),
+			lastUsed: this.renderSeq,
 		};
 		this.layerChainSets.set(key, set);
 		return set;
+	}
+
+	/** Drop chain sets that have sat idle for a while or exceed the cache cap. */
+	private gcLayerChainSets() {
+		if (this.layerChainSets.size === 0) return;
+		for (const [key, set] of this.layerChainSets) {
+			if (set.lastUsed === this.renderSeq) continue;
+			const stale = this.renderSeq - set.lastUsed > LAYER_CHAIN_IDLE_FRAMES;
+			const over = this.layerChainSets.size > MAX_LAYER_CHAIN_SETS;
+			if (!stale && !over) continue;
+			this.deleteLayerChainSet(set);
+			this.layerChainSets.delete(key);
+		}
 	}
 
 	/** Trade the frame-sized chain buffers for `set`'s; a second call trades back. */
@@ -3928,26 +4191,56 @@ export class GlRenderer {
 		texSize?: { w: number; h: number },
 	) {
 		const gl = this.gl;
-		const prog = this.layerTransformProgram;
+		const plain = !edit || isIdleSourceEdit(edit);
+		const prog = plain
+			? this.layerPlacePlainProgram
+			: this.layerTransformProgram;
 		if (!prog) return;
 		// Before the target is bound: the fill draws into its own buffers.
-		const reach = texSize
-			? this.keyReach.run(tex, texSize.w, texSize.h, edit?.chromaKey)
-			: null;
-		const still = texSize ? this.stillMatte(tex, texSize, edit) : null;
+		const reach =
+			!plain && texSize
+				? this.keyReach.run(tex, texSize.w, texSize.h, edit?.chromaKey)
+				: null;
+		const still =
+			!plain && texSize ? this.stillMatte(tex, texSize, edit) : null;
 		gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO);
 		gl.viewport(0, 0, this.imgW, this.imgH);
+
+		// Clip fragment shading to the layer's axis-aligned bounding box when it
+		// leaves meaningful transparent margin (e.g. bled chain inputs, corner layers).
+		const c = Math.abs(Math.cos(box.rot));
+		const s = Math.abs(Math.sin(box.rot));
+		const halfW = (c * box.drawW + s * box.drawH) * 0.5;
+		const halfH = (s * box.drawW + c * box.drawH) * 0.5;
+		const cxPx = box.cx * this.imgW;
+		const cyPx = box.cy * this.imgH;
+		const x0 = Math.max(0, Math.floor(cxPx - halfW) - 1);
+		const y0 = Math.max(0, Math.floor(cyPx - halfH) - 1);
+		const x1 = Math.min(this.imgW, Math.ceil(cxPx + halfW) + 1);
+		const y1 = Math.min(this.imgH, Math.ceil(cyPx + halfH) + 1);
+		const sw = Math.max(0, x1 - x0);
+		const sh = Math.max(0, y1 - y0);
+		const scissor = sw * sh < this.imgW * this.imgH * 0.9;
+		if (scissor) {
+			gl.clearColor(0, 0, 0, 0);
+			gl.clear(gl.COLOR_BUFFER_BIT);
+			if (sw === 0 || sh === 0) return;
+			gl.enable(gl.SCISSOR_TEST);
+			gl.scissor(x0, y0, sw, sh);
+		}
+
 		gl.useProgram(prog.program);
 		if (prog.uniforms["u_flipY"]) gl.uniform1f(prog.uniforms["u_flipY"], 1.0);
 		if (prog.uniforms["u_edgeFade"]) {
 			gl.uniform1f(prog.uniforms["u_edgeFade"], edgeFade);
 		}
-		this.setSourceEditUniforms(prog, edit, reach, still);
+		if (!plain) this.setSourceEditUniforms(prog, edit, reach, still);
 		this.setLayerBoxUniforms(prog, box);
 		gl.activeTexture(gl.TEXTURE0);
 		gl.bindTexture(gl.TEXTURE_2D, tex);
 		if (prog.uniforms["u_texture"]) gl.uniform1i(prog.uniforms["u_texture"], 0);
 		gl.drawArrays(gl.TRIANGLES, 0, 6);
+		if (scissor) gl.disable(gl.SCISSOR_TEST);
 	}
 
 	private ensureMediaScratch(): {
@@ -4158,9 +4451,18 @@ export class GlRenderer {
 
 	private clearMediaLayerTextures() {
 		for (const entry of this.mediaLayerTextures.values()) {
-			this.gl.deleteTexture(entry.tex);
+			if (!entry.cached) this.gl.deleteTexture(entry.tex);
 		}
 		this.mediaLayerTextures.clear();
+		for (const item of this.stillTextureCache.values()) {
+			this.gl.deleteTexture(item.tex);
+		}
+		this.stillTextureCache.clear();
+		this.stillCacheBytes = 0;
+		if (this.slideCacheFBO) {
+			this.gl.deleteFramebuffer(this.slideCacheFBO);
+			this.slideCacheFBO = null;
+		}
 		for (const fbo of this.framedLayerFBOs.values()) {
 			this.gl.deleteFramebuffer(fbo);
 		}
@@ -4215,6 +4517,7 @@ export class GlRenderer {
 		inputTex: WebGLTexture,
 		targetFBO: WebGLFramebuffer,
 		time: number,
+		safeDt = 0,
 	) {
 		if (this.imgW <= 0 || this.imgH <= 0) return;
 		const params = readTrackingParams(eff.values);
@@ -4232,11 +4535,20 @@ export class GlRenderer {
 			(bState && !bState.lastGrid) ||
 			(!blocks && !state.prevLum)
 		) {
-			// First frame, time reset, or freshly switched look: blocking analyze so a
-			// paused or single-frame render populates immediately.
-			this.abortPendingSaliency(true);
-			this.analyzeSaliencySync(state, params, inputTex, time);
-			state.lastAnalyze = time;
+			if (this.capGeneratorRate && safeDt > 0) {
+				// Live preview playback: avoid stalling the GPU pipeline with a sync
+				// readPixels on auto-mosh cuts; the async PBO populates on the next frame.
+				this.pollSaliency();
+				if (!this.salFence) {
+					this.startSaliencyRead(state, params, inputTex, time);
+					state.lastAnalyze = time;
+				}
+			} else {
+				// Paused, single-frame, or export: blocking analyze populates immediately.
+				this.abortPendingSaliency(true);
+				this.analyzeSaliencySync(state, params, inputTex, time);
+				state.lastAnalyze = time;
+			}
 		} else {
 			// Steady state: collect the previous async readback once its fence signals, then
 			// start the next on cadence.
@@ -4539,6 +4851,7 @@ export class GlRenderer {
 		this.textBlendProgram = null;
 		this.textMoveProgram = null;
 		this.layerTransformProgram = null;
+		this.layerPlacePlainProgram = null;
 		this.keyReach.dispose();
 		this.maskReach.dispose();
 		this.plateMatte.dispose();
@@ -4569,6 +4882,7 @@ export class GlRenderer {
 			this.deleteFBOPair(pair.fbos);
 		}
 		this.fxFeedback.clear();
+		this.clearFxFeedbackPool();
 		if (this.spectrumTexture) gl.deleteTexture(this.spectrumTexture);
 		this.spectrumTexture = null;
 		this.compiled.clear();
@@ -4804,15 +5118,21 @@ export class GlRenderer {
 	}
 
 	private warmCancelled = false;
+	private warmStarted = false;
 
 	/** Link remaining effects and transitions ahead of the first real render without
 	 * blocking startup or frames. Uses KHR_parallel_shader_compile when available so
 	 * LINK_STATUS never stalls the main thread. */
 	async warmShaders(sliceMs = 6): Promise<void> {
-		const nextIdle = (): Promise<void> =>
+		if (this.warmStarted) return;
+		this.warmStarted = true;
+		const nextIdle = (timeout?: number): Promise<void> =>
 			new Promise((resolve) => {
 				if (typeof requestIdleCallback === "function") {
-					requestIdleCallback(() => resolve(), { timeout: 120 });
+					requestIdleCallback(
+						() => resolve(),
+						timeout !== undefined ? { timeout } : undefined,
+					);
 				} else {
 					setTimeout(resolve, 16);
 				}
@@ -4862,7 +5182,7 @@ export class GlRenderer {
 					}
 					inflight.push(frag);
 				}
-				await nextIdle();
+				await nextIdle(120);
 				if (this.warmCancelled || gl.isContextLost()) return;
 				const sliceStart = performance.now();
 				for (let i = inflight.length - 1; i >= 0; i--) {
@@ -4972,7 +5292,10 @@ export class GlRenderer {
 
 	/** An FBO rendering into `tex`. Null only when the context refuses to make one;
 	 * an incomplete one is still returned, since draws against it fail harmlessly. */
-	private createRenderTarget(tex: WebGLTexture): WebGLFramebuffer | null {
+	private createRenderTarget(
+		tex: WebGLTexture,
+		hdr = false,
+	): WebGLFramebuffer | null {
 		const gl = this.gl;
 		const fbo = gl.createFramebuffer();
 		if (!fbo) return null;
@@ -4984,13 +5307,18 @@ export class GlRenderer {
 			tex,
 			0,
 		);
-		const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
-		if (
-			status !== gl.FRAMEBUFFER_COMPLETE &&
-			!reportedFBOStatuses.has(status)
-		) {
-			reportedFBOStatuses.add(status);
-			console.error(`Incomplete framebuffer (status 0x${status.toString(16)})`);
+		const checked = hdr ? this.checkedHdrFbo : this.checkedFbo;
+		if (!checked) {
+			const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+			if (status === gl.FRAMEBUFFER_COMPLETE) {
+				if (hdr) this.checkedHdrFbo = true;
+				else this.checkedFbo = true;
+			} else if (!reportedFBOStatuses.has(status)) {
+				reportedFBOStatuses.add(status);
+				console.error(
+					`Incomplete framebuffer (status 0x${status.toString(16)})`,
+				);
+			}
 		}
 		gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 		return fbo;
@@ -4998,10 +5326,11 @@ export class GlRenderer {
 
 	private createFBOPair(
 		textures: [WebGLTexture, WebGLTexture],
+		hdr = false,
 	): [WebGLFramebuffer, WebGLFramebuffer] {
 		return [
-			this.createRenderTarget(textures[0])!,
-			this.createRenderTarget(textures[1])!,
+			this.createRenderTarget(textures[0], hdr)!,
+			this.createRenderTarget(textures[1], hdr)!,
 		];
 	}
 
@@ -5027,6 +5356,7 @@ export class GlRenderer {
 			this.deleteFBOPair(pair.fbos);
 		}
 		this.fxFeedback.clear();
+		this.clearFxFeedbackPool();
 	}
 
 	private deleteLazyBuffers() {
@@ -5100,7 +5430,7 @@ export class GlRenderer {
 			this.createHdrTexture(this.hdrW, this.hdrH),
 			this.createHdrTexture(this.hdrW, this.hdrH),
 		];
-		this.hdrFBOs = this.createFBOPair(this.hdrTextures);
+		this.hdrFBOs = this.createFBOPair(this.hdrTextures, true);
 	}
 
 	/** Levels halve from the HDR size until the short side would drop under 8px. */
@@ -5124,9 +5454,9 @@ export class GlRenderer {
 				w,
 				h,
 				down,
-				downFBO: this.createRenderTarget(down)!,
+				downFBO: this.createRenderTarget(down, true)!,
 				up,
-				upFBO: this.createRenderTarget(up)!,
+				upFBO: this.createRenderTarget(up, true)!,
 			});
 		}
 	}

@@ -97,6 +97,8 @@ void main() {
   outColor = vec4(c, orig.a);
 }`,
 	linearFilter: true,
+	isNoop: (v) =>
+		(v.strength as number) <= 0.0001 && (v.passthru as number) >= 0.9999,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_strength", v.strength as number);
 		setFloat(gl, l, "u_passthru", v.passthru as number);
