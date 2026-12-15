@@ -345,6 +345,32 @@ export function deleteSequenceProxy(id: string): Promise<void> {
 	});
 }
 
+export async function deleteSequenceProxies(
+	ids: Iterable<string>,
+): Promise<void> {
+	const list = [...ids];
+	if (list.length === 0) return;
+	await write(PROXY_STORE, (store) => {
+		for (const id of list) store.delete(id);
+	});
+}
+
+export function clearSequenceProxies(): Promise<void> {
+	return write(PROXY_STORE, (store) => {
+		store.clear();
+	});
+}
+
+export async function deleteSequenceMediaMany(
+	ids: Iterable<string>,
+): Promise<void> {
+	const list = [...ids];
+	if (list.length === 0) return;
+	await write(STORE, (store) => {
+		for (const id of list) store.delete(id);
+	});
+}
+
 /** The stored probes for these ids; a miss, or storage that won't read, is left out. */
 export async function getMediaProbes(
 	ids: readonly string[],
@@ -547,7 +573,11 @@ export async function getSession(key: string): Promise<StoredSession | null> {
 
 /** Whether a session is stored, without counting as this tab having seen it. */
 export async function hasSession(key: string): Promise<boolean> {
-	return !!(await readOne<StoredSession>(SESSION_STORE, key));
+	const db = await openDb();
+	const found = await transact(db, SESSION_STORE, "readonly", (tx) =>
+		request(tx.objectStore(SESSION_STORE).getKey(key)),
+	);
+	return found !== undefined;
 }
 
 export function putSession(
@@ -633,8 +663,11 @@ async function pruneNow(): Promise<void> {
 
 	const allSessions = await getAllSessions();
 	const orphaned = allSessions.filter(isLegacySonglessSlideshow);
-	for (const stale of orphaned) {
-		await deleteSession(stale.key);
+	if (orphaned.length > 0) {
+		for (const stale of orphaned) noteSaved(SESSION_STORE, stale.key, null);
+		await write(SESSION_STORE, (store) => {
+			for (const stale of orphaned) store.delete(stale.key);
+		});
 	}
 
 	const sessions = allSessions.filter((s) => !orphaned.includes(s));
@@ -656,10 +689,12 @@ async function pruneNow(): Promise<void> {
 	const unreferenced = (
 		await readUnreferencedStamps(STORE, referenced, MAX_UNREFERENCED)
 	).sort((a, b) => a.addedAt - b.addedAt);
+	const staleMediaIds: string[] = [];
 	for (const entry of unreferenced.slice(0, -MAX_UNREFERENCED)) {
 		if (now - entry.addedAt < FRESH_MEDIA_MS) continue;
-		await deleteSequenceMedia(entry.id);
+		staleMediaIds.push(entry.id);
 	}
+	await deleteSequenceMediaMany(staleMediaIds);
 
 	// A proxy whose source is gone can never be looked up again, since its id
 	// derives from the source file.
@@ -672,9 +707,7 @@ async function pruneNow(): Promise<void> {
 	)
 		.sort((a, b) => b.addedAt - a.addedAt)
 		.slice(MAX_UNREFERENCED_PROXIES);
-	for (const entry of staleProxies) {
-		await deleteSequenceProxy(entry.id);
-	}
+	await deleteSequenceProxies(staleProxies.map((e) => e.id));
 
 	await pruneProbes(now);
 }
@@ -783,9 +816,12 @@ async function pruneTimelines(
 		)
 	).filter((t) => t !== undefined);
 	entries.sort((a, b) => b.updatedAt - a.updatedAt);
-	for (const stale of entries.slice(MAX_UNREFERENCED_TIMELINES)) {
-		await deleteTimeline(stale.key);
-	}
+	const stale = entries.slice(MAX_UNREFERENCED_TIMELINES);
+	if (stale.length === 0) return;
+	for (const s of stale) noteSaved(TIMELINE_STORE, s.key, null);
+	await write(TIMELINE_STORE, (store) => {
+		for (const s of stale) store.delete(s.key);
+	});
 }
 
 /** Rebuilds a `File`; the constructor defaults `lastModified` to `Date.now()`. */

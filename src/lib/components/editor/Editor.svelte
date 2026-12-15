@@ -448,8 +448,11 @@
 		}
 		void readGenerated(f).then((info) => {
 			if (f !== file) return;
-			if (info && isLiveSpec(info.spec)) singleLive = info.spec;
 			singleLiveChecked = f;
+			if (info && isLiveSpec(info.spec)) {
+				singleLive = info.spec;
+				return;
+			}
 			if (info)
 				primarySync.track(
 					"primary",

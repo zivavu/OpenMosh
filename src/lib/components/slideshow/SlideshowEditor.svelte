@@ -382,58 +382,95 @@
 		void makeSlideProxy(s.id, s.file);
 	}
 
-	async function generateThumb(id: string, file: File, objectUrl: string) {
-		const SIZE = 100;
-		let thumbUrl: string;
-		try {
-			const full = await createImageBitmap(file);
-			const scale = Math.max(SIZE / full.width, SIZE / full.height);
-			const cropW = SIZE / scale;
-			const cropH = SIZE / scale;
-			const cropped = await createImageBitmap(
-				full,
-				(full.width - cropW) / 2,
-				(full.height - cropH) / 2,
-				cropW,
-				cropH,
-			);
-			full.close();
-			const resized = await createImageBitmap(cropped, {
-				resizeWidth: SIZE,
-				resizeHeight: SIZE,
-				resizeQuality: "medium",
+	const THUMB_SIZE = 100;
+	const THUMB_CONCURRENCY = 4;
+	let thumbCanvas: OffscreenCanvas | null = null;
+	let thumbRunning = 0;
+	const thumbQueue: (() => void)[] = [];
+
+	function enqueueThumb(task: () => Promise<void>) {
+		const run = () => {
+			thumbRunning++;
+			void task().finally(() => {
+				thumbRunning--;
+				const next = thumbQueue.shift();
+				if (next) next();
 			});
-			cropped.close();
-			const canvas = new OffscreenCanvas(SIZE, SIZE);
-			canvas.getContext("2d")!.drawImage(resized, 0, 0);
-			resized.close();
-			const blob = await canvas.convertToBlob({
-				type: "image/jpeg",
-				quality: 0.8,
-			});
-			thumbUrl = URL.createObjectURL(blob);
-		} catch {
-			thumbUrl = objectUrl;
-		}
-		const s = slides.find((s) => s.id === id);
-		if (s) {
-			s.thumbUrl = thumbUrl;
-			s.thumbPending = false;
-		}
+		};
+		if (thumbRunning < THUMB_CONCURRENCY) run();
+		else thumbQueue.push(run);
 	}
+
+	function generateThumb(id: string, file: File, objectUrl: string) {
+		enqueueThumb(async () => {
+			if (!slideIndexById.has(id)) return;
+			let thumbUrl: string;
+			try {
+				const full = await createImageBitmap(file);
+				try {
+					const scale = Math.max(
+						THUMB_SIZE / full.width,
+						THUMB_SIZE / full.height,
+					);
+					const cropW = THUMB_SIZE / scale;
+					const cropH = THUMB_SIZE / scale;
+					const canvas = (thumbCanvas ??= new OffscreenCanvas(
+						THUMB_SIZE,
+						THUMB_SIZE,
+					));
+					const ctx = canvas.getContext("2d")!;
+					ctx.clearRect(0, 0, THUMB_SIZE, THUMB_SIZE);
+					ctx.drawImage(
+						full,
+						(full.width - cropW) / 2,
+						(full.height - cropH) / 2,
+						cropW,
+						cropH,
+						0,
+						0,
+						THUMB_SIZE,
+						THUMB_SIZE,
+					);
+					const blob = await canvas.convertToBlob({
+						type: "image/jpeg",
+						quality: 0.8,
+					});
+					thumbUrl = URL.createObjectURL(blob);
+				} finally {
+					full.close();
+				}
+			} catch {
+				thumbUrl = objectUrl;
+			}
+			const idx = slideIndexById.get(id);
+			const s = idx !== undefined ? slides[idx] : undefined;
+			if (s) {
+				s.thumbUrl = thumbUrl;
+				s.thumbPending = false;
+			} else if (thumbUrl !== objectUrl) {
+				URL.revokeObjectURL(thumbUrl);
+			}
+		});
+	}
+
+	/** Slides whose objectUrl was replaced by sizeSync (so loadSlideBitmap fetches the URL instead of slide.file). */
+	const resizedSlideIds = new Set<string>();
 
 	/** Removed slides awaiting Undo; their object URLs stay alive until the toast closes. */
 	const pendingRemovals = new Map<string, SlideshowSlide>();
 	const removalToastIds = new Set<number>();
 
 	const sizeSync = new GeneratedSizeSync((id, url) => {
-		const s = slides.find((s) => s.id === id) ?? pendingRemovals.get(id);
+		const idx = slideIndexById.get(id);
+		const s =
+			(idx !== undefined ? slides[idx] : undefined) ?? pendingRemovals.get(id);
 		if (!s) {
 			URL.revokeObjectURL(url);
 			return;
 		}
 		const old = s.objectUrl;
 		s.objectUrl = url;
+		resizedSlideIds.add(id);
 		if (previewImageSrc === old) previewImageSrc = url;
 		dropCachedImage(id);
 		URL.revokeObjectURL(old);
@@ -639,8 +676,11 @@
 	}
 
 	$effect(() => {
-		// Deep-read without cloning: a shallow read of `slides`/`config` never re-arms the debounce.
-		touchDeep(slides);
+		// Track only persisted slide fields so thumbnail/proxy progress doesn't re-arm saves.
+		for (let i = 0; i < slides.length; i++) {
+			slides[i].id;
+			slides[i].file;
+		}
 		touchDeep(config);
 		audio.spanStart;
 		audio.spanEnd;
@@ -799,7 +839,15 @@
 	let config: SlideshowConfig = $state(loadConfig());
 
 	$effect(() => {
-		writeJson(CONFIG_KEY, config);
+		const {
+			segments: _segments,
+			text: _text,
+			bpm: _bpm,
+			beatOffset: _beatOffset,
+			span: _span,
+			...settings
+		} = config;
+		writeJson(CONFIG_KEY, settings);
 	});
 
 	let currentTrackId = $state<string | null>(null);
@@ -979,7 +1027,30 @@
 		}
 	});
 
+	const slideIndexById = $derived.by(() => {
+		const map = new Map<string, number>();
+		for (let i = 0; i < slides.length; i++) map.set(slides[i].id, i);
+		return map;
+	});
+
+	const hasTextVolumeLinks = $derived.by(() => {
+		const tl = config.text;
+		if (!tl?.enabled) return false;
+		for (const lane of tl.lanes) {
+			if (!lane.enabled) continue;
+			for (const clip of lane.clips) {
+				for (const e of clip.effects) {
+					if (e.volumeLinks) {
+						for (const _ in e.volumeLinks) return true;
+					}
+				}
+			}
+		}
+		return false;
+	});
+
 	const playheadSlide = $derived.by(() => {
+		if (previewPlaying) return null;
 		const idx = slideIndexAtTime(textTime, config, slides.length);
 		return idx >= 0 ? (slides[idx] ?? null) : null;
 	});
@@ -1140,11 +1211,13 @@
 				response: DEFAULT_AUDIO_RESPONSE,
 			},
 			// Each text layer's chain follows the music too, read off the resolved layers.
-			...currentTextLayers().map((layer) => ({
-				scope: layer.laneId,
-				effects: layer.effects,
-				response: DEFAULT_AUDIO_RESPONSE,
-			})),
+			...(hasTextVolumeLinks
+				? currentTextLayers().map((layer) => ({
+						scope: layer.laneId,
+						effects: layer.effects,
+						response: DEFAULT_AUDIO_RESPONSE,
+					}))
+				: []),
 		],
 		initialOutputVolume:
 			loadSettings().outputVolume ?? DEFAULT_SETTINGS.outputVolume,
@@ -1405,9 +1478,9 @@
 			let victim: string | null = null;
 			let furthest = -1;
 			for (const id of imageCache.keys()) {
-				const i = slides.findIndex((s) => s.id === id);
+				const i = slideIndexById.get(id);
 				const ahead =
-					i < 0
+					i === undefined
 						? Number.MAX_SAFE_INTEGER
 						: (i - lastRequestedIndex + slides.length) % slides.length;
 				if (ahead > furthest) {
@@ -1425,12 +1498,14 @@
 		if ((imageCaps.get(slide.id) ?? 0) >= cap) return Promise.resolve();
 		const pending = imageDecodes.get(slide.id);
 		if (pending) return pending;
-		const job = fetch(slide.objectUrl)
-			.then((r) => r.blob())
+		const sourcePromise = resizedSlideIds.has(slide.id)
+			? fetch(slide.objectUrl).then((r) => r.blob())
+			: Promise.resolve(slide.file);
+		const job = sourcePromise
 			.then((blob) => decodeFittedOffThread(blob, cap))
 			.then((bitmap) => {
 				// Dropped while decoding, or decoded against a cap that has since changed.
-				if (!slides.some((s) => s.id === slide.id) || cap < bitmapCap) {
+				if (!slideIndexById.has(slide.id) || cap < bitmapCap) {
 					bitmap.close();
 					return;
 				}
@@ -1447,12 +1522,13 @@
 	}
 
 	function getCachedImage(slide: SlideshowSlide): ImageBitmap | undefined {
-		const at = slides.indexOf(slide);
-		if (at >= 0) {
+		const at = slideIndexById.get(slide.id);
+		if (at !== undefined) {
 			lastRequestedIndex = at;
 			for (let k = 1; k <= IMAGE_PREFETCH && k < slides.length; k++) {
 				const next = slides[(at + k) % slides.length];
 				if (next.kind === "image") void loadSlideBitmap(next);
+				else if (!videoSamplers.has(next.id)) void ensureSampler(next);
 			}
 		}
 		void loadSlideBitmap(slide);
@@ -1483,12 +1559,21 @@
 			displayH = height;
 		}
 
-		await Promise.all([
-			...slides.filter((s) => s.kind === "image").map(loadSlideBitmap),
-			...slides
-				.filter((s) => s.kind === "video")
-				.map((slide) => ensureSampler(slide).then(() => {})),
-		]);
+		// Pre-decode only the initial sliding window around the start position so large
+		// slideshows start right away; getCachedImage keeps the window warm as playback runs.
+		const startAt = timelineAxis?.staticTime ?? textTime;
+		const firstIdx = Math.max(
+			0,
+			slideIndexAtTime(startAt, config, slides.length),
+		);
+		const preloadCount = Math.min(slides.length, IMAGE_PREFETCH + 1);
+		const preloadJobs: Promise<void>[] = [];
+		for (let k = 0; k < preloadCount; k++) {
+			const slide = slides[(firstIdx + k) % slides.length];
+			if (slide.kind === "image") preloadJobs.push(loadSlideBitmap(slide));
+			else preloadJobs.push(ensureSampler(slide).then(() => {}));
+		}
+		await Promise.all(preloadJobs);
 
 		if (run !== previewRun || !previewPlaying || !glRenderer) return;
 

@@ -1,6 +1,6 @@
 /** One mode's saved projects, the same rows on the upload screen and in the drawer. */
 
-import { getAllTracks } from "../audio/track-library";
+import { getAllTrackMeta } from "../audio/track-library";
 import { projectKeyForSession } from "./project-names";
 import {
 	listSavedSequences,
@@ -69,7 +69,7 @@ export async function listAllRecentEdits(
 ): Promise<Partial<Record<ProjectMode, RecentEdit[]>>> {
 	const needsSessions = modes.some((m) => m !== "sequence");
 	const [tracks, sessions] = await Promise.all([
-		getAllTracks().catch(() => undefined),
+		getAllTrackMeta().catch(() => undefined),
 		needsSessions ? getAllSessions().catch(() => undefined) : undefined,
 	]);
 	const entries = await Promise.all(

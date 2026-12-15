@@ -5,6 +5,7 @@ import { getDefinition } from "../effects/hydrate";
 import { probeSlideVideo } from "../slideshow/video-sampler";
 import {
 	getAllSessions,
+	getMediaProbes,
 	getSequenceMediaByIds,
 	storedMediaToFile,
 	type SessionMode,
@@ -64,6 +65,8 @@ export function sourceThumb(id: string): Promise<string | null> {
 }
 
 async function makeThumb(id: string): Promise<string | null> {
+	const cached = (await getMediaProbes([id])).get(id)?.thumb;
+	if (cached) return URL.createObjectURL(cached);
 	const [entry] = await getSequenceMediaByIds([id]);
 	if (!entry) return null;
 	const file = storedMediaToFile(entry);

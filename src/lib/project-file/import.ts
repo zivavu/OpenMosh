@@ -6,7 +6,7 @@ import {
 } from "../audio/normalized-tracks";
 import {
 	addTrack,
-	getAllTracks,
+	getAllTrackMeta,
 	renameTrack,
 	trackFileName,
 } from "../audio/track-library";
@@ -154,15 +154,25 @@ function poolMedia({ manifest, byPath }: ProjectFile) {
 }
 
 /** The id is name, size and date; a different file stored under the same one would be
- * overwritten for every project using it, so the newcomer moves to a free id. */
+ * overwritten for every project using it, so the newcomer moves to a free id. Returns
+ * only the entries that are not already stored byte-for-byte. */
 async function keepStoredMediaApart(
 	media: { id: string; file: File; from: string }[],
 	sourceIds: Map<string, string>,
-) {
+): Promise<{ id: string; file: File; from: string }[]> {
+	if (media.length === 0) return [];
+	const initial = await getSequenceMediaByIds(media.map((m) => m.id));
+	const storedById = new Map(initial.map((s) => [s.id, s]));
+	const toWrite: { id: string; file: File; from: string }[] = [];
 	for (const m of media) {
+		let stored = storedById.get(m.id);
+		let alreadyStored = false;
 		for (let tries = 0; tries < 100; tries++) {
-			const [stored] = await getSequenceMediaByIds([m.id]);
-			if (!stored || (await sameBytes(stored.blob, m.file))) break;
+			if (!stored) break;
+			if (await sameBytes(stored.blob, m.file)) {
+				alreadyStored = true;
+				break;
+			}
 			m.file = new File([m.file], m.file.name, {
 				type: m.file.type,
 				lastModified: m.file.lastModified + 1,
@@ -170,8 +180,17 @@ async function keepStoredMediaApart(
 			m.id = stableSourceId(m.file);
 			if (m.id === m.from) sourceIds.delete(m.from);
 			else sourceIds.set(m.from, m.id);
+			stored = (await getSequenceMediaByIds([m.id]))[0];
 		}
+		if (!alreadyStored) toWrite.push(m);
 	}
+	return toWrite;
+}
+
+function samePoolIds(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+	return true;
 }
 
 /** What two copies of a project share, as a string that compares equal for them. */
@@ -189,18 +208,27 @@ function fingerprint(parts: {
 	});
 }
 
-/** A stored project's fingerprint, or null when it has nothing to compare. */
+/** A stored project's fingerprint, or null when it has nothing to compare or its pool/song differs. */
 async function storedFingerprint(
 	mode: ProjectFileMode,
 	key: string,
+	expectedPool: readonly string[],
+	expectedTrackId: string | null | undefined,
 ): Promise<string | null> {
 	if (mode === "sequence") {
-		const entry = (await getTimeline(`seq:${key}`)) as SeqEntry | null;
 		const pool = await loadMediaPool(key);
-		return entry && pool ? fingerprint({ pool, entry }) : null;
+		if (!pool || !samePoolIds(pool, expectedPool)) return null;
+		const entry = (await getTimeline(`seq:${key}`)) as SeqEntry | null;
+		return entry ? fingerprint({ pool, entry }) : null;
 	}
 	const session = await getSession(key);
-	if (!session) return null;
+	if (
+		!session ||
+		(session.trackId ?? null) !== (expectedTrackId ?? null) ||
+		!samePoolIds(session.sourceIds, expectedPool)
+	) {
+		return null;
+	}
 	const timelineKey = sessionTimelineKeys(session)[0];
 	const entry = timelineKey
 		? ((await getTimeline(timelineKey)) as SeqEntry | null)
@@ -221,26 +249,37 @@ export async function findStoredCopy(
 	const { manifest, byPath } = project;
 	const { sourceIds } = poolMedia(project);
 
-	const tracks = await getAllTracks();
+	const tracks = await getAllTrackMeta();
 	const trackIds = new Map<string, string>();
 	for (const item of manifest.songs) {
 		const size = byPath.get(item.path)?.size;
 		const local = tracks.find(
-			(t) => trackFileName(t) === item.fileName && t.blob.size === size,
+			(t) => trackFileName(t) === item.fileName && t.size === size,
 		);
 		if (!local) return null;
 		if (local.id !== item.trackId) trackIds.set(item.trackId, local.id);
 	}
-	const incoming = fingerprint({
-		pool: manifest.pool.map((p) => sourceIds.get(p.id) ?? p.id),
-		entry: manifest.entry && remapProject(manifest.entry, trackIds, sourceIds),
-		state: manifest.state,
-		trackId:
-			manifest.trackId && (trackIds.get(manifest.trackId) ?? manifest.trackId),
-	});
+	const expectedPool = manifest.pool.map((p) => sourceIds.get(p.id) ?? p.id);
+	const expectedTrackId =
+		manifest.trackId && (trackIds.get(manifest.trackId) ?? manifest.trackId);
+	let incoming: string | null = null;
 
 	for (const listed of await listedProjects(manifest.mode)) {
-		if ((await storedFingerprint(manifest.mode, listed.key)) === incoming) {
+		const stored = await storedFingerprint(
+			manifest.mode,
+			listed.key,
+			expectedPool,
+			expectedTrackId,
+		);
+		if (stored === null) continue;
+		incoming ??= fingerprint({
+			pool: expectedPool,
+			entry:
+				manifest.entry && remapProject(manifest.entry, trackIds, sourceIds),
+			state: manifest.state,
+			trackId: expectedTrackId,
+		});
+		if (stored === incoming) {
 			return { mode: manifest.mode, ...listed };
 		}
 	}
@@ -286,8 +325,8 @@ export async function storeProjectFile(
 		// Media first: the timeline is written last, so a failure partway leaves an
 		// unregistered project whose media the next prune cleans up.
 		const { sourceIds, media } = poolMedia(project);
-		await keepStoredMediaApart(media, sourceIds);
-		if (media.length > 0) await putSequenceMedia(media);
+		const freshMedia = await keepStoredMediaApart(media, sourceIds);
+		if (freshMedia.length > 0) await putSequenceMedia(freshMedia);
 
 		const trackIds = new Map<string, string>();
 		const storedTracks = new Set<string>();

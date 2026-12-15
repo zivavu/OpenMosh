@@ -3,7 +3,7 @@
 import {
 	clearTracks,
 	deleteTrack,
-	getAllTracks,
+	getAllTrackMeta,
 	getTrack,
 } from "../audio/track-library";
 import {
@@ -13,6 +13,7 @@ import {
 import {
 	customFonts,
 	getCustomFontSizes,
+	loadCustomFonts,
 	removeCustomFont,
 } from "../text-overlay/custom-fonts.svelte";
 import {
@@ -24,9 +25,10 @@ import {
 import { isProjectKey, listSavedSequences } from "./saved-sequences";
 import {
 	clearAllSequenceStores,
+	clearSequenceProxies,
 	deleteMediaPool,
-	deleteSequenceMedia,
-	deleteSequenceProxy,
+	deleteSequenceMediaMany,
+	deleteSequenceProxies,
 	deleteSession,
 	deleteTimeline,
 	getAllMediaPools,
@@ -192,8 +194,9 @@ export async function loadStorageInventory(): Promise<StorageInventory> {
 			getAllSessions(),
 			getAllTimelines(),
 			getAllSequenceProxies(),
-			getAllTracks(),
+			getAllTrackMeta(),
 			getCustomFontSizes().catch(() => new Map<string, number>()),
+			loadCustomFonts().catch(() => {}),
 		]);
 
 	const proxySizeById = new Map(proxies.map((p) => [p.id, p.blob.size]));
@@ -287,7 +290,7 @@ export async function loadStorageInventory(): Promise<StorageInventory> {
 		return {
 			trackId: id,
 			name: names[id] ?? track.name,
-			trackSize: track.blob.size,
+			trackSize: track.size,
 			modes,
 			media: mediaItems,
 			mediaSize: sizeOf(mediaItems),
@@ -359,7 +362,7 @@ export async function loadStorageInventory(): Promise<StorageInventory> {
 
 	const totals = {
 		media: media.reduce((n, m) => n + m.blob.size, 0),
-		tracks: tracks.reduce((n, t) => n + t.blob.size, 0),
+		tracks: tracks.reduce((n, t) => n + t.size, 0),
 		proxies: proxies.reduce((n, p) => n + p.blob.size, 0),
 		work:
 			timelines.reduce((n, t) => n + jsonSize(t.state), 0) +
@@ -461,10 +464,11 @@ async function dropOrphanedMedia(ids: Iterable<string>): Promise<void> {
 	for (const pool of pools)
 		for (const id of pool.sourceIds) candidates.delete(id);
 	for (const s of sessions) for (const id of s.sourceIds) candidates.delete(id);
-	for (const id of candidates) {
-		await deleteSequenceMedia(id);
-		await deleteSequenceProxy(id);
-	}
+	if (candidates.size === 0) return;
+	await Promise.all([
+		deleteSequenceMediaMany(candidates),
+		deleteSequenceProxies(candidates),
+	]);
 }
 
 /** The upload screen paints from these mirrors; keep them honest. */
@@ -586,8 +590,7 @@ export async function deleteUnassignedMedia(
 
 /** Preview re-encodes; each rebuilds itself the next time its video opens. */
 export async function deleteAllProxies(): Promise<void> {
-	for (const p of await getAllSequenceProxies())
-		await deleteSequenceProxy(p.id);
+	await clearSequenceProxies();
 }
 
 export async function deleteFont(id: string): Promise<void> {
@@ -599,6 +602,7 @@ export async function deleteEverything(): Promise<void> {
 	await clearAllSequenceStores();
 	forgetSavedSession();
 	await clearTracks();
+	await loadCustomFonts().catch(() => {});
 	for (const font of customFonts()) await removeCustomFont(font.id);
 	forgetAllTrackEntries();
 	clearProjectNames();

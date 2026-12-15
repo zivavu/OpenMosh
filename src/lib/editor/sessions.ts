@@ -1,10 +1,10 @@
 /** Resumable edits for single and slideshow mode, each under its own key. */
 
 import {
-	getAllTracks,
+	getAllTrackMeta,
 	getTrack,
 	trackToFile,
-	type StoredTrack,
+	type TrackMeta,
 } from "../audio/track-library";
 import { createListCache } from "../storage";
 import { generateId } from "../effects/types";
@@ -68,7 +68,7 @@ async function shownLabels(
 ): Promise<string[]> {
 	const [sessions, tracks] = await Promise.all([
 		getAllSessions(),
-		getAllTracks(),
+		getAllTrackMeta(),
 	]);
 	const trackName = new Map(tracks.map((t) => [t.id, t.name]));
 	const names = readProjectNames();
@@ -156,7 +156,9 @@ export async function saveSession(
 	// Saved edits are the open one, so this is what a reload comes back to.
 	rememberLastOpened({ mode, key });
 	// Refresh the mirror so the upload screen paints this edit next time.
-	await listSavedSessions(mode).catch(() => {});
+	if (isNew || !touchCachedSession(mode, key, sourceIds.length, Date.now())) {
+		await listSavedSessions(mode).catch(() => {});
+	}
 	return true;
 }
 
@@ -204,6 +206,14 @@ export async function openSession(key: string): Promise<OpenedSession | null> {
 			trackFile = trackToFile(track);
 		}
 	}
+	// Seed savedHere so subsequent edits on a reopened session take the fast path.
+	savedHere.set(key, {
+		key: session.key,
+		mode: session.mode,
+		label: session.label,
+		trackId: session.trackId,
+		sourceIds: session.sourceIds,
+	});
 	return {
 		key,
 		files,
@@ -217,14 +227,14 @@ export async function listSavedSessions(
 	mode: SessionMode,
 	prefetched?: {
 		sessions?: readonly StoredSession[];
-		tracks?: readonly Pick<StoredTrack, "id" | "name">[];
+		tracks?: readonly Pick<TrackMeta, "id" | "name">[];
 	},
 ): Promise<SavedSession[]> {
 	let sessions, tracks;
 	try {
 		[sessions, tracks] = await Promise.all([
 			prefetched?.sessions ?? getAllSessions(),
-			prefetched?.tracks ?? getAllTracks(),
+			prefetched?.tracks ?? getAllTrackMeta(),
 		]);
 	} catch {
 		// A transient failure shouldn't blank the section.
