@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { backdropClose } from "../../actions/backdrop-close";
-	import { modalDialog } from "../../actions/modal-dialog";
+	import { isTopModal, modalDialog } from "../../actions/modal-dialog";
 	import type { Snippet } from "svelte";
 	import { X } from "lucide-svelte";
 
@@ -12,7 +12,7 @@
 		label?: string;
 		/** Beside the title, dimmer: a size, a state. */
 		sub?: string;
-		/** While busy the overlay and close button refuse to close. */
+		/** While busy the overlay, close button and Escape refuse to close. */
 		busy?: boolean;
 		width?: string;
 		onClose: () => void;
@@ -30,12 +30,29 @@
 		icon,
 		children,
 	}: Props = $props();
+
+	let panelEl = $state<HTMLDivElement>();
+
+	function onKeydown(e: KeyboardEvent) {
+		if (
+			e.key !== "Escape" ||
+			e.defaultPrevented ||
+			busy ||
+			!isTopModal(panelEl)
+		)
+			return;
+		e.preventDefault();
+		onClose();
+	}
 </script>
+
+<svelte:window onkeydown={onKeydown} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div class="overlay" {@attach backdropClose(() => !busy && onClose())}>
 	<div
+		bind:this={panelEl}
 		class="panel"
 		style:width
 		role="dialog"
