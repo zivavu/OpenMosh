@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
 	import { Activity, Metronome, Mic, Repeat } from "lucide-svelte";
 	import { getTimelineStack } from "../../editor/timeline-stack.svelte";
 	import { latestCopy, markCopied } from "../../editor/copy-stamp";
@@ -169,6 +170,7 @@
 		stack,
 	);
 	$effect(() => ctrl.syncSelection());
+	onDestroy(() => ctrl.dispose());
 
 	let selectedClips = $derived(ctrl.selectedClips);
 	let selectionName = $derived(
@@ -195,9 +197,18 @@
 		selection.lanes.length > 1 ? "these clips' lanes" : "this clip's lane",
 	);
 
-	function segmentsOf(laneId: string): MixSegment[] {
-		return plan.filter((s) => s.laneId === laneId);
-	}
+	let segmentsByLane = $derived.by(() => {
+		const map = new Map<string, MixSegment[]>();
+		for (const seg of plan) {
+			let list = map.get(seg.laneId);
+			if (!list) {
+				list = [];
+				map.set(seg.laneId, list);
+			}
+			list.push(seg);
+		}
+		return map;
+	});
 
 	let clipboard: AudioClipboardEntry[] = [];
 	/** The copy stamp when the clipboard was last filled; a paste answers only if it matches. */
@@ -392,9 +403,9 @@
 				{#each lane.clips as clip (clip.id)}
 					{const left = $derived(vp.toPct(clip.start))}
 					{const width = $derived(vp.toPct(clip.end) - left)}
-					{const edge = $derived(ctrl.edgeWidth(clip))}
-					{const repeats = $derived(repeatsOf(clip))}
 					{#if left < 100 && left + width > 0}
+						{@const edge = ctrl.edgeWidth(clip)}
+						{@const repeats = repeatsOf(clip)}
 						<div
 							class="clip"
 							class:selected={selectedClipIds.includes(clip.id)}
@@ -448,7 +459,10 @@
 				{/if}
 
 				{#if !foldedLaneIds.has(lane.id)}
-					<LaneWaveform segments={segmentsOf(lane.id)} {peaksOf} {version} />
+					{@const segs = segmentsByLane.get(lane.id)}
+					{#if segs && segs.length > 0}
+						<LaneWaveform segments={segs} {peaksOf} {version} />
+					{/if}
 				{/if}
 
 				<ClipBoundaries {ctrl} {lane} />

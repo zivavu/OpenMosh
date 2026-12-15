@@ -59,7 +59,7 @@ export function createSnapshotHistory<T>() {
 		const prev = past[past.length - 1];
 		past = past.slice(0, -1);
 		pastSeqs = pastSeqs.slice(0, -1);
-		return plainCopy(prev);
+		return prev;
 	}
 
 	function redo(current: T): T | null {
@@ -71,7 +71,7 @@ export function createSnapshotHistory<T>() {
 		const next = future[future.length - 1];
 		future = future.slice(0, -1);
 		futureSeqs = futureSeqs.slice(0, -1);
-		return plainCopy(next);
+		return next;
 	}
 
 	/** Forget everything. The live state is the caller's and stays untouched. */

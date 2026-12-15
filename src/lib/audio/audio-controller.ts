@@ -164,7 +164,7 @@ export interface LinkTickOptions {
 	sampleRate: number;
 	isPaused: () => boolean;
 	getLinkGroups: () => AudioLinkGroup[];
-	onLevel: (level: number) => void;
+	onLevel?: (level: number) => void;
 }
 
 /** Feed the analyser's level and spectrum to every audio link, once per frame.
@@ -178,7 +178,8 @@ export function startLinkTick({
 	getLinkGroups,
 	onLevel,
 }: LinkTickOptions): () => void {
-	const timeData = new Uint8Array(analyser.fftSize);
+	const needsLevel = !!onLevel || !frequencyData || sampleRate <= 0;
+	const timeData = needsLevel ? new Uint8Array(analyser.fftSize) : null;
 	const fftSize = analyser.fftSize;
 	let wasPaused = false;
 	let lastTick = performance.now();
@@ -205,7 +206,7 @@ export function startLinkTick({
 			if (!wasPaused) {
 				// Settle to baseline once on pause, not freeze at the last non-silent frame.
 				wasPaused = true;
-				onLevel(0);
+				onLevel?.(0);
 				frequencyData?.fill(0);
 				// Envelopes survive a pause; re-learning would cost dead seconds.
 				applyAll(0, dt, true);
@@ -214,8 +215,8 @@ export function startLinkTick({
 		}
 		wasPaused = false;
 		if (analysisDelay) syncAnalysisDelay(analysisDelay);
-		const level = computeVolumeLevel(analyser, timeData);
-		onLevel(level);
+		const level = timeData ? computeVolumeLevel(analyser, timeData) : 0;
+		onLevel?.(level);
 		if (frequencyData)
 			analyser.getByteFrequencyData(frequencyData as Uint8Array<ArrayBuffer>);
 		applyAll(level, dt);
@@ -227,7 +228,7 @@ export function startLinkTick({
 		// The sound went mid-play (the song removed): settle as a pause does, or the
 		// linked params hold their last level.
 		if (wasPaused) return;
-		onLevel(0);
+		onLevel?.(0);
 		frequencyData?.fill(0);
 		applyAll(0, (performance.now() - lastTick) / 1000, true);
 	};

@@ -61,7 +61,6 @@ export class SequenceMixer {
 
 	analyserNode = $state<AnalyserNode | null>(null);
 	frequencyData = $state<Uint8Array | null>(null);
-	volumeLevel = $state(0);
 
 	spectrumData: SpectrumData | null = $derived(
 		this.frequencyData && this.analyserNode
@@ -129,7 +128,6 @@ export class SequenceMixer {
 				sampleRate: analyser.context.sampleRate,
 				isPaused: () => !this.playing,
 				getLinkGroups: this.#getLinkGroups,
-				onLevel: (level) => (this.volumeLevel = level),
 			});
 		});
 	}

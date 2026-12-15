@@ -59,8 +59,9 @@
 			: Math.min(1, Math.max(0, valueToTrack(defaultValue) / TRACK_STEPS)),
 	);
 
-	let trackValue = $state(valueToTrack(value));
+	let trackValue = $state(0);
 	$effect(() => {
+		if (curve === 1) return;
 		trackValue = valueToTrack(value);
 	});
 </script>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from "svelte";
 	import {
 		Pause,
 		Play,
@@ -130,12 +131,15 @@
 			: [],
 	);
 
-	function timeFromClientX(clientX: number): number {
+	let cleanupDrag: (() => void) | null = null;
+	onDestroy(() => cleanupDrag?.());
+
+	function timeFromClientX(clientX: number, rect?: DOMRect): number {
 		if (stack) return stack.timeAt(clientX);
-		if (!timelineTrackEl) return 0;
-		const rect = timelineTrackEl.getBoundingClientRect();
-		const x = clientX - rect.left;
-		const frac = Math.max(0, Math.min(1, x / rect.width));
+		const r = rect ?? timelineTrackEl?.getBoundingClientRect();
+		if (!r) return 0;
+		const x = clientX - r.left;
+		const frac = Math.max(0, Math.min(1, x / r.width));
 		return frac * trackDuration;
 	}
 
@@ -183,27 +187,31 @@
 
 	// Scrub while the button stays down, so the playhead drags rather than jumps.
 	function beginSeekDrag(startClientX: number) {
-		dragTrackTo(startClientX);
+		cleanupDrag?.();
+		const rect = timelineTrackEl?.getBoundingClientRect();
+		dragTrackTo(startClientX, rect);
 		seekDragging = true;
 		const onMove = (ev: PointerEvent) => {
 			ev.preventDefault();
-			dragTrackTo(ev.clientX);
+			dragTrackTo(ev.clientX, rect);
 		};
-		const onUp = () => {
+		const stop = () => {
 			seekDragging = false;
 			window.removeEventListener("pointermove", onMove);
-			window.removeEventListener("pointerup", onUp);
-			window.removeEventListener("pointercancel", onUp);
+			window.removeEventListener("pointerup", stop);
+			window.removeEventListener("pointercancel", stop);
+			cleanupDrag = null;
 		};
+		cleanupDrag = stop;
 		window.addEventListener("pointermove", onMove);
-		window.addEventListener("pointerup", onUp);
-		window.addEventListener("pointercancel", onUp);
+		window.addEventListener("pointerup", stop);
+		window.addEventListener("pointercancel", stop);
 	}
 
 	/** One drag over the track: in a lane the track is part of the shared axis, so
 	 * the default drag moves the start marker. A standalone bar scrubs its clock. */
-	function dragTrackTo(clientX: number) {
-		const t = timeFromClientX(clientX);
+	function dragTrackTo(clientX: number, rect?: DOMRect) {
+		const t = timeFromClientX(clientX, rect);
 		if (stack) stack.seekStatic(t);
 		else onSeek(t);
 	}
@@ -212,10 +220,12 @@
 		initialHandle: "start" | "end",
 		startClientX: number,
 	) {
+		cleanupDrag?.();
+		const rect = timelineTrackEl?.getBoundingClientRect();
 		let handle: "start" | "end" = initialHandle;
 		dragHandle = handle;
 		function applyPosition(clientX: number) {
-			const t = timeFromClientX(clientX);
+			const t = timeFromClientX(clientX, rect);
 			if (handle === "start") {
 				if (t >= spanEnd) {
 					// Swapped: start becomes the new end, and the end it passed the new start.
@@ -244,15 +254,20 @@
 				"touches" in ev ? (ev.touches[0]?.clientX ?? startClientX) : ev.clientX;
 			applyPosition(clientX);
 		};
-		const onUp = () => {
+		const detach = () => {
 			dragHandle = null;
-			// One undo entry for the whole drag, recorded on the span it landed on.
-			onSpanCommit?.();
 			window.removeEventListener("pointermove", onMove as EventListener);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("touchmove", onMove as EventListener);
 			window.removeEventListener("touchend", onUp);
+			cleanupDrag = null;
 		};
+		const onUp = () => {
+			detach();
+			// One undo entry for the whole drag, recorded on the span it landed on.
+			onSpanCommit?.();
+		};
+		cleanupDrag = detach;
 		window.addEventListener("pointermove", onMove as EventListener);
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("touchmove", onMove as EventListener, {
@@ -315,7 +330,9 @@
 		use:laneTrack
 		role="slider"
 		aria-label={ariaLabel}
-		aria-valuenow={trackCurrentTime}
+		aria-valuenow={isPlaying
+			? undefined
+			: Math.round(trackCurrentTime * 10) / 10}
 		aria-valuemin={0}
 		aria-valuemax={trackDuration}
 		tabindex="0"

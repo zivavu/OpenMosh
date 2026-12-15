@@ -6,7 +6,7 @@ import { cutAt, type CutList } from "./cut-list";
 import type { MoshOptions } from "../editor/mosh";
 import type { EffectInstance } from "../effects/types";
 import {
-	clipAt,
+	clipIndexAt,
 	replaceClipIn,
 	updateClipsIn,
 	updateLaneIn,
@@ -263,11 +263,11 @@ export function resolveMediaLayersAt(
 		if (!lane.enabled) continue;
 		const style = laneStyleAt(lane, time);
 		if (style.opacity <= 0) continue;
-		const clip = clipAt(lane, time);
-		if (!clip) continue;
+		const index = clipIndexAt(lane, time);
+		if (index === -1) continue;
+		const clip = lane.clips[index];
 		const sourceId = clipSourceId(lane, clip);
 		if (!sourceId) continue;
-		const index = lane.clips.indexOf(clip);
 		const blend = transitionLength(clip);
 		const elapsed = time - clip.start;
 		let transition: ResolvedLayerTransition | undefined;

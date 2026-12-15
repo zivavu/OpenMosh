@@ -116,6 +116,11 @@ export function lightboxItem(src: SequenceSource): {
 /** The media pool behind sequence mode; video decoding belongs to the layer driver. */
 export class SequenceSourceRegistry {
 	sources = $state<SequenceSource[]>([]);
+	#byId = $derived.by(() => {
+		const map = new Map<string, SequenceSource>();
+		for (const s of this.sources) map.set(s.id, s);
+		return map;
+	});
 
 	/** Per-source edits, keyed by id; an edit belongs to the media across the pool. */
 	edits = $state<Record<string, SourceEdit>>({});
@@ -182,7 +187,7 @@ export class SequenceSourceRegistry {
 
 	get(id: string | null | undefined): SequenceSource | undefined {
 		if (!id) return undefined;
-		return this.sources.find((s) => s.id === id);
+		return this.#byId.get(id);
 	}
 
 	#beginLoad(count: number) {

@@ -181,6 +181,34 @@
 		audioVersion = 0,
 	}: Props = $props();
 
+	let sourceMap = $derived.by(() => {
+		const map = new Map<string, SequenceSource>();
+		for (const s of sources) map.set(s.id, s);
+		return map;
+	});
+
+	let segmentsByLane = $derived.by(() => {
+		const map = new Map<string, MixSegment[]>();
+		if (!plan) return map;
+		for (const seg of plan) {
+			let list = map.get(seg.laneId);
+			if (!list) {
+				list = [];
+				map.set(seg.laneId, list);
+			}
+			list.push(seg);
+		}
+		return map;
+	});
+
+	let keyedLaneIds = $derived.by(() => {
+		const set = new Set<string>();
+		for (const l of timeline.lanes) {
+			if (l.clips.some((c) => chainHasKeys(c.effects))) set.add(l.id);
+		}
+		return set;
+	});
+
 	function selectedClipOn(lane: MediaLane) {
 		return (
 			lane.clips.find((c) => c.id === selectedClipId) ??
@@ -195,9 +223,9 @@
 	}
 
 	function keyedRowClip(lane: MediaLane) {
+		if (!keyedLaneIds.has(lane.id)) return undefined;
 		const picked = selectedClipOn(lane);
 		if (picked) return chainHasKeys(picked.effects) ? picked : undefined;
-		if (!lane.clips.some((c) => chainHasKeys(c.effects))) return undefined;
 		return clipAt(lane, playhead);
 	}
 
@@ -661,7 +689,7 @@
 	}
 
 	function sourceById(id: string | null): SequenceSource | undefined {
-		return id ? sources.find((s) => s.id === id) : undefined;
+		return id ? sourceMap.get(id) : undefined;
 	}
 
 	function clipSource(
@@ -975,14 +1003,13 @@
 				{#each lane.clips as clip (clip.id)}
 					{const left = $derived(vp.toPct(clip.start))}
 					{const width = $derived(vp.toPct(clip.end) - left)}
-					{const edge = $derived(ctrl.edgeWidth(clip))}
-					{const src = $derived(clipSource(lane, clip))}
-					{const repeats = $derived(
-						src && isTimed(src)
-							? videoClipRepeats(edits[src.id], src.duration, clip)
-							: [],
-					)}
 					{#if left < 100 && left + width > 0}
+						{@const edge = ctrl.edgeWidth(clip)}
+						{@const src = clipSource(lane, clip)}
+						{@const repeats =
+							src && isTimed(src)
+								? videoClipRepeats(edits[src.id], src.duration, clip)
+								: []}
 						<div
 							class="clip"
 							class:selected={selectedClipIds.includes(clip.id)}
@@ -1069,12 +1096,15 @@
 				{/each}
 
 				{#if plan && peaksOf && !foldedLaneIds.has(lane.id)}
-					<LaneWaveform
-						variant="strip"
-						segments={plan.filter((seg) => seg.laneId === lane.id)}
-						{peaksOf}
-						version={audioVersion}
-					/>
+					{@const segs = segmentsByLane.get(lane.id)}
+					{#if segs && segs.length > 0}
+						<LaneWaveform
+							variant="strip"
+							segments={segs}
+							{peaksOf}
+							version={audioVersion}
+						/>
+					{/if}
 				{/if}
 
 				{#if ghost?.laneId === lane.id}

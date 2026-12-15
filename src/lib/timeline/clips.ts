@@ -30,15 +30,41 @@ export function sortClips<C extends TimelineClip>(clips: C[]): C[] {
 	return [...clips].sort((a, b) => a.start - b.start);
 }
 
+/** Index of the clip covering `time`, or -1. Clips are non-overlapping [start, end)
+ * and kept sorted by start. */
+export function clipIndexAt<C extends TimelineClip>(
+	lane: ClipLane<C>,
+	time: number,
+): number {
+	const clips = lane.clips;
+	const n = clips.length;
+	if (n === 0) return -1;
+	if (n <= 8) {
+		for (let i = 0; i < n; i++) {
+			const c = clips[i];
+			if (time >= c.start && time < c.end) return i;
+		}
+		return -1;
+	}
+	let lo = 0;
+	let hi = n - 1;
+	while (lo <= hi) {
+		const mid = (lo + hi) >>> 1;
+		const c = clips[mid];
+		if (time < c.start) hi = mid - 1;
+		else if (time >= c.end) lo = mid + 1;
+		else return mid;
+	}
+	return -1;
+}
+
 /** The clip covering `time`, or null. Clips are half-open: [start, end). */
 export function clipAt<C extends TimelineClip>(
 	lane: ClipLane<C>,
 	time: number,
 ): C | null {
-	for (const clip of lane.clips) {
-		if (time >= clip.start && time < clip.end) return clip;
-	}
-	return null;
+	const index = clipIndexAt(lane, time);
+	return index === -1 ? null : lane.clips[index];
 }
 
 /** The clips between two ids inclusive, in time order: a shift-click range. */
@@ -563,7 +589,7 @@ export function placeClipBlock<E extends ClipBlockEntry>(
 
 	// Earlier entries take their room before later ones look for theirs.
 	const taken = new Map<string, TimelineClip[]>();
-	for (const [id, lane] of lanes) taken.set(id, [...lane.clips]);
+	for (const [id, lane] of lanes) taken.set(id, sortClips(lane.clips));
 	const out: ClipPlacement<E>[] = [];
 	for (const entry of live) {
 		const clips = taken.get(entry.laneId)!;
@@ -576,7 +602,10 @@ export function placeClipBlock<E extends ClipBlockEntry>(
 		if (!range) continue;
 		const end = Math.min(start + entry.length, range.end);
 		if (end - start < MIN_CLIP_LENGTH) continue;
-		clips.push({ id: "placed-" + out.length, start, end });
+		const placed = { id: "placed-" + out.length, start, end };
+		let pos = clips.length;
+		while (pos > 0 && clips[pos - 1].start > start) pos--;
+		clips.splice(pos, 0, placed);
 		out.push({ entry, start, end });
 	}
 	return out;

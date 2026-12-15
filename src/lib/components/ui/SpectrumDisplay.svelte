@@ -102,46 +102,78 @@
 		const h = height;
 		const bars = 64;
 		const barW = w / bars;
+		const loHz = new Float32Array(bars);
+		const hiHz = new Float32Array(bars);
+		const bFirst = new Int32Array(bars);
+		const bLast = new Int32Array(bars);
+		const bMid = new Float32Array(bars);
+		for (let i = 0; i < bars; i++) {
+			loHz[i] = barFreq(i / bars);
+			hiHz[i] = barFreq((i + 1) / bars);
+			const b0 = hzToBin(loHz[i]);
+			const b1 = hzToBin(hiHz[i]);
+			bFirst[i] = Math.floor(b0);
+			bLast[i] = Math.min(binCount - 1, Math.floor(b1));
+			bMid[i] = (b0 + b1) / 2;
+		}
 		// The analyser hands out raw bins, so the bars move here on the band follower's
 		// rise and fall.
 		const shown = new Float32Array(bars);
 		let lastFrame = performance.now();
+		let settled = false;
+		let lastFreqMin = -1;
+		let lastFreqMax = -1;
 
 		function draw() {
 			if (!canvas || !ctx || !seen) return;
 			const now = performance.now();
 			// Slack so a 60 Hz display, whose frames jitter around the interval, skips none.
 			if (now - lastFrame < DRAW_INTERVAL_MS - 2) return;
+			const rangeChanged = freqMin !== lastFreqMin || freqMax !== lastFreqMax;
+			if (settled && !rangeChanged) {
+				let anySignal = false;
+				for (let b = 0; b < data.length; b++) {
+					if (data[b] !== 0) {
+						anySignal = true;
+						break;
+					}
+				}
+				if (!anySignal) {
+					lastFrame = now;
+					return;
+				}
+			}
 			const dt = Math.min((now - lastFrame) / 1000, 0.25);
 			lastFrame = now;
+			lastFreqMin = freqMin;
+			lastFreqMax = freqMax;
 			const { attack, release } = followerTaus(response.smoothing);
+			const attackK = attack === 0 ? 1 : 1 - Math.exp(-dt / attack);
+			const releaseK = release === 0 ? 1 : 1 - Math.exp(-dt / release);
 			ctx.fillStyle = "#1a1a1a";
 			ctx.fillRect(0, 0, w, h);
+			let maxShown = 0;
+			let maxPeak = 0;
 			for (let i = 0; i < bars; i++) {
-				const loHz = barFreq(i / bars);
-				const hiHz = barFreq((i + 1) / bars);
-				const b0 = hzToBin(loHz);
-				const b1 = hzToBin(hiHz);
-				const first = Math.floor(b0);
-				const last = Math.min(binCount - 1, Math.floor(b1));
+				const first = bFirst[i];
+				const last = bLast[i];
 				// Peak, not mean: high bars span hundreds of bins and averaging buries
 				// every transient in the noise floor around it.
 				let peak: number;
 				if (last <= first) {
-					peak = sampleBin((b0 + b1) / 2);
+					peak = sampleBin(bMid[i]);
 				} else {
 					peak = 0;
-					for (let b = Math.max(0, first); b <= last; b++) {
+					for (let b = first < 0 ? 0 : first; b <= last; b++) {
 						if (data[b] > peak) peak = data[b];
 					}
 				}
-				const tau = peak >= shown[i] ? attack : release;
-				shown[i] =
-					tau === 0
-						? peak
-						: shown[i] + (peak - shown[i]) * (1 - Math.exp(-dt / tau));
+				if (peak > maxPeak) maxPeak = peak;
+				const k = peak >= shown[i] ? attackK : releaseK;
+				shown[i] = shown[i] + (peak - shown[i]) * k;
+				if (shown[i] > maxShown) maxShown = shown[i];
 				const level = shown[i] / 255;
-				const inRange = hiHz >= freqMin && loHz <= freqMax;
+				const inRange = hiHz[i] >= freqMin && loHz[i] <= freqMax;
 				ctx.fillStyle = inRange
 					? "rgba(120, 180, 255, 0.8)"
 					: "rgba(80, 80, 80, 0.9)";
@@ -153,11 +185,13 @@
 			// so it reads on top of the spectrum rather than behind it.
 			const x0 = freqToX(freqMin, w);
 			const x1 = freqToX(freqMax, w);
-			const y = h - modulationLevel(dt) * h * 0.9;
+			const mod = modulationLevel(dt);
+			const y = h - mod * h * 0.9;
 			ctx.fillStyle = "rgba(110, 231, 192, 0.16)";
 			ctx.fillRect(x0, y, Math.max(1, x1 - x0), h - y);
 			ctx.fillStyle = "#6ee7c0";
 			ctx.fillRect(x0, Math.min(h - 2, y - 1), Math.max(1, x1 - x0), 2);
+			settled = maxPeak === 0 && maxShown < 0.1 && mod < 0.001;
 		}
 		return onFrame("draw", draw);
 	});

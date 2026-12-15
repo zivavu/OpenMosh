@@ -122,16 +122,16 @@
 
 	/** Snapshot the edit as it stands, before whatever is about to change it. */
 	function beforeEdit(coalesceKey?: string) {
-		history.push($state.snapshot(edit) as SourceEdit, coalesceKey);
+		history.push(edit, coalesceKey);
 	}
 
 	function undo() {
-		const prev = history.undo($state.snapshot(edit) as SourceEdit);
+		const prev = history.undo(edit);
 		if (prev) onChange(prev);
 	}
 
 	function redo() {
-		const next = history.redo($state.snapshot(edit) as SourceEdit);
+		const next = history.redo(edit);
 		if (next) onChange(next);
 	}
 

@@ -10,7 +10,10 @@ import {
 import type { EffectInstance } from "./types";
 
 export function hasCycleLinks(effect: EffectInstance): boolean {
-	return !!effect.cycleLinks && Object.keys(effect.cycleLinks).length > 0;
+	const links = effect.cycleLinks;
+	if (!links) return false;
+	for (const _ in links) return true;
+	return false;
 }
 
 export function chainHasCycles(effects: EffectInstance[]): boolean {
@@ -37,9 +40,11 @@ export function writeCycleValues(
 	at: number,
 	clock: CycleClock,
 ): void {
-	for (const [key, link] of Object.entries(effect.cycleLinks ?? {})) {
+	const links = effect.cycleLinks;
+	if (!links) return;
+	for (const key in links) {
 		const param = getRangeParam(effect.defId, key);
-		if (param) values[key] = cycleValueAt(link, param, at, clock);
+		if (param) values[key] = cycleValueAt(links[key], param, at, clock);
 	}
 }
 
@@ -50,13 +55,19 @@ export function chainAtCycleTime(
 	at: number,
 	clock: CycleClock,
 ): EffectInstance[] {
-	if (!chainHasCycles(effects)) return effects;
-	return effects.map((e) => {
-		if (!hasCycleLinks(e)) return e;
+	let out: EffectInstance[] | null = null;
+	for (let i = 0; i < effects.length; i++) {
+		const e = effects[i];
+		if (!hasCycleLinks(e)) {
+			if (out) out[i] = e;
+			continue;
+		}
+		if (!out) out = effects.slice();
 		const values = { ...e.values };
 		writeCycleValues(e, values, at, clock);
-		return { ...e, values };
-	});
+		out[i] = { ...e, values };
+	}
+	return out ?? effects;
 }
 
 /** Cycles survive only on params that are still sliders. */

@@ -179,17 +179,47 @@
 	function curve(row: KeyRow): string {
 		const a = Math.max(row.from, viewStart);
 		const b = Math.min(row.to, viewEnd);
-		if (!(b > a)) return "";
-		const n = 160;
+		const keys = row.keys;
+		if (!(b > a) || keys.length === 0) return "";
 		const pts: string[] = [];
-		for (let i = 0; i <= n; i++) {
-			const at = a + ((b - a) * i) / n;
-			const v = sampleNumbers(row.keys, at - row.offset);
-			if (v === null) continue;
+		const push = (at: number, v: number) =>
 			pts.push(
 				`${(toPct(at) * 10).toFixed(2)},${((1 - norm(row, v)) * 100).toFixed(2)}`,
 			);
+		const offset = row.offset;
+		const span = b - a;
+		const vStart = sampleNumbers(keys, a - offset);
+		if (vStart === null) return "";
+		push(a, vStart);
+		const firstAt = keys[0].t + offset;
+		if (firstAt > a && firstAt < b) push(firstAt, keys[0].v);
+		for (let i = 0; i < keys.length - 1; i++) {
+			const k0 = keys[i];
+			const k1 = keys[i + 1];
+			const t0 = k0.t + offset;
+			const t1 = k1.t + offset;
+			if (t1 <= a) continue;
+			if (t0 >= b) break;
+			if (k0.ease === "hold") {
+				if (t1 <= b) {
+					push(t1, k0.v);
+					push(t1, k1.v);
+				}
+			} else if (!k0.ease) {
+				if (t1 < b) push(t1, k1.v);
+			} else {
+				const s0 = Math.max(t0, a);
+				const s1 = Math.min(t1, b);
+				const steps = Math.max(4, Math.ceil(((s1 - s0) / span) * 160));
+				for (let s = 1; s <= steps; s++) {
+					const at = s0 + ((s1 - s0) * s) / steps;
+					const v = sampleNumbers(keys, at - offset);
+					if (v !== null) push(at, v);
+				}
+			}
 		}
+		const vEnd = sampleNumbers(keys, b - offset);
+		if (vEnd !== null) push(b, vEnd);
 		return pts.join(" ");
 	}
 

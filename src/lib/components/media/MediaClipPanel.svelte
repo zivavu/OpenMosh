@@ -50,6 +50,7 @@
 	import { laneGroupRowId, laneRowId } from "../../timeline/key-rows";
 	import {
 		groupPlacement,
+		hasLaneKeys,
 		isPlacementKey,
 		isPlacementKeyed,
 		movesAnimated,
@@ -211,8 +212,17 @@
 		return effects === clip.effects ? clip : { ...clip, effects };
 	});
 
+	let hasTime = $derived(time !== null);
+	let hasKeys = $derived(lane ? hasLaneKeys(lane) : false);
+
 	/** The placement as the playhead sees it, keys sampled. */
-	let shown = $derived(lane ? laneStyleAt(lane, time) : DEFAULT_MEDIA_STYLE);
+	let shown = $derived(
+		lane
+			? hasKeys
+				? laneStyleAt(lane, time)
+				: lane.style
+			: DEFAULT_MEDIA_STYLE,
+	);
 
 	function setStyle<K extends keyof MediaStyle>(
 		key: K,
@@ -277,7 +287,7 @@
 		key: PlacementKey,
 		current: string | undefined,
 	): { label: string; onSelect: () => void }[] {
-		if (!lane || time === null) return [];
+		if (!lane || !hasTime) return [];
 		if (current)
 			return [
 				{
@@ -302,12 +312,16 @@
 		"Leave the group and keep the motion as keys of its own";
 
 	function rowKeyState(key: PlacementKey): KeyState | undefined {
-		if (!lane || time === null) return undefined;
+		if (!lane || !hasTime) return undefined;
 		const link = lane.keyLinks?.[key];
 		const keyed = isPlacementKeyed(lane, key) || !!link;
 		return keyState({
 			keyed,
-			here: link ? !!keyNear(link.keys, time) : !!laneKeyAt(lane, key, time),
+			here: !keyed
+				? false
+				: link
+					? !!keyNear(link.keys, time!)
+					: !!laneKeyAt(lane, key, time!),
 			grouped: !!link,
 			recording,
 		});
@@ -320,9 +334,11 @@
 
 	/** The playhead's way to the lane's next key on `key`, or null with none that way. */
 	function stepTo(key: PlacementKey, direction: -1 | 1): (() => void) | null {
-		if (!lane || time === null || !onSeek) return null;
+		if (!lane || !hasTime || !onSeek) return null;
 		const link = lane.keyLinks?.[key];
-		const t = adjacentKeyTime(link?.keys ?? lane.keys?.[key], time, direction);
+		const keys = link?.keys ?? lane.keys?.[key];
+		if (!keys?.length) return null;
+		const t = adjacentKeyTime(keys, time!, direction);
 		if (t === null) return null;
 		const { id } = lane;
 		return () => {
@@ -451,18 +467,21 @@
 {/snippet}
 
 {#snippet keyDiamond(key: PlacementKey, label: string)}
-	{#if lane && time !== null}
+	{#if lane && hasTime}
 		{@const link = lane.keyLinks?.[key]}
+		{@const keyed = isPlacementKeyed(lane, key) || !!link}
 		<KeyDiamond
 			{label}
-			keyed={isPlacementKeyed(lane, key) || !!link}
-			here={link
-				? !!keyNear(link.keys, keyAt ?? time)
-				: !!laneKeyAt(lane, key, keyAt ?? time)}
+			{keyed}
+			here={!keyed
+				? false
+				: link
+					? !!keyNear(link.keys, keyAt ?? time!)
+					: !!laneKeyAt(lane, key, keyAt ?? time!)}
 			startHint={PLACEMENT_KEY_HINT}
 			onToggle={(clear) => toggleKey(key, clear)}
-			prev={stepTo(key, -1)}
-			next={stepTo(key, 1)}
+			prev={keyed ? stepTo(key, -1) : null}
+			next={keyed ? stepTo(key, 1) : null}
 			group={link ? { name: link.group, color: groupColor(link.group) } : null}
 			menu={placementGroupMenu(key, link?.group)}
 		/>

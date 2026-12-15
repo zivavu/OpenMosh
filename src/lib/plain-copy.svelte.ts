@@ -6,11 +6,16 @@
  * property it copies, so an effect calling it tracks the whole value, as before. */
 export function plainCopy<T>(value: T): T {
 	if (typeof value !== "object" || value === null) return value;
-	if (Array.isArray(value)) return value.map(plainCopy) as T;
+	if (Array.isArray(value)) {
+		const n = value.length;
+		const out = new Array(n);
+		for (let i = 0; i < n; i++) out[i] = plainCopy(value[i]);
+		return out as T;
+	}
 	if (Object.getPrototypeOf(value) !== Object.prototype)
 		return $state.snapshot(value) as T;
 	const source = value as Record<string, unknown>;
 	const copy: Record<string, unknown> = {};
-	for (const key of Object.keys(source)) copy[key] = plainCopy(source[key]);
+	for (const key in source) copy[key] = plainCopy(source[key]);
 	return copy as T;
 }

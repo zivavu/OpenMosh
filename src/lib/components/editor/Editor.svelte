@@ -1087,6 +1087,23 @@
 		readsLegacy: untrack(() => isSequenceMode),
 		storeKey: () => keys.storeKey,
 		entry: seqEntryNow,
+		track: () => {
+			if (isSequenceMode && !opener.ready) return false;
+			tempo.bpm;
+			tempo.beatOffset;
+			tempo.poolSource;
+			touchDeep(textState.timeline);
+			touchDeep(mediaState.timeline);
+			touchDeep(fxState.lanes);
+			touchDeep(sourceRegistry.edits);
+			if (isSequenceMode) {
+				mixer.duration;
+				mixer.spanStart;
+				mixer.spanEnd;
+			}
+			currentTrackId;
+			return true;
+		},
 		playing: () => audio.audioPlaying || singleVideo.isPlaying || mixer.playing,
 		baseSourceId: () => (file ? stableSourceId(file) : ""),
 	});
@@ -1733,7 +1750,7 @@
 	const panelBeforeEdit = (coalesceKey?: string) => {
 		fxEditBase =
 			fxState.selectedClip && fxState.selectedClipIds.length > 1
-				? ($state.snapshot(fxState.selectedClip) as FxClip)
+				? plainCopy(fxState.selectedClip)
 				: null;
 		panelBurst.beforeEdit(coalesceKey);
 	};
@@ -1768,9 +1785,9 @@
 			.clipsById(new Set(fxState.selectedClipIds))
 			.filter((c) => c.id !== clip.id);
 		if (others.length === 0) return;
-		const after = $state.snapshot(clip) as FxClip;
+		const after = plainCopy(clip);
 		fxEditBase = after;
-		const fanned = fanOutEdit(base, after, $state.snapshot(others) as FxClip[]);
+		const fanned = fanOutEdit(base, after, plainCopy(others));
 		if (fanned.length === 0) return;
 		const byId = new Map(fanned.map((c) => [c.id, c]));
 		fxState.lanes = fxState.lanes.map((l) => ({
@@ -1960,7 +1977,7 @@
 	// Ctrl+Z/Y: hand-edits only, across every stack the editor owns; the newest edit wins.
 	const fxUndo = snapshotUndoSource(
 		fxState.history,
-		() => $state.snapshot(fxState.lanes) as FxLane[],
+		() => fxState.lanes,
 		(lanes) => fxState.set(lanesWithoutHiddenEffects(lanes)),
 		() => burstOwner === "fx" && panelBurst.open,
 	);
@@ -1976,12 +1993,12 @@
 		isSequenceMode ? mixSpanHistory.undoSource : spanHistory.undoSource,
 		snapshotUndoSource(
 			textState.history,
-			() => $state.snapshot(textState.timeline) as TextTimeline,
+			() => textState.timeline,
 			(t) => textState.set({ ...t, lanes: lanesWithoutHiddenEffects(t.lanes) }),
 		),
 		snapshotUndoSource(
 			mediaState.history,
-			() => $state.snapshot(mediaState.timeline) as MediaTimeline,
+			() => mediaState.timeline,
 			(t) =>
 				mediaState.set({ ...t, lanes: lanesWithoutHiddenEffects(t.lanes) }),
 		),

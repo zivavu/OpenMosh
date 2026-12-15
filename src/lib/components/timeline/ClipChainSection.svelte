@@ -8,6 +8,7 @@
 	import type { FreqBand } from "../../effects";
 	import EffectsPanel from "../ui/EffectsPanel.svelte";
 	import { clipKeyTime } from "../../effects/param-keys";
+	import { plainCopy } from "../../plain-copy.svelte";
 	import { snapToKeyGrid } from "../../timeline/key-grid.svelte";
 
 	/** A layer clip's own effect chain, as the clip panels edit it: the mirror
@@ -101,7 +102,7 @@
 	onPresetApplied={(preset) =>
 		onClipChange({
 			...clip,
-			effects: $state.snapshot(chain.effects) as C["effects"],
+			effects: plainCopy(chain.effects),
 			label: clip.mode === "interval" ? clip.label : preset.name,
 			presetName: preset.name,
 			modified: false,

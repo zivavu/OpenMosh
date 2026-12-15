@@ -90,7 +90,15 @@ export function isPlacementGrouped(
 }
 
 export function hasLaneKeys(lane: LaneKeyed): boolean {
-	return tracks(lane).length > 0;
+	const keys = lane.keys;
+	if (keys) {
+		for (const k in keys) if (keys[k as PlacementKey]) return true;
+	}
+	const links = lane.keyLinks;
+	if (links) {
+		for (const k in links) if (links[k as PlacementKey]?.keys) return true;
+	}
+	return false;
 }
 
 export function isPlacementKeyed(lane: LaneKeyed, key: PlacementKey): boolean {

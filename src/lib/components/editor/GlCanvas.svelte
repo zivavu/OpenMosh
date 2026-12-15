@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { laneStyleAt } from "../../media/lane-keys";
+	import { hasLaneKeys, laneStyleAt } from "../../media/lane-keys";
+	import { clipAt } from "../../timeline/clips";
 	import { Minimize } from "lucide-svelte";
 	import type { LiveSpec } from "../../generators/live";
 	import type { Snippet } from "svelte";
@@ -562,20 +563,18 @@
 		});
 	}
 
+	let hitBoxesCache: ReturnType<typeof layerHitBoxes> | null = null;
+
 	function hitAt(x: number, y: number) {
 		if (!renderer || !canvasEl) return null;
-		return pickTopLayer(
-			layerHitBoxes(
-				pickable.media,
-				pickable.text,
-				canvasEl.width,
-				canvasEl.height,
-				(layer) => renderer!.mediaLayerRect(layer.key, layer.style),
-			),
-			x,
-			y,
-			selectedLayer(),
+		hitBoxesCache ??= layerHitBoxes(
+			pickable.media,
+			pickable.text,
+			canvasEl.width,
+			canvasEl.height,
+			(layer) => renderer!.mediaLayerRect(layer.key, layer.style),
 		);
+		return pickTopLayer(hitBoxesCache, x, y, selectedLayer());
 	}
 
 	/** The layer the outline marks; a press on it keeps it even under another. */
@@ -1026,23 +1025,35 @@
 
 	const videoPlaying = $derived(!!videoEl && !videoEl.paused);
 	const hasAnimatedEffects = $derived(effects.some(isAnimatedEffect));
-	/** A media clip's own chain can animate with nothing else on screen moving. */
-	const hasAnimatedLayers = $derived(
-		(!!mediaTimeline?.enabled &&
-			resolveMediaLayersAt(
-				mediaTimeline,
-				textTime,
-				sourceEdits,
-				mediaChains ?? undefined,
-				sourceDurations,
-			).some((l) => l.effects.some(isAnimatedEffect))) ||
-			(!!textTimeline?.enabled &&
-				resolveTextLayersAt(
-					textTimeline,
-					textTime,
-					textChains ?? undefined,
-				).some((l) => l.effects.some(isAnimatedEffect))),
-	);
+	/** A media or text clip's own chain can animate with nothing else on screen moving. */
+	const hasAnimatedLayers = $derived.by(() => {
+		if (mediaTimeline?.enabled) {
+			for (const lane of mediaTimeline.lanes) {
+				if (!lane.enabled) continue;
+				if (!hasLaneKeys(lane) && lane.style.opacity <= 0) continue;
+				const clip = clipAt(lane, textTime);
+				if (!clip || !(clip.sourceId ?? lane.sourceId)) continue;
+				const chain =
+					clip.mode === "interval" && mediaChains
+						? mediaChains(lane, clip, textTime, 0)
+						: clip.effects;
+				if (chain.some(isAnimatedEffect)) return true;
+			}
+		}
+		if (textTimeline?.enabled) {
+			for (const lane of textTimeline.lanes) {
+				if (!lane.enabled) continue;
+				const clip = clipAt(lane, textTime);
+				if (!clip || !clip.text.trim()) continue;
+				const chain =
+					clip.mode === "interval" && textChains
+						? textChains(clip, textTime)
+						: clip.effects;
+				if (chain.some(isAnimatedEffect)) return true;
+			}
+		}
+		return false;
+	});
 	const needsAnimation = $derived(
 		!externallyDriven &&
 			!freezeAnimation &&
@@ -1115,6 +1126,7 @@
 		const shown = solo ? media.filter((l) => l.laneId === solo) : media;
 		// What a click can land on is what the frame actually drew.
 		pickable = { media: shown, text: layers };
+		hitBoxesCache = null;
 		renderer!.setBlankSource(!!solo);
 		if (solo) renderer!.holdMediaLayers(media);
 		// The render hands over the source chain plus the layers, not the flat `effects`.
@@ -1540,22 +1552,35 @@
 	 * chain lists every effect, and reading all their values cost more than the draw. */
 	function readDrawnEffect(e: EffectInstance) {
 		if (!e.enabled) return;
-		for (const k of Object.keys(e.values)) e.values[k];
-		if (e.keys) for (const k of Object.keys(e.keys)) e.keys[k];
+		const vals = e.values;
+		for (const k in vals) vals[k];
+		const keys = e.keys;
+		if (keys) for (const k in keys) keys[k];
+		const keyLinks = e.keyLinks;
+		if (keyLinks) for (const k in keyLinks) keyLinks[k];
+		const cycleLinks = e.cycleLinks;
+		if (cycleLinks) for (const k in cycleLinks) cycleLinks[k];
 	}
 
 	/** Touch every field a media lane draws from, so a paused canvas redraws on an edit. */
 	function readMediaTimeline() {
 		if (!mediaTimeline?.enabled) return;
+		const t = textTime;
 		for (const l of mediaTimeline.lanes) {
-			l.enabled;
+			if (!l.enabled) continue;
 			l.z;
 			l.sourceId;
 			const style = l.style as unknown as Record<string, unknown>;
-			for (const k of Object.keys(style)) style[k];
-			for (const c of l.clips) {
+			for (const k in style) style[k];
+			if (l.keys) for (const k in l.keys) l.keys[k as keyof typeof l.keys];
+			if (l.keyLinks)
+				for (const k in l.keyLinks) l.keyLinks[k as keyof typeof l.keyLinks];
+			const clips = l.clips;
+			for (let i = 0; i < clips.length; i++) {
+				const c = clips[i];
 				c.start;
 				c.end;
+				if (t < c.start || t >= c.end) continue;
 				c.sourceStart;
 				c.bounce;
 				c.bounceBack;
@@ -1565,7 +1590,17 @@
 				c.mode;
 				c.seed;
 				c.intervalSec;
+				c.fadeInSec;
+				c.fadeOutSec;
+				c.fadeCurve;
+				c.transition;
 				for (const e of c.effects) readDrawnEffect(e);
+				if (c.transition && i > 0) {
+					const prev = clips[i - 1];
+					prev.sourceStart;
+					prev.sourceId;
+					for (const e of prev.effects) readDrawnEffect(e);
+				}
 			}
 		}
 	}
@@ -1573,14 +1608,16 @@
 	/** Touch every text field so a paused canvas redraws on any text edit. */
 	function readTextTimeline() {
 		if (!textTimeline?.enabled) return;
+		const t = textTime;
 		for (const l of textTimeline.lanes) {
-			l.enabled;
+			if (!l.enabled) continue;
 			l.z;
 			const style = l.style as unknown as Record<string, unknown>;
-			for (const k of Object.keys(style)) style[k];
+			for (const k in style) style[k];
 			for (const c of l.clips) {
 				c.start;
 				c.end;
+				if (t < c.start || t >= c.end) continue;
 				c.text;
 				c.fadeInSec;
 				c.fadeOutSec;
