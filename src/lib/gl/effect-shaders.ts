@@ -259,6 +259,45 @@ void main() {
   outColor = vec4(here.r, reach, 0.0, 1.0);
 }`;
 
+/** Apply a text clip's move/scale/rotation around its laid-out block centre on the GPU.
+ * Premultiplies the 4 bilinear neighbours before blending so straight-alpha glyphs
+ * don't pick up dark fringes against transparent pixels. */
+export const TEXT_MOVE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_texture;
+uniform vec2 u_frameSize;
+uniform vec2 u_pivot;
+uniform vec2 u_offset;
+uniform float u_scale;
+uniform float u_rot;
+in vec2 v_uv;
+out vec4 outColor;
+vec4 samplePremul(ivec2 p, ivec2 size) {
+  if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) return vec4(0.0);
+  vec4 c = texelFetch(u_texture, p, 0);
+  return vec4(c.rgb * c.a, c.a);
+}
+void main() {
+  if (u_scale <= 0.0001) { outColor = vec4(0.0); return; }
+  vec2 dstPx = v_uv * u_frameSize;
+  vec2 d = dstPx - (u_pivot + u_offset);
+  float c = cos(u_rot);
+  float s = sin(u_rot);
+  vec2 srcPx = u_pivot + vec2(c * d.x + s * d.y, -s * d.x + c * d.y) / u_scale;
+  ivec2 size = textureSize(u_texture, 0);
+  vec2 f = srcPx - 0.5;
+  ivec2 p0 = ivec2(floor(f));
+  vec2 t = f - vec2(p0);
+  vec4 c00 = samplePremul(p0, size);
+  vec4 c10 = samplePremul(p0 + ivec2(1, 0), size);
+  vec4 c01 = samplePremul(p0 + ivec2(0, 1), size);
+  vec4 c11 = samplePremul(p0 + ivec2(1, 1), size);
+  vec4 pm = mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
+  outColor = pm.a > 0.001
+    ? vec4(clamp(pm.rgb / pm.a, 0.0, 1.0), clamp(pm.a, 0.0, 1.0))
+    : vec4(0.0);
+}`;
+
 /** Blend text overlay over main image. u_blendMode: 0=normal,1=multiply,2=add,3=screen,
  * 4=overlay,5=difference,6=exclusion,7=subtract. u_invert 0/1, u_opacity 0-1. */
 export const TEXT_BLEND_FRAG = `#version 300 es

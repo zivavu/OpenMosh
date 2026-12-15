@@ -45,7 +45,7 @@ export interface TextMove {
 	rotation: number;
 }
 
-function isStill(move: TextMove | undefined): move is undefined {
+export function isStillMove(move: TextMove | undefined): move is undefined {
 	return (
 		!move ||
 		(move.dx === 0 && move.dy === 0 && move.scale === 1 && move.rotation === 0)
@@ -158,41 +158,43 @@ function layoutText(
 	};
 }
 
-/** Draw `text` onto `canvas` over a transparent background. */
+/** Draw `text` onto `canvas` over a transparent background. Returns the unmoved
+ * block centre in canvas pixels (the pivot for GPU motion), or null when empty. */
 export function drawOverlayText(
 	canvas: HTMLCanvasElement,
 	width: number,
 	height: number,
 	text: string,
 	style: CanvasTextStyle,
-): void {
+	skipMove = false,
+): [number, number] | null {
 	if (canvas.width !== width) canvas.width = width;
 	if (canvas.height !== height) canvas.height = height;
 	const ctx = canvas.getContext("2d");
-	if (!ctx) return;
+	if (!ctx) return null;
 	ctx.clearRect(0, 0, width, height);
-	if (!text.trim()) return;
+	if (!text.trim()) return null;
 
 	const layout = layoutText(ctx, width, height, text, style);
-	if (!layout) return;
+	if (!layout) return null;
+	const centre = blockCentre(layout);
 	ctx.textAlign = layout.align;
 	ctx.textBaseline = "middle";
 	ctx.lineJoin = "round";
 	ctx.miterLimit = 2;
 	ctx.save();
-	const move = style.move;
-	if (!isStill(move)) {
-		const [cx, cy] = blockCentre(layout);
-		ctx.translate(cx + move.dx * width, cy + move.dy * height);
+	const move = skipMove ? undefined : style.move;
+	if (!isStillMove(move)) {
+		ctx.translate(centre[0] + move.dx * width, centre[1] + move.dy * height);
 		ctx.rotate((move.rotation * Math.PI) / 180);
 		ctx.scale(move.scale, move.scale);
-		ctx.translate(-cx, -cy);
+		ctx.translate(-centre[0], -centre[1]);
 	}
 
 	if (style.revealing) {
 		drawRevealing(ctx, layout, text, style, style.revealing);
 		ctx.restore();
-		return;
+		return centre;
 	}
 
 	let y = layout.firstY;
@@ -207,6 +209,7 @@ export function drawOverlayText(
 		y += layout.lineHeight;
 	}
 	ctx.restore();
+	return centre;
 }
 
 /** A run of one line drawn at one opacity. */
@@ -353,7 +356,9 @@ export function overlayTextBox(
 		w: widest + layout.strokeWidth * 2,
 		h: layout.lines.length * layout.lineHeight + layout.strokeWidth * 2,
 	};
-	return isStill(style.move) ? box : movedBox(box, style.move, width, height);
+	return isStillMove(style.move)
+		? box
+		: movedBox(box, style.move, width, height);
 }
 
 /** What a moved box covers: the bounds of its corners, turned. */
@@ -385,6 +390,7 @@ export function overlayTextSignature(
 	width: number,
 	height: number,
 	fontsVersion: number,
+	skipMove = false,
 ): string {
 	return [
 		width,
@@ -399,7 +405,7 @@ export function overlayTextSignature(
 		style.color,
 		style.outline ? style.outlineColor : "",
 		style.outline ? style.outlineWidth : 0,
-		moveSignature(style.move, width, height),
+		skipMove ? "" : moveSignature(style.move, width, height),
 		revealSignature(style.revealing),
 	].join("|");
 }
@@ -417,7 +423,7 @@ function moveSignature(
 	width: number,
 	height: number,
 ): string {
-	if (isStill(move)) return "";
+	if (isStillMove(move)) return "";
 	const sig = [
 		Math.round(move.dx * width),
 		Math.round(move.dy * height),
@@ -434,7 +440,8 @@ function wrapLines(
 	text: string,
 	maxWidth: number,
 ): WrappedBlock {
-	const key = `${fontKey}\0${maxWidth}\0${text}`;
+	const wKey = Math.round(maxWidth);
+	const key = `${fontKey}\0${wKey}\0${text}`;
 	const cached = wrapCache.get(key);
 	if (cached) {
 		wrapCache.delete(key);

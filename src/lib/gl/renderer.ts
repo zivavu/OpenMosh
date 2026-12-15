@@ -57,6 +57,7 @@ import {
 	PASSTHROUGH_FRAG,
 	LAYER_EDGE_FRAG,
 	TEXT_BLEND_FRAG,
+	TEXT_MOVE_FRAG,
 	LAYER_TRANSFORM_FRAG,
 	EFFECT_SHADERS,
 	type EffectShaderDef,
@@ -88,7 +89,11 @@ import {
 	type Transform3dValues,
 } from "../mesh/camera";
 import { TRANSITION_SHADERS } from "./transition-shaders";
-import type { TextOverlayBlendMode } from "../text-overlay";
+import {
+	isStillMove,
+	type TextMove,
+	type TextOverlayBlendMode,
+} from "../text-overlay";
 import {
 	TRACKING_EFFECT_ID,
 	computeSaliency,
@@ -133,6 +138,7 @@ interface OverlayTexture {
 	h: number;
 	sig: string;
 	mipmapped?: boolean;
+	pivot?: [number, number] | null;
 }
 
 function liveSignature(
@@ -493,6 +499,7 @@ export class GlRenderer {
 		}
 	>();
 	private textBlendProgram: CompiledProgram | null = null;
+	private textMoveProgram: CompiledProgram | null = null;
 	private layerTransformProgram: CompiledProgram | null = null;
 	/** How many painted shapes stay resident: loose enough not to thrash a hand-keyed
 	 * track, tight enough to bound a long session. */
@@ -608,6 +615,7 @@ export class GlRenderer {
 	private sourceDurations = new Map<string, number>();
 	/** Drawn (pre-effect) text per clip, keyed by clip id. */
 	private textLayerTextures = new Map<string, OverlayTexture>();
+	private textTexturePool: { tex: WebGLTexture; w: number; h: number }[] = [];
 	private textLayerCanvas: HTMLCanvasElement | null = null;
 	/** Scratch targets holding each layer's own chain output for this frame. */
 	private layerBuffers: { tex: WebGLTexture; fbo: WebGLFramebuffer }[] = [];
@@ -714,6 +722,7 @@ export class GlRenderer {
 		this.quadVAO = this.createQuad();
 		this.passthrough = this.compile(PASSTHROUGH_FRAG);
 		this.textBlendProgram = this.compile(TEXT_BLEND_FRAG);
+		this.textMoveProgram = this.compile(TEXT_MOVE_FRAG);
 		this.layerTransformProgram = this.compile(LAYER_TRANSFORM_FRAG);
 		// Effect and transition programs compile on first use: linking all ~60 costs
 		// Firefox nearly two seconds on the main thread, and a constructor can't yield.
@@ -3196,10 +3205,39 @@ export class GlRenderer {
 		if (layers.length === 0 || this.imgW <= 0 || this.imgH <= 0) return [];
 		const prepared: PreparedLayer[] = [];
 		for (const layer of layers) {
-			const drawn = this.textLayerTexture(layer);
-			if (!drawn) continue;
-			let tex = drawn;
-			if (layer.effects.some((e) => e.enabled && !isCarrierEffect(e.defId))) {
+			const entry = this.textLayerEntry(layer);
+			if (!entry) continue;
+			let tex = entry.tex;
+			const move = layer.style.move;
+			const moved = !isStillMove(move) && !!entry.pivot;
+			const hasEffects = layer.effects.some(
+				(e) => e.enabled && !isCarrierEffect(e.defId),
+			);
+			if (moved && hasEffects) {
+				const scratch = this.ensureMediaScratch();
+				const buf = this.ensureLayerBuffer(prepared.length);
+				if (scratch && buf) {
+					this.drawTextMove(entry.tex, move!, entry.pivot!, scratch.fbo);
+					tex =
+						this.renderChainTo(
+							layer.effects,
+							time,
+							safeDt,
+							buf.fbo,
+							buf.tex,
+							false,
+							false,
+							[],
+							scratch.tex,
+						) ?? buf.tex;
+				}
+			} else if (moved) {
+				const buf = this.ensureLayerBuffer(prepared.length);
+				if (buf) {
+					this.drawTextMove(entry.tex, move!, entry.pivot!, buf.fbo);
+					tex = buf.tex;
+				}
+			} else if (hasEffects) {
 				const buf = this.ensureLayerBuffer(prepared.length);
 				if (buf) {
 					tex =
@@ -3212,7 +3250,7 @@ export class GlRenderer {
 							false,
 							false,
 							[],
-							drawn,
+							entry.tex,
 						) ?? buf.tex;
 				}
 			}
@@ -3227,6 +3265,43 @@ export class GlRenderer {
 			});
 		}
 		return prepared;
+	}
+
+	private drawTextMove(
+		tex: WebGLTexture,
+		move: TextMove,
+		pivot: [number, number],
+		targetFBO: WebGLFramebuffer,
+	) {
+		const gl = this.gl;
+		const prog = this.textMoveProgram;
+		if (!prog) return;
+		gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO);
+		gl.viewport(0, 0, this.imgW, this.imgH);
+		gl.useProgram(prog.program);
+		if (prog.uniforms["u_flipY"]) gl.uniform1f(prog.uniforms["u_flipY"], 1.0);
+		if (prog.uniforms["u_frameSize"]) {
+			gl.uniform2f(prog.uniforms["u_frameSize"], this.imgW, this.imgH);
+		}
+		if (prog.uniforms["u_pivot"]) {
+			gl.uniform2f(prog.uniforms["u_pivot"], pivot[0], pivot[1]);
+		}
+		if (prog.uniforms["u_offset"]) {
+			gl.uniform2f(
+				prog.uniforms["u_offset"],
+				move.dx * this.imgW,
+				move.dy * this.imgH,
+			);
+		}
+		if (prog.uniforms["u_scale"])
+			gl.uniform1f(prog.uniforms["u_scale"], move.scale);
+		if (prog.uniforms["u_rot"]) {
+			gl.uniform1f(prog.uniforms["u_rot"], (move.rotation * Math.PI) / 180);
+		}
+		gl.activeTexture(gl.TEXTURE0);
+		gl.bindTexture(gl.TEXTURE_2D, tex);
+		if (prog.uniforms["u_texture"]) gl.uniform1i(prog.uniforms["u_texture"], 0);
+		gl.drawArrays(gl.TRIANGLES, 0, 6);
 	}
 
 	/** Both kinds of layer for this frame, in composite order: one z order spans
@@ -3890,25 +3965,32 @@ export class GlRenderer {
 		return this.mediaScratch;
 	}
 
-	/** The drawn (pre-effect) text for a clip, redrawn only when it changes. */
-	private textLayerTexture(layer: ResolvedTextLayer): WebGLTexture | null {
+	/** The drawn (pre-effect, pre-move) text for a clip, redrawn only when it changes. */
+	private textLayerEntry(layer: ResolvedTextLayer): OverlayTexture {
 		// Bundled faces load async: the text draws with a fallback and is redrawn
 		// once fontsVersion() moves.
 		void ensureFontLoaded(layer.style.fontFamily);
-
-		return this.upsertOverlayTexture(
+		const sig = textSignature(
+			layer.text,
+			layer.style,
+			this.imgW,
+			this.imgH,
+			fontsVersion(),
+		);
+		let pivot: [number, number] | null | undefined;
+		this.upsertOverlayTexture(
 			this.textLayerTextures,
 			layer.key,
-			textSignature(
-				layer.text,
-				layer.style,
-				this.imgW,
-				this.imgH,
-				fontsVersion(),
-			),
-			(canvas, w, h) => drawTextToCanvas(canvas, w, h, layer.text, layer.style),
+			sig,
+			(canvas, w, h) => {
+				pivot = drawTextToCanvas(canvas, w, h, layer.text, layer.style);
+			},
 			() => (this.textLayerCanvas ??= document.createElement("canvas")),
+			this.textTexturePool,
 		);
+		const entry = this.textLayerTextures.get(layer.key)!;
+		if (pivot !== undefined) entry.pivot = pivot;
+		return entry;
 	}
 
 	/** The cached texture for an overlay, redrawn only when `sig` or the output size
@@ -3919,6 +4001,7 @@ export class GlRenderer {
 		sig: string,
 		draw: (canvas: HTMLCanvasElement, w: number, h: number) => void,
 		canvasFor: () => HTMLCanvasElement,
+		pool?: { tex: WebGLTexture; w: number; h: number }[],
 	): WebGLTexture {
 		const gl = this.gl;
 		const w = this.imgW;
@@ -3934,10 +4017,23 @@ export class GlRenderer {
 		const canvas = canvasFor();
 		draw(canvas, w, h);
 		if (!entry) {
-			const tex = this.createTexture(w, h);
-			gl.bindTexture(gl.TEXTURE_2D, tex);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+			let tex: WebGLTexture | null = null;
+			if (pool) {
+				while (pool.length > 0) {
+					const recycled = pool.pop()!;
+					if (recycled.w === w && recycled.h === h) {
+						tex = recycled.tex;
+						break;
+					}
+					gl.deleteTexture(recycled.tex);
+				}
+			}
+			if (!tex) {
+				tex = this.createTexture(w, h);
+				gl.bindTexture(gl.TEXTURE_2D, tex);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+				gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+			}
 			entry = { tex, w, h, sig };
 			cache.set(key, entry);
 		}
@@ -4006,7 +4102,19 @@ export class GlRenderer {
 		for (const l of layers) live.add(l.key);
 		for (const [key, entry] of this.textLayerTextures) {
 			if (!live.has(key)) {
-				this.gl.deleteTexture(entry.tex);
+				if (
+					entry.w === this.imgW &&
+					entry.h === this.imgH &&
+					this.textTexturePool.length < 4
+				) {
+					this.textTexturePool.push({
+						tex: entry.tex,
+						w: entry.w,
+						h: entry.h,
+					});
+				} else {
+					this.gl.deleteTexture(entry.tex);
+				}
 				this.textLayerTextures.delete(key);
 			}
 		}
@@ -4042,6 +4150,10 @@ export class GlRenderer {
 			this.gl.deleteTexture(entry.tex);
 		}
 		this.textLayerTextures.clear();
+		for (const pooled of this.textTexturePool) {
+			this.gl.deleteTexture(pooled.tex);
+		}
+		this.textTexturePool.length = 0;
 	}
 
 	private clearMediaLayerTextures() {
@@ -4425,6 +4537,7 @@ export class GlRenderer {
 		this.deleteSampleTarget();
 		this.trackingStates.clear();
 		this.textBlendProgram = null;
+		this.textMoveProgram = null;
 		this.layerTransformProgram = null;
 		this.keyReach.dispose();
 		this.maskReach.dispose();
