@@ -67,9 +67,10 @@ uniform int u_depthSource;
 uniform float u_focus;
 uniform vec2 u_resolution;
 void main() {
+  vec4 c = texture(u_texture, v_uv);
+  if (abs(u_depth) <= 0.0001) { outColor = c; return; }
   vec2 px = 1.0 / u_resolution;
   vec2 tap = max(1.0 / u_resolution, 1.0 / vec2(textureSize(u_texture, 0)));
-  vec4 c = texture(u_texture, v_uv);
 
   float d;
   if (u_depthSource == 0) {
@@ -95,9 +96,8 @@ void main() {
     outColor = vec4(r, gb, c.a);
   } else {
     float r = texture(u_texture, v_uv + dir).r;
-    float g = texture(u_texture, v_uv).g;
     float b = texture(u_texture, v_uv - dir).b;
-    outColor = vec4(r, g, b, c.a);
+    outColor = vec4(r, c.g, b, c.a);
   }
 }`,
 	setUniforms: (gl, l, v) => {

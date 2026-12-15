@@ -67,17 +67,16 @@ void main() {
   float stepLen = r * (1.0 + u_amount * 6.0);
   vec2  stepVec = flowDir * stepLen;
 
-  vec4  color  = vec4(0.0);
-  float totalW = 0.0;
-  vec2  pos    = v_uv;
-  const int N  = 10;
-  for (int i = 0; i < N; i++) {
-    float w = exp(-2.2 * float(i) / float(N - 1));
-    color  += texture(u_texture, pos) * w;
-    totalW += w;
-    pos    -= stepVec;
+  const float OF_W[10] = float[10](
+    0.2374665, 0.1859694, 0.1456400, 0.1140564, 0.0893221,
+    0.0699517, 0.0547819, 0.0429019, 0.0335982, 0.0263120
+  );
+  vec4  acc  = vec4(0.0);
+  vec2  pos  = v_uv;
+  for (int i = 0; i < 10; i++) {
+    acc += texture(u_texture, pos) * OF_W[i];
+    pos -= stepVec;
   }
-  vec4 acc = color / totalW;
   vec3 avg = acc.rgb;
 
   // Weighted averaging desaturates colours; re-expand chroma to restore vibrancy.

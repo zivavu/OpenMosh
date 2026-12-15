@@ -56,22 +56,23 @@ vec3 plasmaRamp(float t) {
 
 // Wide 16-tap 3-ring golden-angle blur: turns sparse sparks and smoke into one
 // continuous, liquid light field with zero artificial box-edge picture frames.
+const vec3 LF_TAPS[15] = vec3[15](
+  vec3(2.20000,0.00000,0.093458),vec3(-1.62221,1.48608,0.093458),vec3(0.19234,-2.19158,0.093458),
+  vec3(1.33857,1.74592,0.093458),vec3(-2.16637,-0.38320,0.093458),vec3(4.89378,-3.11302,0.061682),
+  vec3(-1.50570,5.60115,0.061682),vec3(-2.67326,-5.14720,0.061682),vec3(5.44806,1.98962,0.061682),
+  vec3(-5.36120,2.21303,0.061682),vec3(4.87423,-10.41594,0.031776),vec3(3.44176,10.97289,0.031776),
+  vec3(-9.94993,-5.76619,0.031776),vec3(11.23177,-2.46927,0.031776),vec3(-6.61399,9.40772,0.031776)
+);
 float sampleLightField(float sharp) {
   vec2 pxStep = max(1.0, min(u_res.x, u_res.y) / 360.0) / u_res;
-  float acc = pow(sharp, 0.72) * 0.35;
-  float wsum = 0.35;
+  float acc = pow(sharp, 0.72) * 0.065421;
   for (int k = 0; k < 15; k++) {
-    float fk = float(k);
-    float a = fk * 2.39996323;
-    int ring = k / 5;
-    float r = ring == 0 ? 2.2 : (ring == 1 ? 5.8 : 11.5);
-    float w = ring == 0 ? 0.50 : (ring == 1 ? 0.33 : 0.17);
-    vec2 uv = clamp(v_uv + vec2(cos(a), sin(a)) * pxStep * r, vec2(0.0), vec2(1.0));
+    vec3 tap = LF_TAPS[k];
+    vec2 uv = clamp(v_uv + tap.xy * pxStep, vec2(0.0), vec2(1.0));
     float lum = dot(texture(u_texture, uv).rgb, LUMA);
-    acc += pow(lum, 0.72) * w;
-    wsum += w;
+    acc += pow(lum, 0.72) * tap.z;
   }
-  return acc / wsum;
+  return acc;
 }
 
 vec3 heatFill(float sharp, float field) {

@@ -79,49 +79,55 @@ vec3 yiq2rgb(float y, vec2 c) {
               y - 1.106 * c.x + 1.703 * c.y);
 }
 uniform vec2 u_resolution;
+const float COMP_LW[9] = float[9](
+  0.0135196, 0.0476622, 0.1172300, 0.2011676, 0.2408413,
+  0.2011676, 0.1172300, 0.0476622, 0.0135196
+);
+const float COMP_BW[9] = float[9](
+  0.0778168, 0.0778168, 0.0778168, 0.0778168, 0.3112672,
+  0.1795855, 0.1036118, 0.0597788, 0.0344894
+);
 void main() {
-  vec2 res = u_resolution;
-  vec2 pos = v_uv * res;
   vec4 src = texture(u_texture, v_uv);
+  if (u_mix <= 0.0001) { outColor = src; return; }
+  vec2 res = u_resolution;
+  vec2 invRes = 1.0 / res;
+  vec2 pos = v_uv * res;
 
   // Everything below is computed per scan line, so nothing lines up vertically:
   // that mismatch is the comb texture.
   float row = floor(pos.y / LINES);
   float rowY = (row + 0.5) * LINES;
+  float rowUvY = rowY * invRes.y;
   float rh = hash(vec2(row, floor(u_time * 24.0)));
   // Hold length wanders line to line; a fixed one would read as a tidy grid.
   float run = RUN * (0.45 + 1.1 * rh);
   float ph = fract(rh * 7.13) * run;
 
   // Luma: latch one sample and smear it across the run, so an edge leaves a flat bar.
-  float held = luma(texture(u_texture, vec2((floor((pos.x + ph) / run) + 0.5) * run - ph, rowY) / res).rgb);
+  float held = luma(texture(u_texture, vec2(((floor((pos.x + ph) / run) + 0.5) * run - ph) * invRes.x, rowUvY)).rgb);
   // Over-peak against a neighbourhood of the held signal: the overshoot fires on
   // run boundaries, breaking edges into bright dashes.
-  float mean = 0.0, wsum = 0.0;
+  float mean = 0.0;
   for (int k = -4; k <= 4; k++) {
     float fk = float(k);
-    float w = exp(-fk * fk * 0.18);
     float sx = (floor((pos.x + fk * 1.5 + ph) / run) + 0.5) * run - ph;
-    mean += luma(texture(u_texture, vec2(sx, rowY) / res).rgb) * w;
-    wsum += w;
+    mean += luma(texture(u_texture, vec2(sx * invRes.x, rowUvY)).rgb) * COMP_LW[k + 4];
   }
-  float lum = held + RING * (held - mean / wsum);
+  float lum = held + RING * (held - mean);
 
   // Chroma: averaged over a wide window that ignores the run structure and sits
   // left of the pixel, so colour trails the luma that made it.
   float wide = max(0.5, u_bleed) * 0.25;
   vec2 chroma = vec2(0.0);
-  float bloom = 0.0, bwsum = 0.0;
+  float bloom = 0.0;
   for (int k = -4; k <= 4; k++) {
     float fk = float(k);
-    vec3 s = texture(u_texture, vec2(pos.x + (fk - 1.2) * wide, rowY) / res).rgb;
+    vec3 s = texture(u_texture, vec2((pos.x + (fk - 1.2) * wide) * invRes.x, rowUvY)).rgb;
     chroma += chromaOf(s);
-    float bw = exp(-max(0.0, fk) * 0.55) * (fk < 0.0 ? 0.25 : 1.0);
-    bloom += max(0.0, luma(s) - 0.55) * bw;
-    bwsum += bw;
+    bloom += max(0.0, luma(s) - 0.55) * COMP_BW[k + 4];
   }
   chroma /= 9.0;
-  bloom /= bwsum;
 
   // Dot crawl: the subcarrier beating against luma. Its phase inverts every line,
   // so the interference reads as a diagonal hatch.

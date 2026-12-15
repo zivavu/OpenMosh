@@ -97,5 +97,6 @@ void main() {
   float a = clamp(max(orig.a, halo), 0.0, 1.0);
   outColor = vec4(a > 0.0 ? lit / a : vec3(0.0), a);
 }`,
+	isNoop: (v) => (v.amount as number) <= 0.0001,
 	setUniforms: floats("amount", "cutoff", "radius"),
 };

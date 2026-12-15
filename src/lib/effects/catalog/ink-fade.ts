@@ -117,6 +117,7 @@ const REGIONS = [
 export const shader: EffectShaderDef = {
 	prePasses: REGIONS,
 	animated: true,
+	isNoop: (v) => (v.amount as number) <= 0.0001,
 	fragment:
 		H +
 		NOISE_GLSL +
@@ -140,7 +141,9 @@ void main() {
 
   // 0 in the middle, 1 at the media's sides (not the bleed margin's), past 1 in the corners.
   vec2 d = abs(v_uv + warp * 0.08 * u_grain - 0.5) * 2.0 / u_mediaFill;
-  float edge = pow(pow(d.x, 6.0) + pow(d.y, 6.0), 1.0 / 6.0);
+  vec2 d2 = d * d;
+  vec2 d6 = d2 * d2 * d2;
+  float edge = pow(d6.x + d6.y, 1.0 / 6.0);
 
   vec3 region = texture(u_texture, v_uv).rgb;
   float lum = dot(region, vec3(0.299, 0.587, 0.114));
@@ -162,9 +165,13 @@ void main() {
   // A wet rim on the side that stays, darkened toward the picture's own colour.
   float rim = exp(-max(threshold - score, 0.0) / 0.04) * (1.0 - cover);
   vec4 c = texture(u_original, v_uv + warp * rim * 0.015 * u_grain);
-  vec3 ink = mix(vec3(0.02, 0.02, 0.035), region * 0.2, 0.6);
-  float paper = 0.7 + 0.3 * vnoise(P * 120.0);
-  vec3 col = mix(c.rgb, ink, clamp(rim * u_stain * 0.9 * paper, 0.0, 0.9));
+  vec3 col = c.rgb;
+  float rimStain = rim * u_stain;
+  if (rimStain > 0.0001) {
+    vec3 ink = mix(vec3(0.02, 0.02, 0.035), region * 0.2, 0.6);
+    float paper = 0.7 + 0.3 * vnoise(P * 120.0);
+    col = mix(col, ink, clamp(rimStain * 0.9 * paper, 0.0, 0.9));
+  }
   outColor = vec4(col, c.a * (1.0 - cover));
 }`,
 	setUniforms: (gl, l, v) => {

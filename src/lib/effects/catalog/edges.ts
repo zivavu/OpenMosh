@@ -81,10 +81,12 @@ void main() {
   vec2 px = 1.0 / u_resolution;
   vec2 texel = 1.0 / vec2(textureSize(u_texture, 0));
   // Half scale too, so thick lines don't skip detail thinner than their radius.
-  vec3 mag = max(
-    sobel(max(px * u_thickness, texel)),
-    sobel(max(px * max(u_thickness * 0.5, 1.0), texel))
-  );
+  vec2 r1 = max(px * u_thickness, texel);
+  vec2 r2 = max(px * max(u_thickness * 0.5, 1.0), texel);
+  vec3 mag = sobel(r1);
+  if (abs(r1.x - r2.x) > 1e-6 || abs(r1.y - r2.y) > 1e-6) {
+    mag = max(mag, sobel(r2));
+  }
   // Past a small floor, so grain and compression noise don't speckle.
   vec3 lines = clamp((mag * u_strength * 4.0 - 0.05) / 0.95, 0.0, 1.0);
   vec4 orig = texture(u_texture, v_uv);

@@ -95,45 +95,58 @@ void main() {
   vec2 p = v_uv * aspect;
   float across = dot(p, nrm) * u_density;
   float along = dot(p, dir);
-
-  // Silk: band-limited noise across the weave that also drifts down each thread,
-  // so a fiber's pull changes as it runs.
-  float silk = fbm(vec2(across * 0.7, along * 1.7)) * 2.0 - 1.0;
-
-  // Shred: one constant pull per thread. The cell boundary is widened to a pixel
-  // with fwidth, so cranking density dissolves the weave into a soft grain.
-  float cell = floor(across);
   float aa = clamp(fwidth(across), 0.02, 1.0);
-  float w0 = vnoise(vec2(cell * 1.37, along * 1.7)) * 2.0 - 1.0;
-  float w1 = vnoise(vec2((cell + 1.0) * 1.37, along * 1.7)) * 2.0 - 1.0;
-  float shred = mix(w0, w1, smoothstep(1.0 - aa, 1.0, fract(across)));
 
-  float fiber = mix(shred, silk, u_smoothness);
-  float disp = fiber * u_strength * 0.18;
-
-  // Walk the pull and accumulate, so each thread reads as image drawn out along its
-  // length. Each channel gets its own weight profile over the same taps, so fringing is free.
-  float d = u_chrome * 0.3;
-  vec3 centers = vec3(1.0, 1.0 - d * 0.5, 1.0 - d);
-  vec3 acc = vec3(0.0);
-  vec3 total = vec3(0.0);
-  float accA = 0.0;
-  float totalA = 0.0;
-  for (int i = 0; i < FIBER_TAPS; i++) {
-    float t = float(i) / float(FIBER_TAPS - 1);
-    vec2 uv = v_uv + dir * disp * t;
-    vec4 s = texture(u_texture, vec2(bounce(uv.x), bounce(uv.y)));
-    // Comb 0 keeps a narrow bump at the end of the walk, one clean pull. Comb 1
-    // weights the whole path, which reads as a combed-out fiber.
-    vec3 dt = vec3(t) - centers;
-    vec3 w = mix(exp(-60.0 * dt * dt), 1.0 - smoothstep(vec3(-0.08), vec3(0.08), dt), u_comb);
-    acc += s.rgb * w;
-    total += w;
-    accA += s.a * w.g;
-    totalA += w.g;
+  // Silk and shred: skip whichever side has zero weight.
+  float fiber;
+  if (u_smoothness <= 0.0001) {
+    float cell = floor(across);
+    float w0 = vnoise(vec2(cell * 1.37, along * 1.7)) * 2.0 - 1.0;
+    float w1 = vnoise(vec2((cell + 1.0) * 1.37, along * 1.7)) * 2.0 - 1.0;
+    fiber = mix(w0, w1, smoothstep(1.0 - aa, 1.0, fract(across)));
+  } else if (u_smoothness >= 0.9999) {
+    fiber = fbm(vec2(across * 0.7, along * 1.7)) * 2.0 - 1.0;
+  } else {
+    float silk = fbm(vec2(across * 0.7, along * 1.7)) * 2.0 - 1.0;
+    float cell = floor(across);
+    float w0 = vnoise(vec2(cell * 1.37, along * 1.7)) * 2.0 - 1.0;
+    float w1 = vnoise(vec2((cell + 1.0) * 1.37, along * 1.7)) * 2.0 - 1.0;
+    float shred = mix(w0, w1, smoothstep(1.0 - aa, 1.0, fract(across)));
+    fiber = mix(shred, silk, u_smoothness);
   }
-  vec3 col = acc / max(total, vec3(1e-4));
-  float alpha = accA / max(totalA, 1e-4);
+
+  vec3 col;
+  float alpha;
+  if (u_strength <= 0.0001) {
+    vec4 s = texture(u_texture, v_uv);
+    col = s.rgb;
+    alpha = s.a;
+  } else {
+    float disp = fiber * u_strength * 0.18;
+    float d = u_chrome * 0.3;
+    vec3 centers = vec3(1.0, 1.0 - d * 0.5, 1.0 - d);
+    vec3 acc = vec3(0.0);
+    vec3 total = vec3(0.0);
+    float accA = 0.0;
+    float totalA = 0.0;
+    for (int i = 0; i < FIBER_TAPS; i++) {
+      float t = float(i) / float(FIBER_TAPS - 1);
+      vec2 uv = v_uv + dir * disp * t;
+      vec4 s = texture(u_texture, vec2(bounce(uv.x), bounce(uv.y)));
+      vec3 dt = vec3(t) - centers;
+      vec3 w = u_comb <= 0.0001
+        ? exp(-60.0 * dt * dt)
+        : u_comb >= 0.9999
+          ? (1.0 - smoothstep(vec3(-0.08), vec3(0.08), dt))
+          : mix(exp(-60.0 * dt * dt), 1.0 - smoothstep(vec3(-0.08), vec3(0.08), dt), u_comb);
+      acc += s.rgb * w;
+      total += w;
+      accA += s.a * w.g;
+      totalA += w.g;
+    }
+    col = acc / max(total, vec3(1e-4));
+    alpha = accA / max(totalA, 1e-4);
+  }
 
   // Sheen: light each thread as a cylinder, so the highlight is a smooth band down
   // the fiber. Deriving it from fwidth(fiber) instead spikes on the discontinuities.
