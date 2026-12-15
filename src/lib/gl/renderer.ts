@@ -61,6 +61,8 @@ import {
 	TEXT_MOVE_FRAG,
 	LAYER_TRANSFORM_FRAG,
 	LAYER_PLACE_PLAIN_FRAG,
+	LAYER_PLACE_AXIS_FRAG,
+	LAYER_PLACE_COMPOSITE_FRAG,
 	EFFECT_SHADERS,
 	type EffectShaderDef,
 } from "./effect-shaders";
@@ -314,25 +316,28 @@ export interface PostChainLayer {
 	z: number;
 }
 
-/** One rung of the stack over the root chain: a layer, or an fx lane's chain
- * applied to everything beneath it. Sorted by z, bottom first. */
+/** One rung of the stack over the root chain: a prepared layer, a deferred media
+ * layer (evaluated & placed+composited in one pass), or an fx lane's chain. */
 type StackStep =
 	| { kind: "layer"; layer: PreparedLayer }
+	| { kind: "media"; layer: ResolvedMediaLayer }
 	| { kind: "fx"; lane: PostChainLayer };
 
 function buildStack(
 	layers: PreparedLayer[],
 	post: PostChainLayer[],
+	deferredMedia: ResolvedMediaLayer[] = [],
 ): StackStep[] {
 	const steps: StackStep[] = [
 		...layers.map((layer) => ({ kind: "layer" as const, layer })),
+		...deferredMedia.map((layer) => ({ kind: "media" as const, layer })),
 		...post.map((lane) => ({ kind: "fx" as const, lane })),
 	];
 	return steps.sort((a, b) => stepZ(a) - stepZ(b));
 }
 
 function stepZ(step: StackStep): number {
-	return step.kind === "layer" ? step.layer.z : step.lane.z;
+	return step.kind === "fx" ? step.lane.z : step.layer.z;
 }
 
 /** Lanes that actually change the frame, in stack order. Sorted here because the
@@ -401,6 +406,9 @@ const MODEL_MAX_TEXTURE = 2;
 const MAX_LAYER_CHAIN_SCALE = 2;
 /** Preview caps wide bleeds tighter than export so stacked bled layers stay fluid. */
 const MAX_PREVIEW_LAYER_CHAIN_SCALE = 1.5;
+/** Pixel ceiling for bled layer chains in preview once the canvas itself is large
+ * (1080p/1440p fullscreen): keeps small previews 1.5× sharp without 4K buffers per layer. */
+const PREVIEW_LAYER_CHAIN_MAX_PIXELS = 1920 * 1080;
 /** A rotation this small still lands a layer's pixels on the frame's. */
 const UNROTATED = 1e-6;
 /** Chain buffer sets kept for bled layers, one per size in use. */
@@ -528,6 +536,8 @@ export class GlRenderer {
 	private textMoveProgram: CompiledProgram | null = null;
 	private layerTransformProgram: CompiledProgram | null = null;
 	private layerPlacePlainProgram: CompiledProgram | null = null;
+	private layerPlaceAxisProgram: CompiledProgram | null = null;
+	private layerPlaceCompositeProgram: CompiledProgram | null = null;
 	/** How many painted shapes stay resident: loose enough not to thrash a hand-keyed
 	 * track, tight enough to bound a long session. */
 	private static readonly MAX_MASK_TEXTURES = 24;
@@ -760,6 +770,8 @@ export class GlRenderer {
 		this.textMoveProgram = this.compile(TEXT_MOVE_FRAG);
 		this.layerTransformProgram = this.compile(LAYER_TRANSFORM_FRAG);
 		this.layerPlacePlainProgram = this.compile(LAYER_PLACE_PLAIN_FRAG);
+		this.layerPlaceAxisProgram = this.compile(LAYER_PLACE_AXIS_FRAG);
+		this.layerPlaceCompositeProgram = this.compile(LAYER_PLACE_COMPOSITE_FRAG);
 		// Effect and transition programs compile on first use: linking all ~60 costs
 		// Firefox nearly two seconds on the main thread, and a constructor can't yield.
 	}
@@ -2110,19 +2122,46 @@ export class GlRenderer {
 		const trace = this.highlightFence ? null : this.highlightRequest;
 		if (trace) this.highlightRequest = null;
 		this.highlightTex = null;
+
+		// In the stacked editor path, non-transitioning, non-highlighted media layers run
+		// lazily inside renderStack so placement and compositing fuse into one pass.
+		const canDefer = post.length > 0 && mediaLayers.length > 0;
+		const eagerMedia: ResolvedMediaLayer[] = [];
+		const deferredMedia: ResolvedMediaLayer[] = [];
+		if (canDefer) {
+			const hl = trace?.target;
+			for (const layer of mediaLayers) {
+				if (
+					layer.transition ||
+					(hl?.kind === "media" && hl.laneId === layer.laneId)
+				) {
+					eagerMedia.push(layer);
+				} else {
+					deferredMedia.push(layer);
+				}
+			}
+		} else {
+			eagerMedia.push(...mediaLayers);
+		}
+
 		const prepared = this.prepareLayers(
 			textLayers,
-			mediaLayers,
+			eagerMedia,
 			time,
 			safeDt,
 			trace?.target ?? null,
 		);
-		this.gcLayerChainSets();
 		if (trace) this.startHighlightRead(trace);
 
 		// Nothing stacked, or nothing to interleave and nothing fading: one chain, no
 		// intermediate buffers. Every non-sequence render takes this path.
-		if (post.length === 0 || (prepared.length === 0 && allFullWeight(post))) {
+		if (
+			post.length === 0 ||
+			(prepared.length === 0 &&
+				deferredMedia.length === 0 &&
+				allFullWeight(post))
+		) {
+			this.gcLayerChainSets();
 			let flat = effects;
 			let scopeStarts: Set<EffectInstance> | undefined;
 			if (post.length > 0) {
@@ -2149,24 +2188,24 @@ export class GlRenderer {
 
 		// A fading lane mixes against its own input and an interleaved layer composites
 		// between two lanes, so the root chain lands in a buffer rather than the canvas.
-		const steps = buildStack(prepared, post);
+		const steps = buildStack(prepared, post, deferredMedia);
 		const emptyRoot =
 			this.sourceIsClear &&
 			!this.blankSource &&
 			!this.liveSource &&
 			!effects.some((e) => e.enabled);
 		if (emptyRoot) {
-			// Skip the empty root copy pass (and layer 0's over-clear composite when opaque).
-			const first = steps[0];
-			if (first && first.kind === "layer" && first.layer.opacity >= 1) {
-				this.presentFrame(
-					this.renderStack(steps.slice(1), first.layer.tex, time, safeDt, true),
-				);
-			} else {
-				this.presentFrame(
-					this.renderStack(steps, this.sourceTexture!, time, safeDt, true),
-				);
-			}
+			const result = this.renderStack(
+				steps,
+				this.sourceTexture!,
+				time,
+				safeDt,
+				true,
+				true,
+				prepared.length,
+			);
+			this.gcLayerChainSets();
+			this.presentFrame(result);
 			return;
 		}
 		this.ensureSceneBuffers();
@@ -2181,7 +2220,17 @@ export class GlRenderer {
 			sceneTextures[0],
 			false,
 		)!;
-		this.presentFrame(this.renderStack(steps, baseTex, time, safeDt, true));
+		const result = this.renderStack(
+			steps,
+			baseTex,
+			time,
+			safeDt,
+			true,
+			false,
+			prepared.length,
+		);
+		this.gcLayerChainSets();
+		this.presentFrame(result);
 	}
 
 	/** Blend two effect chains with a transition shader. A and B each render into
@@ -3420,6 +3469,49 @@ export class GlRenderer {
 		gl.activeTexture(gl.TEXTURE0);
 	}
 
+	/** Fused placement + composite for a plain layer straight onto `mainTex`,
+	 * avoiding an intermediate full-frame placement buffer. */
+	private compositePlacedLayerToFBO(
+		mainTex: WebGLTexture,
+		layerTex: WebGLTexture,
+		box: LayerBox,
+		edgeFade: number,
+		targetFBO: WebGLFramebuffer,
+		opacity: number,
+		blendMode: TextOverlayBlendMode = "normal",
+	) {
+		const gl = this.gl;
+		const prog = this.layerPlaceCompositeProgram;
+		if (!prog) return;
+		gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO);
+		gl.viewport(0, 0, this.imgW, this.imgH);
+		gl.useProgram(prog.program);
+		if (prog.uniforms["u_flipY"]) gl.uniform1f(prog.uniforms["u_flipY"], 1.0);
+		if (prog.uniforms["u_edgeFade"]) {
+			gl.uniform1f(prog.uniforms["u_edgeFade"], edgeFade);
+		}
+		if (prog.uniforms["u_blendMode"]) {
+			gl.uniform1i(
+				prog.uniforms["u_blendMode"],
+				GlRenderer.BLEND_MODE_VALUES[blendMode],
+			);
+		}
+		if (prog.uniforms["u_opacity"]) {
+			gl.uniform1f(prog.uniforms["u_opacity"], opacity);
+		}
+		this.setLayerBoxUniforms(prog, box);
+		gl.activeTexture(gl.TEXTURE0);
+		gl.bindTexture(gl.TEXTURE_2D, mainTex);
+		if (prog.uniforms["u_texture"]) gl.uniform1i(prog.uniforms["u_texture"], 0);
+		gl.activeTexture(gl.TEXTURE2);
+		gl.bindTexture(gl.TEXTURE_2D, layerTex);
+		if (prog.uniforms["u_texture2"]) {
+			gl.uniform1i(prog.uniforms["u_texture2"], 2);
+		}
+		gl.drawArrays(gl.TRIANGLES, 0, 6);
+		gl.activeTexture(gl.TEXTURE0);
+	}
+
 	/** Draw each visible text layer and run its own effect chain, so a layer can be
 	 * moshed without the image underneath it moving. Returned in the order given. */
 	private prepareTextLayers(
@@ -3586,23 +3678,29 @@ export class GlRenderer {
 		return prepared;
 	}
 
-	/** One clip's media, placed and run through its chain, into `out`. False when its
-	 * texture hasn't arrived yet. */
-	private drawMediaSide(
+	/** Evaluate a media layer's chain without writing a separate full-frame placement
+	 * buffer yet, so `renderStack` can fuse placement and compositing into one pass. */
+	private evalMediaSide(
 		side: MediaLayerSide,
 		style: MediaStyle,
 		time: number,
 		safeDt: number,
-		out: { tex: WebGLTexture; fbo: WebGLFramebuffer },
-	): boolean {
+		scratchOut: () => { tex: WebGLTexture; fbo: WebGLFramebuffer } | null,
+	): {
+		tex: WebGLTexture;
+		box: LayerBox;
+		linear: boolean;
+		fade: number;
+		edit?: SourceEdit;
+		texSize?: { w: number; h: number };
+		identity?: boolean;
+	} | null {
 		let effects = side.effects;
 		if (this.modelLayers.has(side.key)) {
-			// A model turns in depth instead: its 3D Transforms aim the camera, first,
-			// wherever they sit in the chain.
 			const turns = effects.filter(
 				(e) => e.enabled && e.defId === TRANSFORM_3D_ID,
 			);
-			if (!this.drawModel(side, turns, time, safeDt)) return false;
+			if (!this.drawModel(side, turns, time, safeDt)) return null;
 			if (turns.length > 0) effects = effects.filter((e) => !turns.includes(e));
 		}
 		const live = this.generatorLayers.get(side.key);
@@ -3610,22 +3708,18 @@ export class GlRenderer {
 			if (
 				!this.drawGenerator(side.key, live, effects, safeDt, style.scale < 0.99)
 			)
-				return false;
+				return null;
 			if (effects.some((e) => isGeneratorEffect(e.defId)))
 				effects = effects.filter((e) => !isGeneratorEffect(e.defId));
 		}
 		const entry = this.mediaLayerTextures.get(side.key);
-		if (!entry || entry.w <= 0) return false;
-		// Sampled per lane, not once for the source: two lanes can hold the same media
-		// at different points, each wanting its own instant's crop.
+		if (!entry || entry.w <= 0) return null;
 		const stored = this.sourceEdits.get(side.sourceId);
 		const edit = stored
 			? sampleSourceEdit(stored, this.editTime(side.sourceId, side.sourceTime))
 			: undefined;
 		const cropW = entry.w * (edit?.crop?.w ?? 1);
 		const cropH = entry.h * (edit?.crop?.h ?? 1);
-		// Fitted against what the crop leaves, not the whole file, so "contain" means the
-		// visible rectangle.
 		const box = this.sideBox(side.key, style, cropW, cropH);
 		const texSize = { w: entry.w, h: entry.h };
 		if (!effects.some((e) => e.enabled)) {
@@ -3640,8 +3734,7 @@ export class GlRenderer {
 					if (cached) cached.mipmapped = true;
 				}
 			}
-			this.drawLayerPlacement(entry.tex, box, out.fbo, edit, 0, texSize);
-			return true;
+			return { tex: entry.tex, box, linear: false, fade: 0, edit, texSize };
 		}
 		const grow = this.bleedFactor(style);
 		const grown = { ...box, drawW: box.drawW * grow, drawH: box.drawH * grow };
@@ -3671,6 +3764,10 @@ export class GlRenderer {
 			Math.abs(box.rot) < UNROTATED &&
 			!box.flipX &&
 			!box.flipY;
+		// Frame-sized chains need a frame-sized scratch output buffer; bled chains use their set.
+		const out =
+			size.w === this.imgW && size.h === this.imgH ? scratchOut() : null;
+		if (size.w === this.imgW && size.h === this.imgH && !out) return null;
 		this.chainMediaFill = 1 / grow;
 		this.chainAspect = box.drawW / Math.max(box.drawH, 1);
 		const chained = this.runLayerChain(
@@ -3678,7 +3775,7 @@ export class GlRenderer {
 			time,
 			safeDt,
 			size,
-			out,
+			out!,
 			(target) =>
 				this.drawLayerPlacement(
 					entry.tex,
@@ -3692,19 +3789,46 @@ export class GlRenderer {
 		);
 		this.chainMediaFill = 1;
 		this.chainAspect = 0;
-		if (!chained) return false;
-		if (identityOut && chained === out.tex) return true;
-		// Safe to write back into `out`: the chain's result lives in the scratch (or a
-		// feedback buffer), never in the texture it read. Chain buffers are NEAREST.
-		this.setTextureFilter(chained, true);
-		this.drawLayerPlacement(
-			chained,
-			size.exact ? this.pixelAligned(grown, size) : grown,
-			out.fbo,
-			undefined,
+		if (!chained) return null;
+		if (identityOut && out && chained === out.tex) {
+			return {
+				tex: chained,
+				box: this.fullFrameBox(1),
+				linear: false,
+				fade: 0,
+				identity: true,
+			};
+		}
+		return {
+			tex: chained,
+			box: size.exact ? this.pixelAligned(grown, size) : grown,
+			linear: true,
 			fade,
+		};
+	}
+
+	/** One clip's media, placed and run through its chain, into `out`. False when its
+	 * texture hasn't arrived yet. */
+	private drawMediaSide(
+		side: MediaLayerSide,
+		style: MediaStyle,
+		time: number,
+		safeDt: number,
+		out: { tex: WebGLTexture; fbo: WebGLFramebuffer },
+	): boolean {
+		const res = this.evalMediaSide(side, style, time, safeDt, () => out);
+		if (!res) return false;
+		if (res.identity && res.tex === out.tex) return true;
+		if (res.linear) this.setTextureFilter(res.tex, true);
+		this.drawLayerPlacement(
+			res.tex,
+			res.box,
+			out.fbo,
+			res.edit,
+			res.fade,
+			res.texSize,
 		);
-		this.setTextureFilter(chained, false);
+		if (res.linear) this.setTextureFilter(res.tex, false);
 		return true;
 	}
 
@@ -3723,7 +3847,16 @@ export class GlRenderer {
 				? MAX_PREVIEW_LAYER_CHAIN_SCALE
 				: MAX_LAYER_CHAIN_SCALE;
 		const scale = Math.min(grow, maxScale);
-		const area = this.imgW * this.imgH * scale * scale;
+		const frameArea = this.imgW * this.imgH;
+		let area = frameArea * scale * scale;
+		if (this.capGeneratorRate && !softLightLive) {
+			// Keep small previews 1.5× sharp, but cap large fullscreen previews at 1× frame area
+			// so stacked bled layers don't each render at 4K+ on a 1440p monitor.
+			area = Math.min(
+				area,
+				Math.max(frameArea, PREVIEW_LAYER_CHAIN_MAX_PIXELS),
+			);
+		}
 		const max = this.maxTextureSize;
 		const w = Math.max(1, grown.drawW);
 		const h = Math.max(1, grown.drawH);
@@ -4192,6 +4325,49 @@ export class GlRenderer {
 	) {
 		const gl = this.gl;
 		const plain = !edit || isIdleSourceEdit(edit);
+		// Axis-aligned, unmirrored, hard-edged plain placement fully inside the target
+		// (e.g. every bled chain input): map via gl.viewport with a minimal shader.
+		if (
+			plain &&
+			edgeFade === 0 &&
+			Math.abs(box.rot) < UNROTATED &&
+			!box.flipX &&
+			!box.flipY &&
+			this.layerPlaceAxisProgram
+		) {
+			const vx = Math.round(box.cx * this.imgW - box.drawW * 0.5);
+			const vy = Math.round(box.cy * this.imgH - box.drawH * 0.5);
+			const vw = Math.round(box.drawW);
+			const vh = Math.round(box.drawH);
+			if (
+				vw > 0 &&
+				vh > 0 &&
+				vx >= 0 &&
+				vy >= 0 &&
+				vx + vw <= this.imgW &&
+				vy + vh <= this.imgH
+			) {
+				gl.bindFramebuffer(gl.FRAMEBUFFER, targetFBO);
+				if (vw < this.imgW || vh < this.imgH) {
+					gl.viewport(0, 0, this.imgW, this.imgH);
+					gl.clearColor(0, 0, 0, 0);
+					gl.clear(gl.COLOR_BUFFER_BIT);
+				}
+				gl.viewport(vx, vy, vw, vh);
+				const axisProg = this.layerPlaceAxisProgram;
+				gl.useProgram(axisProg.program);
+				if (axisProg.uniforms["u_flipY"]) {
+					gl.uniform1f(axisProg.uniforms["u_flipY"], 1.0);
+				}
+				gl.activeTexture(gl.TEXTURE0);
+				gl.bindTexture(gl.TEXTURE_2D, tex);
+				if (axisProg.uniforms["u_texture"]) {
+					gl.uniform1i(axisProg.uniforms["u_texture"], 0);
+				}
+				gl.drawArrays(gl.TRIANGLES, 0, 6);
+				return;
+			}
+		}
 		const prog = plain
 			? this.layerPlacePlainProgram
 			: this.layerTransformProgram;
@@ -4852,6 +5028,8 @@ export class GlRenderer {
 		this.textMoveProgram = null;
 		this.layerTransformProgram = null;
 		this.layerPlacePlainProgram = null;
+		this.layerPlaceAxisProgram = null;
+		this.layerPlaceCompositeProgram = null;
 		this.keyReach.dispose();
 		this.maskReach.dispose();
 		this.plateMatte.dispose();
@@ -5580,10 +5758,13 @@ export class GlRenderer {
 		time: number,
 		safeDt: number,
 		toCanvas = false,
+		inputIsClear = false,
+		scratchBufOffset = 0,
 	): WebGLTexture | null {
 		if (steps.length === 0) return inputTex;
 		this.ensureStackBuffers();
 		let cur = inputTex;
+		let curIsClear = inputIsClear;
 		// Index of the buffer `cur` lives in, or -1 while it is still the caller's
 		// texture, which must never be written to.
 		let curIdx = -1;
@@ -5594,6 +5775,12 @@ export class GlRenderer {
 			const outIdx = this.freeStackIndex(curIdx, -1);
 
 			if (step.kind === "layer") {
+				if (curIsClear && step.layer.opacity >= 1) {
+					cur = step.layer.tex;
+					curIdx = -1;
+					curIsClear = false;
+					continue;
+				}
 				this.compositeOverlayToFBO(
 					cur,
 					step.layer.tex,
@@ -5603,9 +5790,87 @@ export class GlRenderer {
 				);
 				cur = this.stackTextures![outIdx];
 				curIdx = outIdx;
+				curIsClear = false;
 				continue;
 			}
 
+			if (step.kind === "media") {
+				const layer = step.layer;
+				const res = this.evalMediaSide(layer, layer.style, time, safeDt, () =>
+					this.ensureLayerBuffer(scratchBufOffset),
+				);
+				if (!res) continue;
+				if (res.linear) this.setTextureFilter(res.tex, true);
+				if (res.identity) {
+					if (curIsClear && layer.opacity >= 1) {
+						cur = res.tex;
+						curIdx = -1;
+						curIsClear = false;
+					} else {
+						this.compositeOverlayToFBO(
+							cur,
+							res.tex,
+							this.stackFBOs![outIdx],
+							layer.opacity,
+							layer.style.blendMode,
+						);
+						cur = this.stackTextures![outIdx];
+						curIdx = outIdx;
+						curIsClear = false;
+					}
+				} else if (curIsClear && layer.opacity >= 1) {
+					this.drawLayerPlacement(
+						res.tex,
+						res.box,
+						this.stackFBOs![outIdx],
+						res.edit,
+						res.fade,
+						res.texSize,
+					);
+					cur = this.stackTextures![outIdx];
+					curIdx = outIdx;
+					curIsClear = false;
+				} else if (!res.edit || isIdleSourceEdit(res.edit)) {
+					this.compositePlacedLayerToFBO(
+						cur,
+						res.tex,
+						res.box,
+						res.fade,
+						this.stackFBOs![outIdx],
+						layer.opacity,
+						layer.style.blendMode,
+					);
+					cur = this.stackTextures![outIdx];
+					curIdx = outIdx;
+					curIsClear = false;
+				} else {
+					const tmp = this.ensureLayerBuffer(scratchBufOffset);
+					if (tmp) {
+						this.drawLayerPlacement(
+							res.tex,
+							res.box,
+							tmp.fbo,
+							res.edit,
+							res.fade,
+							res.texSize,
+						);
+						this.compositeOverlayToFBO(
+							cur,
+							tmp.tex,
+							this.stackFBOs![outIdx],
+							layer.opacity,
+							layer.style.blendMode,
+						);
+						cur = this.stackTextures![outIdx];
+						curIdx = outIdx;
+						curIsClear = false;
+					}
+				}
+				if (res.linear) this.setTextureFilter(res.tex, false);
+				continue;
+			}
+
+			curIsClear = false;
 			const lane = step.lane;
 			if (isLast && toCanvas && lane.weight >= 1) {
 				return this.renderChainTo(

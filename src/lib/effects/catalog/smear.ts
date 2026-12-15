@@ -1,4 +1,4 @@
-import { BOUNCE_GLSL, H, floats } from "../../gl/shader-lib";
+import { H, floats } from "../../gl/shader-lib";
 import type { EffectShaderDef } from "../../gl/shader-lib";
 import type { EffectDefinition } from "../types";
 
@@ -39,7 +39,6 @@ export const definition: EffectDefinition = {
 export const shader: EffectShaderDef = {
 	fragment:
 		H +
-		BOUNCE_GLSL +
 		`uniform float u_amount;
 uniform float u_angle;
 uniform float u_trail;
@@ -47,7 +46,8 @@ uniform float u_trail;
 const int TRAIL_STEPS = 8;
 
 vec4 at(vec2 p) {
-  return texture(u_texture, vec2(bounce(p.x), bounce(p.y)));
+  vec2 b = mod(abs(p), 2.0);
+  return texture(u_texture, min(b, 2.0 - b));
 }
 
 void main() {
@@ -59,6 +59,7 @@ void main() {
   float ca = cos(rad);
   float sa = sin(rad);
   vec2 push = mat2(ca, -sa, sa, ca) * (orig.rg - 0.5) * (u_amount * 0.2);
+  if (dot(push, push) < 1e-8) { outColor = orig; return; }
   vec4 moved = at(v_uv + push);
   if (u_trail <= 0.0) {
     outColor = moved;

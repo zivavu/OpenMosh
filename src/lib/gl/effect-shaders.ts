@@ -247,6 +247,69 @@ void main() {
   outColor = c * inside;
 }`;
 
+/** Axis-aligned, unmirrored, hard-edged plain placement: viewport maps v_uv directly. */
+export const LAYER_PLACE_AXIS_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_texture;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec4 c = texture(u_texture, v_uv);
+  c.rgb *= step(0.001, c.a);
+  outColor = c;
+}`;
+
+/** Fused plain layer placement + straight-alpha composite over main scene in one pass. */
+export const LAYER_PLACE_COMPOSITE_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_texture;
+uniform sampler2D u_texture2;
+uniform float u_edgeFade;
+uniform int u_blendMode;
+uniform float u_opacity;
+in vec2 v_uv;
+out vec4 outColor;
+${LAYER_BOX_GLSL}
+void main() {
+  vec4 mainC = texture(u_texture, v_uv);
+  vec2 uv = layerUv(v_uv);
+  float inside = insideLayerSoft(uv, u_edgeFade);
+  if (inside <= 0.0) { outColor = mainC; return; }
+  vec4 textC = texture(u_texture2, clamp(uv, 0.0, 1.0));
+  textC.rgb *= step(0.001, textC.a);
+  textC *= inside;
+  float a = textC.a * u_opacity;
+  if (a <= 0.0) { outColor = mainC; return; }
+  vec3 mainRgb = mainC.rgb;
+  vec3 textRgb = textC.rgb;
+  vec3 blended;
+  if (u_blendMode == 1) {
+    blended = mainRgb * mix(vec3(1.0), textRgb, a);
+  } else if (u_blendMode == 2) {
+    blended = min(vec3(1.0), mainRgb + textRgb * a * 0.8);
+  } else if (u_blendMode == 3) {
+    blended = 1.0 - (1.0 - mainRgb) * (1.0 - textRgb * a);
+  } else if (u_blendMode == 4) {
+    vec3 t = mix(mainRgb, textRgb, a);
+    blended = mix(2.0 * mainRgb * t, 1.0 - 2.0 * (1.0 - mainRgb) * (1.0 - t), step(0.5, mainRgb));
+  } else if (u_blendMode == 5) {
+    blended = mix(mainRgb, abs(mainRgb - textRgb), a);
+  } else if (u_blendMode == 6) {
+    vec3 t = mix(mainRgb, textRgb, a);
+    blended = mainRgb + t - 2.0 * mainRgb * t;
+  } else if (u_blendMode == 7) {
+    blended = mix(mainRgb, max(vec3(0.0), mainRgb - textRgb), a);
+  } else {
+    blended = mix(mainRgb, textRgb, a);
+  }
+  float outA = mainC.a + a * (1.0 - mainC.a);
+  vec3 over = (1.0 - mainC.a) * a * textRgb + mainC.a * blended;
+  outColor = vec4(
+    outA > 0.0 ? clamp(over / outA, 0.0, 1.0) : vec3(0.0),
+    clamp(outA, 0.0, 1.0)
+  );
+}`;
+
 /** One sweep of the connected fill along a row or column: a matching texel is
  * reached if it can walk to a reached one without leaving the match. Alternating
  * sweeps flood a region in about as many passes as its outline has turns. */

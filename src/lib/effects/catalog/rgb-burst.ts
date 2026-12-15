@@ -46,7 +46,7 @@ vec4 hash4(float p) {
   p4 += dot(p4, p4.wzxy + 33.33);
   return fract((p4.xxyz + p4.yzzw) * p4.zywx);
 }
-const int TAPS = 12;
+const int MAX_TAPS = 8;
 // One burst per clock cycle: it pops at the cycle's start and decays. Green holds
 // still while red and blue streak out and in from a point near the centre.
 void main() {
@@ -61,13 +61,23 @@ void main() {
   float a = h.w * 6.2831853;
   vec2 offset = ((v_uv - center) * 0.06 + vec2(cos(a), sin(a)) * 0.01)
               * ampEnv;
+  float pxLen = length(offset * vec2(textureSize(u_texture, 0)));
+  if (pxLen < 0.35) { outColor = c; return; }
+  // With LINEAR filtering, half as many midpoint taps match a dense box streak.
+  int taps = clamp(int(ceil(pxLen * 0.5)), 1, MAX_TAPS);
+  float invTaps = 1.0 / float(taps);
+  vec2 stepUv = offset * invTaps;
+  vec2 uvR = v_uv - stepUv * 0.5;
+  vec2 uvB = v_uv + stepUv * 0.5;
   float r = 0.0, b = 0.0;
-  for (int i = 1; i <= TAPS; i++) {
-    float t = float(i) / float(TAPS);
-    r += texture(u_texture, v_uv - offset * t).r;
-    b += texture(u_texture, v_uv + offset * t).b;
+  for (int i = 0; i < MAX_TAPS; i++) {
+    if (i >= taps) break;
+    r += texture(u_texture, uvR).r;
+    b += texture(u_texture, uvB).b;
+    uvR -= stepUv;
+    uvB += stepUv;
   }
-  outColor = vec4(r / float(TAPS), c.g, b / float(TAPS), c.a);
+  outColor = vec4(r * invTaps, c.g, b * invTaps, c.a);
 }`,
 	animated: true,
 	linearFilter: true,

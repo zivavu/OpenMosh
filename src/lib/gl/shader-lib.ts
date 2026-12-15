@@ -106,36 +106,26 @@ export interface PrePassDef {
 
 /** 13-tap downsample for mip pyramids (the Call of Duty bloom filter): wide enough
  * that halving doesn't alias, so bright pixels don't flicker as they move. */
+/** 5-tap bilinear downsample (Dual-Kawase) for bloom/blur pyramids. */
 export const PYRAMID_DOWN_FRAG =
 	H +
 	`uniform vec2 u_texel;
 void main() {
   vec2 t = u_texel;
-  vec3 a = texture(u_texture, v_uv + t * vec2(-2.0, -2.0)).rgb;
-  vec3 b = texture(u_texture, v_uv + t * vec2( 0.0, -2.0)).rgb;
-  vec3 c = texture(u_texture, v_uv + t * vec2( 2.0, -2.0)).rgb;
-  vec3 d = texture(u_texture, v_uv + t * vec2(-2.0,  0.0)).rgb;
-  vec3 e = texture(u_texture, v_uv).rgb;
-  vec3 f = texture(u_texture, v_uv + t * vec2( 2.0,  0.0)).rgb;
-  vec3 g = texture(u_texture, v_uv + t * vec2(-2.0,  2.0)).rgb;
-  vec3 h = texture(u_texture, v_uv + t * vec2( 0.0,  2.0)).rgb;
-  vec3 i = texture(u_texture, v_uv + t * vec2( 2.0,  2.0)).rgb;
-  vec3 j = texture(u_texture, v_uv + t * vec2(-1.0, -1.0)).rgb;
-  vec3 k = texture(u_texture, v_uv + t * vec2( 1.0, -1.0)).rgb;
-  vec3 l = texture(u_texture, v_uv + t * vec2(-1.0,  1.0)).rgb;
-  vec3 m = texture(u_texture, v_uv + t * vec2( 1.0,  1.0)).rgb;
-  vec3 sum = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625
-    + (j + k + l + m) * 0.125;
-  outColor = vec4(sum, 1.0);
+  vec3 c = texture(u_texture, v_uv).rgb * 0.5;
+  c += texture(u_texture, v_uv - t).rgb * 0.125;
+  c += texture(u_texture, v_uv + t).rgb * 0.125;
+  c += texture(u_texture, v_uv + vec2(t.x, -t.y)).rgb * 0.125;
+  c += texture(u_texture, v_uv + vec2(-t.x, t.y)).rgb * 0.125;
+  outColor = vec4(c, 1.0);
 }`;
 
+/** 4-tap bilinear tent upsample: equivalent to the 9-tap [1,2,1;2,4,2;1,2,1]/16
+ * kernel on LINEAR textures with 2.25× fewer texture fetches. */
 export const UPSAMPLE_TENT_GLSL = `vec3 upsampleTent(sampler2D t, vec2 uv, vec2 texel) {
-  vec3 s = texture(t, uv).rgb * 4.0;
-  s += (texture(t, uv + vec2(-texel.x, 0.0)).rgb + texture(t, uv + vec2(texel.x, 0.0)).rgb
-    + texture(t, uv + vec2(0.0, -texel.y)).rgb + texture(t, uv + vec2(0.0, texel.y)).rgb) * 2.0;
-  s += texture(t, uv - texel).rgb + texture(t, uv + texel).rgb
-    + texture(t, uv + vec2(-texel.x, texel.y)).rgb + texture(t, uv + vec2(texel.x, -texel.y)).rgb;
-  return s / 16.0;
+  vec2 h = texel * 0.5;
+  return (texture(t, uv - h).rgb + texture(t, uv + h).rgb
+    + texture(t, uv + vec2(h.x, -h.y)).rgb + texture(t, uv + vec2(-h.x, h.y)).rgb) * 0.25;
 }
 `;
 
