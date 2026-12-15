@@ -84,7 +84,7 @@ void main() {
   vec2 r1 = max(px * u_thickness, texel);
   vec2 r2 = max(px * max(u_thickness * 0.5, 1.0), texel);
   vec3 mag = sobel(r1);
-  if (abs(r1.x - r2.x) > 1e-6 || abs(r1.y - r2.y) > 1e-6) {
+  if (r1.x > r2.x * 1.49 || r1.y > r2.y * 1.49) {
     mag = max(mag, sobel(r2));
   }
   // Past a small floor, so grain and compression noise don't speckle.

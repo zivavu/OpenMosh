@@ -164,18 +164,24 @@ void main() {
     if (lv4 != lv0 && (lv4.x != 0.0 || lv4.y != 0.0)) consider(lv4, best, bestCost);
     if (bestCost >= 0.002) {
       float step = SEARCH * 0.5;
-      for (int j = -2; j <= 2; j++)
-        for (int i = -2; i <= 2; i++)
-          if (i != 0 || j != 0) consider(vec2(i, j) * step, best, bestCost);
-      // Refine around the winner, down to a buffer pixel or a quarter of a frame pixel.
+      // Only run the full 5×5 coarse search when temporal/spatial predictors missed.
+      if (bestCost >= 0.025) {
+        for (int j = -2; j <= 2; j++)
+          for (int i = -2; i <= 2; i++)
+            if (i != 0 || j != 0) consider(vec2(i, j) * step, best, bestCost);
+      } else {
+        step *= 0.5;
+      }
+      // Diamond refinement around the winner, down to a buffer pixel or a quarter of a frame pixel.
       float finest = max(0.25, 1.0 / fScale);
       for (int level = 0; level < 6; level++) {
         step *= 0.5;
         if (step < finest) break;
         vec2 centre = best;
-        for (int j = -1; j <= 1; j++)
-          for (int i = -1; i <= 1; i++)
-            if (i != 0 || j != 0) consider(centre + vec2(i, j) * step, best, bestCost);
+        consider(centre + vec2(-step, 0.0), best, bestCost);
+        consider(centre + vec2( step, 0.0), best, bestCost);
+        consider(centre + vec2(0.0, -step), best, bestCost);
+        consider(centre + vec2(0.0,  step), best, bestCost);
       }
     }
   }
@@ -216,10 +222,10 @@ void main() {
   vec4 here = texelFetch(u_texture, p, 0);
   ivec2 block = blockOf(p);
   ivec2 anchor = anchorOf(block);
-  bool valid = abs(texelFetch(u_feedback, CLOCK_PX, 0).g - MARKER) < 0.002;
-  bool wasCut = texelFetch(u_feedback, SCENE_PX, 0).g > 0.5;
 
   if (p == anchor) {
+    bool valid = abs(texelFetch(u_feedback, CLOCK_PX, 0).g - MARKER) < 0.002;
+    bool wasCut = texelFetch(u_feedback, SCENE_PX, 0).g > 0.5;
     vec2 raw = medianVector(block);
     vec2 held = decodeVec(texelFetch(u_feedback, p, 0).rg);
     // Bloom latches each block's strongest motion, fading slowly, so moves keep streaming.
@@ -241,6 +247,7 @@ void main() {
       }
     outColor = vec4(clamp(s / 16.0 * 4.0, 0.0, 1.0), 0.0, here.ba);
   } else if (p == SCENE_PX) {
+    bool valid = abs(texelFetch(u_feedback, CLOCK_PX, 0).g - MARKER) < 0.002;
     // A cut: the whole frame changes at once, far more than it did a frame ago.
     ivec2 size = textureSize(u_texture, 0);
     float total = 0.0;
@@ -252,6 +259,7 @@ void main() {
     bool cut = valid && mean > 0.06 && mean > before * 3.0 + 0.02;
     outColor = vec4(mean, cut ? 1.0 : 0.0, here.ba);
   } else if (p == CLOCK_PX) {
+    bool valid = abs(texelFetch(u_feedback, CLOCK_PX, 0).g - MARKER) < 0.002;
     // Counts 1..255 round; 0 means this frame's history was only the seed picture.
     // Counts 1..240, a whole number of residual-mask epochs; 0 means no real history.
     float frame = valid ? mod(floor(texelFetch(u_feedback, p, 0).r * 255.0 + 0.5), 240.0) + 1.0 : 0.0;
@@ -282,32 +290,22 @@ float vnoise(vec2 p, float seed) {
 
 ivec2 clampBlock(ivec2 b) { return clamp(b, ivec2(0), blockCount() - 1); }
 
-vec4 bsplineWeights(float t) {
-  float t2 = t * t;
-  float t3 = t2 * t;
-  return vec4(1.0 - 3.0 * t + 3.0 * t2 - t3, 4.0 - 6.0 * t2 + 3.0 * t3,
-              1.0 + 3.0 * t + 3.0 * t2 - 3.0 * t3, t3) / 6.0;
-}
-
-// Both per-block fields (motion vector .xy and match error .z) in one B-spline pass,
-// sharing weights, block clamping, and anchor coordinates.
+// Both per-block fields (motion vector .xy and match error .z) via C1 smoothstep
+// bilinear interpolation (4 blocks = 8 fetches instead of 16 blocks = 32 fetches).
 vec3 blockFieldBoth(ivec2 p) {
   vec2 g = (vec2(p) + 0.5) / float(blockPx()) - 0.5;
   ivec2 i = ivec2(floor(g));
-  vec4 wx = bsplineWeights(fract(g.x));
-  vec4 wy = bsplineWeights(fract(g.y));
-  vec2 vSum = vec2(0.0);
-  float eSum = 0.0;
-  for (int y = 0; y < 4; y++) {
-    float wyVal = wy[y];
-    for (int x = 0; x < 4; x++) {
-      float w = wx[x] * wyVal;
-      ivec2 a = anchorOf(clampBlock(i + ivec2(x - 1, y - 1)));
-      vSum += decodeVec(texelFetch(u_texture, a, 0).rg) * w;
-      eSum += texelFetch(u_texture, a + ivec2(1, 0), 0).r * w;
-    }
-  }
-  return vec3(vSum, eSum);
+  vec2 f = fract(g);
+  f = f * f * (3.0 - 2.0 * f);
+  ivec2 a00 = anchorOf(clampBlock(i));
+  ivec2 a10 = anchorOf(clampBlock(i + ivec2(1, 0)));
+  ivec2 a01 = anchorOf(clampBlock(i + ivec2(0, 1)));
+  ivec2 a11 = anchorOf(clampBlock(i + ivec2(1, 1)));
+  vec3 b00 = vec3(decodeVec(texelFetch(u_texture, a00, 0).rg), texelFetch(u_texture, a00 + ivec2(1, 0), 0).r);
+  vec3 b10 = vec3(decodeVec(texelFetch(u_texture, a10, 0).rg), texelFetch(u_texture, a10 + ivec2(1, 0), 0).r);
+  vec3 b01 = vec3(decodeVec(texelFetch(u_texture, a01, 0).rg), texelFetch(u_texture, a01 + ivec2(1, 0), 0).r);
+  vec3 b11 = vec3(decodeVec(texelFetch(u_texture, a11, 0).rg), texelFetch(u_texture, a11 + ivec2(1, 0), 0).r);
+  return mix(mix(b00, b10, f.x), mix(b01, b11, f.x), f.y);
 }
 
 vec3 history(vec2 at) {
@@ -405,9 +403,6 @@ void main() {
   vec3 field = blockFieldBoth(p);
   vec2 from = vec2(p) + field.xy * frameScale() * u_smear;
   vec3 predicted = history(from);
-  vec3 res = currentYcc(p, cur.rgb) - previousYcc(clamp(from, vec2(0.0), vec2(textureSize(u_texture, 0) - 1)));
-  float q = mix(255.0, 7.0, mix(0.2, 0.7, u_amount));
-  res = floor(res * q + 0.5) / q;
   // Residual is lost in soft patches a few blocks wide that drift from one shape to
   // the next every 8 frames. 30 shapes loop with the 240-frame counter, seamlessly.
   float e = float(frame - 1u) / 8.0;
@@ -415,8 +410,14 @@ void main() {
   float n = mix(vnoise(np, mod(floor(e), 30.0)), vnoise(np, mod(floor(e) + 1.0, 30.0)), smoothstep(0.0, 1.0, fract(e)));
   float lost = mix(0.12, 0.78, u_amount);
   float kept = smoothstep(lost - 0.1, lost + 0.1, n);
-  res *= kept * vec3(1.0, vec2(1.0 + 0.2 * u_amount));
-  vec3 moshed = clamp(toRgb(toYcc(predicted) + res), 0.0, 1.0);
+  vec3 moshed = predicted;
+  if (kept > 0.0001) {
+    vec3 res = currentYcc(p, cur.rgb) - previousYcc(clamp(from, vec2(0.0), vec2(textureSize(u_texture, 0) - 1)));
+    float q = mix(255.0, 7.0, mix(0.2, 0.7, u_amount));
+    res = floor(res * q + 0.5) / q;
+    res *= kept * vec3(1.0, vec2(1.0 + 0.2 * u_amount));
+    moshed = clamp(toRgb(toYcc(predicted) + res), 0.0, 1.0);
+  }
 
   // Healing: where nothing could be matched the encoder sends the real picture, faded
   // in over a smooth error field rather than block by block.
@@ -435,6 +436,8 @@ export const shader: EffectShaderDef = {
 	fragment: MOSH_PASS,
 	hdrFeedback: true,
 	animated: true,
+	isNoop: (v) =>
+		(v.amount as number) <= 0.0001 && (v.smear as number) <= 0.0001,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_amount", v.amount as number);
 		setFloat(gl, l, "u_smear", v.smear as number);

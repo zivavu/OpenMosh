@@ -1,4 +1,4 @@
-import { H, HASH1_GLSL, NOISE_GLSL, setFloat } from "../../gl/shader-lib";
+import { H, NOISE_GLSL, setFloat } from "../../gl/shader-lib";
 import type { EffectShaderDef } from "../../gl/shader-lib";
 import type { EffectDefinition } from "../types";
 
@@ -40,7 +40,6 @@ export const shader: EffectShaderDef = {
 	fragment:
 		H +
 		NOISE_GLSL +
-		HASH1_GLSL +
 		`uniform float u_noise;
 uniform float u_tracking;
 // Sine-free, so per-pixel seeds don't line up into visible columns.
@@ -132,18 +131,14 @@ void main() {
 
   float bars = 0.0;
   if (u_tracking > 0.0001) {
-    for (int i = 0; i < 4; i++) {
-      float fi = float(i);
-      float speed = 0.08 + hash1(fi * 7.0 + 1.0) * 0.25;
-      float bw = 0.02 + hash1(fi * 13.0 + 3.0) * 0.06;
-      float phase = hash1(fi * 19.0 + 5.0);
-      float pos = fract(t * speed + phase + sin(t * speed * 3.7 + fi) * 0.08);
-      float dist = abs(v_uv.y - pos);
-      dist = min(dist, 1.0 - dist);
-      float strength = 0.3 + hash1(fi * 11.0 + 9.0) * 0.7;
-      bars += smoothstep(bw, 0.0, dist) * strength;
-    }
-    bars *= u_tracking;
+    const vec4 B_SPEED = vec4(0.270741, 0.129213, 0.204975, 0.179396);
+    const vec4 B_BW = vec4(0.050773, 0.046864, 0.041961, 0.024115);
+    const vec4 B_PHASE = vec4(0.820410, 0.358381, 0.052610, 0.846049);
+    const vec4 B_STR = vec4(0.959302, 0.700622, 0.613085, 0.348005);
+    vec4 pos = fract(t * B_SPEED + B_PHASE + sin(t * B_SPEED * 3.7 + vec4(0.0, 1.0, 2.0, 3.0)) * 0.08);
+    vec4 dist = abs(vec4(v_uv.y) - pos);
+    dist = min(dist, 1.0 - dist);
+    bars = dot(smoothstep(B_BW, vec4(0.0), dist), B_STR) * u_tracking;
   }
   float barNoise = bars > 0.0001 ? bars * hash(vec2(colPx, row + tFrame * 31.0)) : 0.0;
 
@@ -162,8 +157,10 @@ void main() {
   if (u_noise > 0.0001) {
     // Colour grain, heaviest where the static is busy.
     vec2 grainCell = floor(v_uv * vec2(360.0, 480.0)) + fr * vec2(1.31, 2.17);
-    float grainOn = hash12(grainCell) < u_noise * (0.04 + 0.2 * min(density, 1.0)) ? 1.0 : 0.0;
-    vec3 grainDot = grainOn * hue(hash12(grainCell + 9.0)) * (0.15 + 0.3 * hash12(grainCell + 17.0));
+    vec3 grainDot = vec3(0.0);
+    if (hash12(grainCell) < u_noise * (0.04 + 0.2 * min(density, 1.0))) {
+      grainDot = hue(hash12(grainCell + 9.0)) * (0.15 + 0.3 * hash12(grainCell + 17.0));
+    }
     vec3 lift = max(streakCol, fleck) + grainDot;
     c.rgb = 1.0 - (1.0 - c.rgb) * (1.0 - clamp(lift, 0.0, 1.0));
   }
