@@ -33,6 +33,8 @@ export class MediaLayerDriver {
 	#active = new Set<string>();
 	/** Each lane's extra decoders: one per video slide of the cut list it shows. */
 	#extraSamplers = new Map<string, number>();
+	/** Cut-list slide key from the last prefetch so idle frames skip scanning lookahead. */
+	#lastPrefetchKey = "";
 	#disposed = false;
 
 	constructor(opts: MediaLayerDriverOptions) {
@@ -46,19 +48,12 @@ export class MediaLayerDriver {
 		const renderer = this.#getRenderer();
 		const sides = mediaLayerSides(layers);
 		this.#active.clear();
-		const upcoming: string[] = [];
+		const cutPrefetch: { list: CutList; sourceTime: number }[] = [];
+		let prefetchKey = "";
 		for (const layer of sides) {
 			const shown = this.#registry.get(layer.sourceId);
 			if (shown?.cutList) {
 				this.#extraSamplers.set(layer.key, this.#videoSlides(shown.cutList));
-				upcoming.push(
-					...upcomingSlides(
-						shown.cutList,
-						layer.sourceTime,
-						SLIDE_LOOKAHEAD_SECONDS,
-						MAX_UPCOMING_SLIDES,
-					),
-				);
 			} else this.#extraSamplers.delete(layer.key);
 			const { src, sourceTime, bounce, frame } = throughCuts(
 				shown,
@@ -67,6 +62,10 @@ export class MediaLayerDriver {
 				(id) => this.#registry.get(id),
 				layer.slideFrame,
 			);
+			if (shown?.cutList) {
+				prefetchKey += `${layer.key}:${shown.id}:${src?.id ?? ""}|`;
+				cutPrefetch.push({ list: shown.cutList, sourceTime: layer.sourceTime });
+			}
 			if (!src) {
 				this.#release(layer.key);
 				continue;
@@ -104,9 +103,21 @@ export class MediaLayerDriver {
 				) {
 					continue;
 				}
+				const cacheKey = shown?.cutList
+					? `${wanted}|${src.objectUrl}`
+					: undefined;
+				if (cacheKey && renderer?.useCachedLayerImage?.(layer.key, cacheKey)) {
+					this.#uploaded.set(layer.key, wanted);
+					continue;
+				}
 				const img = this.#registry.image(src.id);
 				if (img) {
-					this.#getRenderer()?.updateLayerImage(layer.key, img, frame);
+					this.#getRenderer()?.updateLayerImage(
+						layer.key,
+						img,
+						frame,
+						cacheKey,
+					);
 					this.#uploaded.set(layer.key, wanted);
 				}
 				continue;
@@ -147,7 +158,21 @@ export class MediaLayerDriver {
 				videoFrame.close();
 			});
 		}
-		this.#registry.prefetchImages(upcoming);
+		if (prefetchKey !== this.#lastPrefetchKey) {
+			this.#lastPrefetchKey = prefetchKey;
+			const upcoming: string[] = [];
+			for (const entry of cutPrefetch) {
+				upcoming.push(
+					...upcomingSlides(
+						entry.list,
+						entry.sourceTime,
+						SLIDE_LOOKAHEAD_SECONDS,
+						MAX_UPCOMING_SLIDES,
+					),
+				);
+			}
+			this.#registry.prefetchImages(upcoming);
+		}
 		// Lanes that stopped asking for frames drop theirs; decoders are kept for a later clip.
 		for (const key of this.#uploaded.keys()) {
 			if (!sides.some((l) => l.key === key)) this.#uploaded.delete(key);

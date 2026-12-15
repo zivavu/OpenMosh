@@ -1359,15 +1359,16 @@
 	 * undo brings a slideshow back with its slides still behind it. */
 	let slideOnlyIds = $state<ReadonlySet<string>>(new Set());
 	/** The pool as its views list it: a slideshow's slides stay behind it. */
-	let poolSources = $derived.by(() => {
-		const hidden = hiddenSlides(
-			sequenceSources,
-			mediaState.timeline,
-			slideOnlyIds,
-		);
-		return hidden.size === 0
+	const hiddenSlideIds = $derived.by(() =>
+		hiddenSlides(sequenceSources, mediaState.timeline, slideOnlyIds),
+	);
+	let poolSources = $derived(
+		hiddenSlideIds.size === 0
 			? sequenceSources
-			: sequenceSources.filter((s) => !hidden.has(s.id));
+			: sequenceSources.filter((s) => !hiddenSlideIds.has(s.id)),
+	);
+	$effect(() => {
+		sourceRegistry.setFrozenSlides(hiddenSlideIds);
 	});
 	const pool = new PoolPersistence({
 		active: untrack(() => isSequenceMode),

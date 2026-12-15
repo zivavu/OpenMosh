@@ -78,5 +78,6 @@ void main() {
 }`,
 	animated: true,
 	linearFilter: true,
+	isNoop: (v) => (v.magnitude as number) <= 0.0001,
 	setUniforms: floats("magnitude", "distortion", "centerX", "centerY"),
 };

@@ -70,7 +70,7 @@ void main() {
   vec4 c = texture(u_texture, v_uv);
   if (abs(u_depth) <= 0.0001) { outColor = c; return; }
   vec2 px = 1.0 / u_resolution;
-  vec2 tap = max(1.0 / u_resolution, 1.0 / vec2(textureSize(u_texture, 0)));
+  vec2 tap = max(px, 1.0 / vec2(textureSize(u_texture, 0)));
 
   float d;
   if (u_depthSource == 0) {
@@ -87,8 +87,8 @@ void main() {
 
   // offset centered around focus point (focus inverted: high focus = less offset)
   float offset = (d - (1.0 - u_focus)) * u_depth;
-  float rad = u_angle * 3.14159265 / 180.0;
-  vec2 dir = vec2(cos(rad), sin(rad)) * offset * px;
+  float rad = u_angle * (3.14159265 / 180.0);
+  vec2 dir = vec2(cos(rad), sin(rad)) * (offset * px);
 
   if (u_mode == 0) {
     float r = texture(u_texture, v_uv + dir).r;
@@ -100,6 +100,7 @@ void main() {
     outColor = vec4(r, c.g, b, c.a);
   }
 }`,
+	isNoop: (v) => Math.abs(v.depth as number) <= 0.0001,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_depth", v.depth as number);
 		setFloat(gl, l, "u_angle", v.angle as number);

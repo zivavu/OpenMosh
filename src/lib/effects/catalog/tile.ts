@@ -82,5 +82,6 @@ void main() {
   outColor = mix(texture(u_texture, v_uv), tiled, u_amount);
 }`,
 	animated: true,
+	isNoop: (v) => (v.amount as number) <= 0.0001,
 	setUniforms: floats("amount", "size", "offset", "angle"),
 };

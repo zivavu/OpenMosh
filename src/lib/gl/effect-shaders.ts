@@ -230,6 +230,23 @@ void main() {
   outColor = c * inside;
 }`;
 
+/** Plain placement for layers with no source edit: skips chroma, erase mask, and plate. */
+export const LAYER_PLACE_PLAIN_FRAG = `#version 300 es
+precision highp float;
+uniform sampler2D u_texture;
+uniform float u_edgeFade;
+in vec2 v_uv;
+out vec4 outColor;
+${LAYER_BOX_GLSL}
+void main() {
+  vec2 uv = layerUv(v_uv);
+  float inside = insideLayerSoft(uv, u_edgeFade);
+  if (inside <= 0.0) { outColor = vec4(0.0); return; }
+  vec4 c = texture(u_texture, clamp(uv, 0.0, 1.0));
+  c.rgb *= step(0.001, c.a);
+  outColor = c * inside;
+}`;
+
 /** One sweep of the connected fill along a row or column: a matching texel is
  * reached if it can walk to a reached one without leaving the match. Alternating
  * sweeps flood a region in about as many passes as its outline has turns. */
