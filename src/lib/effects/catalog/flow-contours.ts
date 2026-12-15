@@ -60,7 +60,8 @@ uniform sampler2D u_feedback;
 void main() {
   vec2 px = 1.0 / u_resolution;
   vec3 lumW = vec3(0.299, 0.587, 0.114);
-  vec3 src = texture(u_texture, v_uv).rgb;
+  vec4 src4 = texture(u_texture, v_uv);
+  vec3 src = src4.rgb;
   float l = dot(src, lumW);
 
   // Luminance gradient: contour lines run perpendicular to it.
@@ -104,7 +105,7 @@ void main() {
 
   float blend = 1.0 - exp(-mix(9.0, 1.5, u_flow) * u_delta);
   vec3 col = mix(prev, lit, blend);
-  float colA = mix(prevS.a, texture(u_texture, v_uv).a, blend);
+  float colA = mix(prevS.a, src4.a, blend);
 
   outColor = vec4(clamp(col, 0.0, 1.0), clamp(colA, 0.0, 1.0));
 }`,

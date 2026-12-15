@@ -488,6 +488,7 @@ export class GlRenderer {
 				linearFilter?: boolean;
 				feedback?: boolean;
 				pyramid?: boolean;
+				skip?: (values: Record<string, number | string>) => boolean;
 			}[];
 		}
 	>();
@@ -2492,6 +2493,7 @@ export class GlRenderer {
 				continue;
 			}
 
+			if (entry.def.isNoop?.(values)) continue;
 			if (entry.program.uniforms["u_spectrum"]) this.uploadSpectrumFor(eff);
 
 			const { time: effectTime, delta: effectDelta } = this.getEffectTime(
@@ -2508,6 +2510,7 @@ export class GlRenderer {
 				let hdrIdx = 0;
 				for (let p = 0; p < entry.prePasses.length; p++) {
 					const pp = entry.prePasses[p];
+					if (pp.skip?.(values)) continue;
 					// A stateful pre-pass keeps its own full-res history (a background
 					// estimate, a held keyframe) that the main pass then reads as its input.
 					if (pp.feedback) {
@@ -4631,6 +4634,7 @@ export class GlRenderer {
 						linearFilter?: boolean;
 						feedback?: boolean;
 						pyramid?: boolean;
+						skip?: (values: Record<string, number | string>) => boolean;
 				  }[]
 				| undefined;
 			if (def.prePasses) {
@@ -4639,6 +4643,7 @@ export class GlRenderer {
 					linearFilter: pp.linearFilter,
 					feedback: pp.feedback,
 					pyramid: pp.pyramid,
+					skip: pp.skip,
 				}));
 			}
 			const entry = { program, def, prePasses };

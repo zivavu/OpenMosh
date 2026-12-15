@@ -84,11 +84,12 @@ void main() {
   if (u_mode == 0) {
     float rad = u_angle * 3.14159265 / 180.0;
     vec2 d = vec2(cos(rad), sin(rad)) * u_amount * px;
+    vec4 mid = texture(u_texture, v_uv);
     outColor = vec4(
       texture(u_texture, v_uv + d).r,
-      texture(u_texture, v_uv).g,
+      mid.g,
       texture(u_texture, v_uv - d).b,
-      texture(u_texture, v_uv).a
+      mid.a
     );
   } else if (u_mode == 1) {
     vec2 center = vec2(0.5);
@@ -96,11 +97,12 @@ void main() {
     float dist = length(dir);
     float strength = u_amount * pow(dist, 1.0 + u_falloff * 3.0) * 0.002;
     vec2 offset = normalize(dir + 1e-6) * strength;
+    vec4 mid = texture(u_texture, v_uv);
     outColor = vec4(
       texture(u_texture, v_uv + offset).r,
-      texture(u_texture, v_uv).g,
+      mid.g,
       texture(u_texture, v_uv - offset).b,
-      texture(u_texture, v_uv).a
+      mid.a
     );
   } else {
     float t = u_time;
@@ -111,13 +113,12 @@ void main() {
     float drift = sin(t * 0.3) * 0.5;
     vec2 uvR = v_uv - dir * disp * (pos + drift);
     vec2 uvB = v_uv + dir * disp * (pos + drift);
-    float r = texture(u_texture, uvR).r;
-    float g = texture(u_texture, v_uv).g;
-    float b = texture(u_texture, uvB).b;
+    vec4 sR = texture(u_texture, uvR);
+    vec4 sG = texture(u_texture, v_uv);
+    vec4 sB = texture(u_texture, uvB);
     // Widest coverage of the three taps, so a split text layer keeps every channel it displaced.
-    float a = max(texture(u_texture, uvR).a,
-                  max(texture(u_texture, v_uv).a, texture(u_texture, uvB).a));
-    vec3 color = vec3(r, g, b);
+    float a = max(sR.a, max(sG.a, sB.a));
+    vec3 color = vec3(sR.r, sG.g, sB.b);
     float hueShift = pos * u_amount * 0.1 + t * 0.2;
     float cosH = cos(hueShift);
     float sinH = sin(hueShift);

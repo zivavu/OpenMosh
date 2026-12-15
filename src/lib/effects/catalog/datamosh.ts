@@ -106,20 +106,19 @@ const FRAMES =
 const SEARCH_PASS =
 	H +
 	COMMON +
-	`ivec2 origin;
-float span;
+	`float blockNow[16];
+ivec2 blockQ[16];
+float fScale;
 
 // Mean absolute luma difference between the block now and the last frame moved by v.
 float sad(vec2 v) {
+  ivec2 off = ivec2(floor(v * fScale + 0.5));
   float s = 0.0;
-  for (int j = 0; j < 4; j++)
-    for (int i = 0; i < 4; i++) {
-      ivec2 q = origin + ivec2((vec2(i, j) + 0.5) * span);
-      float now = texelFetch(u_texture, clampPx(q), 0).r;
-      float before = texelFetch(u_texture, clampPx(ivec2(floor(vec2(q) + v * frameScale() + 0.5))), 0).b;
-      s += abs(now - before);
-    }
-  return s / 16.0;
+  for (int k = 0; k < 16; k++) {
+    float before = texelFetch(u_texture, clampPx(blockQ[k] + off), 0).b;
+    s += abs(blockNow[k] - before);
+  }
+  return s * 0.0625;
 }
 
 // Longer vectors cost a little more, so flat areas settle on zero instead of jittering.
@@ -140,27 +139,45 @@ void main() {
     outColor = vec4(0.5, 0.5, frames.ba);
     return;
   }
-  origin = p;
-  span = float(blockPx()) / 4.0;
+  fScale = frameScale();
+  float span = float(blockPx()) * 0.25;
+  int idx = 0;
+  for (int j = 0; j < 4; j++)
+    for (int i = 0; i < 4; i++) {
+      ivec2 q = p + ivec2((vec2(i, j) + 0.5) * span);
+      blockQ[idx] = q;
+      blockNow[idx] = texelFetch(u_texture, clampPx(q), 0).r;
+      idx++;
+    }
   vec2 best = vec2(0.0);
   float bestCost = sad(best);
-  consider(lastVector(block), best, bestCost);
-  consider(lastVector(block + ivec2(1, 0)), best, bestCost);
-  consider(lastVector(block - ivec2(1, 0)), best, bestCost);
-  consider(lastVector(block + ivec2(0, 1)), best, bestCost);
-  consider(lastVector(block - ivec2(0, 1)), best, bestCost);
-  float step = SEARCH / 3.0;
-  for (int j = -3; j <= 3; j++)
-    for (int i = -3; i <= 3; i++) consider(vec2(i, j) * step, best, bestCost);
-  // Refine around the winner, down to a buffer pixel or a quarter of a frame pixel.
-  float finest = max(0.25, 1.0 / frameScale());
-  for (int level = 0; level < 6; level++) {
-    step *= 0.5;
-    if (step < finest) break;
-    vec2 centre = best;
-    for (int j = -1; j <= 1; j++)
-      for (int i = -1; i <= 1; i++)
-        if (i != 0 || j != 0) consider(centre + vec2(i, j) * step, best, bestCost);
+  if (bestCost >= 0.002) {
+    vec2 lv0 = lastVector(block);
+    if (lv0.x != 0.0 || lv0.y != 0.0) consider(lv0, best, bestCost);
+    vec2 lv1 = lastVector(block + ivec2(1, 0));
+    if (lv1 != lv0 && (lv1.x != 0.0 || lv1.y != 0.0)) consider(lv1, best, bestCost);
+    vec2 lv2 = lastVector(block - ivec2(1, 0));
+    if (lv2 != lv0 && lv2 != lv1 && (lv2.x != 0.0 || lv2.y != 0.0)) consider(lv2, best, bestCost);
+    vec2 lv3 = lastVector(block + ivec2(0, 1));
+    if (lv3 != lv0 && (lv3.x != 0.0 || lv3.y != 0.0)) consider(lv3, best, bestCost);
+    vec2 lv4 = lastVector(block - ivec2(0, 1));
+    if (lv4 != lv0 && (lv4.x != 0.0 || lv4.y != 0.0)) consider(lv4, best, bestCost);
+    if (bestCost >= 0.002) {
+      float step = SEARCH * 0.5;
+      for (int j = -2; j <= 2; j++)
+        for (int i = -2; i <= 2; i++)
+          if (i != 0 || j != 0) consider(vec2(i, j) * step, best, bestCost);
+      // Refine around the winner, down to a buffer pixel or a quarter of a frame pixel.
+      float finest = max(0.25, 1.0 / fScale);
+      for (int level = 0; level < 6; level++) {
+        step *= 0.5;
+        if (step < finest) break;
+        vec2 centre = best;
+        for (int j = -1; j <= 1; j++)
+          for (int i = -1; i <= 1; i++)
+            if (i != 0 || j != 0) consider(centre + vec2(i, j) * step, best, bestCost);
+      }
+    }
   }
   outColor = vec4(encodeVec(best), frames.ba);
 }`;
@@ -272,21 +289,25 @@ vec4 bsplineWeights(float t) {
               1.0 + 3.0 * t + 3.0 * t2 - 3.0 * t3, t3) / 6.0;
 }
 
-// A per-block field spread over the frame by a cubic B-spline: smooth to the second
-// derivative, so neither the block grid nor a seam between moving and still shows.
-// Side 0 is the vector at each anchor, side 1 the match error beside it.
-vec2 blockField(ivec2 p, int side) {
+// Both per-block fields (motion vector .xy and match error .z) in one B-spline pass,
+// sharing weights, block clamping, and anchor coordinates.
+vec3 blockFieldBoth(ivec2 p) {
   vec2 g = (vec2(p) + 0.5) / float(blockPx()) - 0.5;
   ivec2 i = ivec2(floor(g));
   vec4 wx = bsplineWeights(fract(g.x));
   vec4 wy = bsplineWeights(fract(g.y));
-  vec2 sum = vec2(0.0);
-  for (int y = 0; y < 4; y++)
+  vec2 vSum = vec2(0.0);
+  float eSum = 0.0;
+  for (int y = 0; y < 4; y++) {
+    float wyVal = wy[y];
     for (int x = 0; x < 4; x++) {
-      vec4 t = texelFetch(u_texture, anchorOf(clampBlock(i + ivec2(x - 1, y - 1))) + ivec2(side, 0), 0);
-      sum += (side == 0 ? decodeVec(t.rg) : t.rg) * wx[x] * wy[y];
+      float w = wx[x] * wyVal;
+      ivec2 a = anchorOf(clampBlock(i + ivec2(x - 1, y - 1)));
+      vSum += decodeVec(texelFetch(u_texture, a, 0).rg) * w;
+      eSum += texelFetch(u_texture, a + ivec2(1, 0), 0).r * w;
     }
-  return sum;
+  }
+  return vec3(vSum, eSum);
 }
 
 vec3 history(vec2 at) {
@@ -343,9 +364,16 @@ vec3 previousYcc(vec2 at) {
   return vec3(y, chromaAt(at, 0, true), chromaAt(at, 1, true));
 }
 
-vec3 currentYcc(ivec2 p) {
-  vec2 at = vec2(p);
-  return vec3(luma(texelFetch(u_original, p, 0).rgb), chromaAt(at, 0, false), chromaAt(at, 1, false));
+vec3 currentYcc(ivec2 p, vec3 curRgb) {
+  int parity = p.x & 1;
+  int other = 1 - parity;
+  int x0 = planeColumn(p.x - 1, other);
+  int x1 = planeColumn(p.x + 1, other);
+  float sameC = parity == 0
+    ? dot(curRgb, vec3(-0.168736, -0.331264, 0.5))
+    : dot(curRgb, vec3(0.5, -0.418688, -0.081312));
+  float otherC = 0.5 * (planeSample(ivec2(x0, p.y), other, false) + planeSample(ivec2(x1, p.y), other, false));
+  return parity == 0 ? vec3(luma(curRgb), sameC, otherC) : vec3(luma(curRgb), otherC, sameC);
 }
 
 vec3 toYcc(vec3 c) {
@@ -374,9 +402,10 @@ void main() {
     return;
   }
 
-  vec2 from = vec2(p) + blockField(p, 0).xy * frameScale() * u_smear;
+  vec3 field = blockFieldBoth(p);
+  vec2 from = vec2(p) + field.xy * frameScale() * u_smear;
   vec3 predicted = history(from);
-  vec3 res = currentYcc(p) - previousYcc(clamp(from, vec2(0.0), vec2(textureSize(u_texture, 0) - 1)));
+  vec3 res = currentYcc(p, cur.rgb) - previousYcc(clamp(from, vec2(0.0), vec2(textureSize(u_texture, 0) - 1)));
   float q = mix(255.0, 7.0, mix(0.2, 0.7, u_amount));
   res = floor(res * q + 0.5) / q;
   // Residual is lost in soft patches a few blocks wide that drift from one shape to
@@ -391,7 +420,7 @@ void main() {
 
   // Healing: where nothing could be matched the encoder sends the real picture, faded
   // in over a smooth error field rather than block by block.
-  float err = blockField(p, 1).r / 4.0;
+  float err = field.z * 0.25;
   float threshold = mix(0.08, 0.45, u_amount);
   float heal = smoothstep(threshold * 0.6, threshold * 1.4, err);
   outColor = vec4(mix(moshed, cur.rgb, heal), cur.a);

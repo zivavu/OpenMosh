@@ -100,6 +100,8 @@ export interface PrePassDef {
 	 * the way back up: u_texture is the coarser result (sample it with upsampleTent),
 	 * u_level this level's downsample, u_texel the coarser level's texel size. */
 	pyramid?: boolean;
+	/** Skip this pre-pass for the current frame's values (leaving the chain input untouched). */
+	skip?: (values: Record<string, number | string>) => boolean;
 }
 
 /** 13-tap downsample for mip pyramids (the Call of Duty bloom filter): wide enough
@@ -151,6 +153,8 @@ export interface EffectShaderDef {
 	 * paper), so it can't preserve transparency. On a text layer it fills the frame. */
 	opaqueOutput?: boolean;
 	animated?: boolean;
+	/** When true for the current values, skip the entire effect (pre-passes and main pass). */
+	isNoop?: (values: Record<string, number | string>) => boolean;
 	setUniforms: (
 		gl: WebGL2RenderingContext,
 		locs: Record<string, WebGLUniformLocation>,
@@ -207,48 +211,43 @@ export function floats(...keys: string[]): EffectShaderDef["setUniforms"] {
 	};
 }
 
+/** Paired bilinear Gaussian offsets (fraction of spread) and normalized weights for
+ * R=16, sigma=0.4*spread (17 taps total vs 33, zero runtime exp()). */
+const GAUSS17_GLSL = `const float G_W0 = 0.0881774;
+const float G_OFF[8] = float[8](
+  0.0926061, 0.2160862, 0.3395789, 0.4630911,
+  0.5866293, 0.7101997, 0.8338077, 0.9574584
+);
+const float G_W[8] = float[8](
+  0.1660242, 0.1304472, 0.0845090, 0.0451403,
+  0.0198794, 0.0072177, 0.0021604, 0.0005331
+);
+`;
+
 /** Plain horizontal Gaussian (no threshold), Blur effect pass 1. */
 export const BLUR_H_FRAG = `uniform float u_radius;
 uniform vec2 u_resolution;
-void main() {
+${GAUSS17_GLSL}void main() {
   if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }
   // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.
-  vec2 px = 1.0 / u_resolution;
-  float spread = u_radius * 3.0;
-  float sigma = spread * 0.4;
-  float invSigma2 = 1.0 / max(sigma * sigma, 0.001);
-  vec4 sum = texture(u_texture, v_uv);
-  float totalW = 1.0;
-  const int R = 16;
-  float step = spread / float(R);
-  for (int i = 1; i <= R; i++) {
-    float fi = float(i) * step;
-    float w = exp(-fi * fi * invSigma2);
-    vec2 off = vec2(fi * px.x, 0.0);
-    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * w;
-    totalW += 2.0 * w;
+  float spreadX = (u_radius * 3.0) / u_resolution.x;
+  vec4 sum = texture(u_texture, v_uv) * G_W0;
+  for (int i = 0; i < 8; i++) {
+    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);
+    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];
   }
-  outColor = sum / totalW;
+  outColor = sum;
 }`;
 
 export const GLOW_VBLUR_FRAG = `uniform float u_radius;
 uniform vec2 u_resolution;
-void main() {
+${GAUSS17_GLSL}void main() {
   if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }
-  vec2 px = 1.0 / u_resolution;
-  float spread = u_radius * 3.0;
-  float sigma = spread * 0.4;
-  float invSigma2 = 1.0 / max(sigma * sigma, 0.001);
-  vec4 bloom = texture(u_texture, v_uv);
-  float totalW = 1.0;
-  const int R = 16;
-  float step = spread / float(R);
-  for (int i = 1; i <= R; i++) {
-    float fi = float(i) * step;
-    float w = exp(-fi * fi * invSigma2);
-    vec2 off = vec2(0.0, fi * px.y);
-    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * w;
-    totalW += 2.0 * w;
+  float spreadY = (u_radius * 3.0) / u_resolution.y;
+  vec4 bloom = texture(u_texture, v_uv) * G_W0;
+  for (int i = 0; i < 8; i++) {
+    vec2 off = vec2(0.0, G_OFF[i] * spreadY);
+    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];
   }
-  outColor = bloom / totalW;
+  outColor = bloom;
 }`;

@@ -34,5 +34,6 @@ export const shader: EffectShaderDef = {
 		`void main() {
   outColor = texture(u_texture, v_uv);
 }`,
+	isNoop: (v) => (v.radius as number) <= 0.001,
 	setUniforms: floats("radius"),
 };

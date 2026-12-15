@@ -93,6 +93,7 @@ void main() {
 }`,
 		},
 		{
+			skip: (v) => Math.floor(v.erode as number) <= 0,
 			fragment:
 				H +
 				`uniform float u_erode;
@@ -108,6 +109,7 @@ void main() {
 }`,
 		},
 		{
+			skip: (v) => Math.floor(v.erode as number) <= 0,
 			fragment:
 				H +
 				`uniform float u_erode;
@@ -123,6 +125,7 @@ void main() {
 }`,
 		},
 		{
+			skip: (v) => Math.floor(v.blur as number) <= 0,
 			fragment:
 				H +
 				`uniform float u_blur;
@@ -138,6 +141,7 @@ void main() {
 }`,
 		},
 		{
+			skip: (v) => Math.floor(v.blur as number) <= 0,
 			fragment:
 				H +
 				`uniform float u_blur;

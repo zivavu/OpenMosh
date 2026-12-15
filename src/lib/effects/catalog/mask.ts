@@ -250,6 +250,24 @@ export const definition: EffectDefinition = {
 	],
 };
 
+const MASK_FLOAT_KEYS = [
+	"x",
+	"y",
+	"width",
+	"height",
+	"angle",
+	"threshold",
+	"feather",
+	"paintFeather",
+	"amount",
+	"invert",
+	"black",
+	"white",
+	"imageWidth",
+	"imageHeight",
+] as const;
+const MASK_FITS = ["stretch", "contain", "cover"] as const;
+
 export const shader: EffectShaderDef = {
 	fragment:
 		H +
@@ -323,21 +341,27 @@ float imageCoverage(vec2 uv) {
 
 // The painting, blurred by the brush's Feather: a spiral of taps from a mip level about
 // as coarse as their spacing, so a wide feather stays smooth.
+const vec3 PAINT_TAPS[24] = vec3[24](
+  vec3(0.144338,0.000000,0.092470),vec3(-0.184342,0.168873,0.085077),vec3(0.028214,-0.321513,0.078274),
+  vec3(0.232354,0.303059,0.072016),vec3(-0.426394,-0.075417,0.066258),vec3(0.403913,-0.256946,0.060960),
+  vec3(-0.135093,0.502577,0.056086),vec3(-0.257666,-0.496093,0.051602),vec3(0.559013,0.204134,0.047476),
+  vec3(-0.581548,0.240074,0.043680),vec3(0.280328,-0.599096,0.040187),vec3(0.207193,0.660483,0.036974),
+  vec3(-0.624426,-0.361836,0.034018),vec3(0.732500,-0.161070,0.031298),vec3(-0.447009,0.635885,0.028795),
+  vec3(-0.103315,-0.796969,0.026493),vec3(0.634041,0.534314,0.024375),vec3(-0.853181,0.035329,0.022426),
+  vec3(0.622296,-0.619339,0.020633),vec3(-0.041581,0.900428,0.018983),vec3(-0.592197,-0.709556,0.017465),
+  vec3(0.938041,0.126147,0.016069),vec3(-0.794753,0.553053,0.014784),vec3(0.217111,-0.965417,0.013602)
+);
 float paintCoverage(vec2 uv) {
   if (u_paintFeather <= 0.0) return texture(u_brush, uv).r;
   vec2 rad = u_paintFeather * 0.15 / shortEdge();
   vec2 ts = vec2(textureSize(u_brush, 0));
   float lod = max(0.0, log2(max(rad.x * ts.x, rad.y * ts.y) / 4.0));
   float sum = 0.0;
-  float wsum = 0.0;
   for (int i = 0; i < 24; i++) {
-    float r = sqrt((float(i) + 0.5) / 24.0);
-    float a = float(i) * 2.39996;
-    float w = exp(-2.0 * r * r);
-    sum += textureLod(u_brush, uv + vec2(cos(a), sin(a)) * r * rad, lod).r * w;
-    wsum += w;
+    vec3 tap = PAINT_TAPS[i];
+    sum += textureLod(u_brush, uv + tap.xy * rad, lod).r * tap.z;
   }
-  return sum / wsum;
+  return sum;
 }
 
 float coverage(vec2 uv, vec4 base) {
@@ -391,22 +415,8 @@ void main() {
 }`,
 	setUniforms: (gl, l, v) => {
 		setFloat(gl, l, "u_shape", Math.max(0, SHAPES.indexOf(v.shape as never)));
-		for (const key of [
-			"x",
-			"y",
-			"width",
-			"height",
-			"angle",
-			"threshold",
-			"feather",
-			"paintFeather",
-			"amount",
-			"invert",
-			"black",
-			"white",
-			"imageWidth",
-			"imageHeight",
-		]) {
+		for (let i = 0; i < MASK_FLOAT_KEYS.length; i++) {
+			const key = MASK_FLOAT_KEYS[i];
 			setFloat(gl, l, `u_${key}`, v[key] as number);
 		}
 		setFloat(gl, l, "u_channel", v.channel === "alpha" ? 1 : 0);
@@ -415,7 +425,7 @@ void main() {
 			gl,
 			l,
 			"u_fit",
-			["stretch", "contain", "cover"].indexOf(String(v.fit)),
+			MASK_FITS.indexOf(String(v.fit) as (typeof MASK_FITS)[number]),
 		);
 		setInt(gl, l, "u_brush", MASK_BRUSH_UNIT);
 		setFloat(gl, l, "u_preview", (v.preview as number | undefined) ?? 0);

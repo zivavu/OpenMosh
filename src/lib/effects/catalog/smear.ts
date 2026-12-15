@@ -51,20 +51,22 @@ vec4 at(vec2 p) {
 }
 
 void main() {
+  vec4 orig = texture(u_texture, v_uv);
+  if (abs(u_amount) <= 0.0001) { outColor = orig; return; }
   // Each pixel is pushed by its own red/green, read as a vector, so content flows
   // with its colour. One lookup keeps the result crisp.
   float rad = u_angle * 3.14159265 / 180.0;
   float ca = cos(rad);
   float sa = sin(rad);
-  vec2 push = mat2(ca, -sa, sa, ca) * (texture(u_texture, v_uv).rg - 0.5) * u_amount * 0.2;
+  vec2 push = mat2(ca, -sa, sa, ca) * (orig.rg - 0.5) * u_amount * 0.2;
   vec4 moved = at(v_uv + push);
   if (u_trail <= 0.0) {
     outColor = moved;
     return;
   }
-  // Trail ghosts the path the pixel was pushed along.
-  vec4 path = vec4(0.0);
-  for (int i = 0; i < TRAIL_STEPS; i++) {
+  // Trail ghosts the path the pixel was pushed along; endpoints reuse orig & moved.
+  vec4 path = orig + moved;
+  for (int i = 1; i < TRAIL_STEPS - 1; i++) {
     path += at(v_uv + push * (float(i) / float(TRAIL_STEPS - 1)));
   }
   outColor = mix(moved, path / float(TRAIL_STEPS), u_trail);

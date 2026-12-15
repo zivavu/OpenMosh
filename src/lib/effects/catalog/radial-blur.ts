@@ -23,6 +23,7 @@ export const shader: EffectShaderDef = {
 		H +
 		`uniform float u_strength;
 void main() {
+  if (u_strength <= 0.0001) { outColor = texture(u_texture, v_uv); return; }
   vec2 c = v_uv - 0.5;
   vec4 col = vec4(0.0);
   float total = 0.0;
