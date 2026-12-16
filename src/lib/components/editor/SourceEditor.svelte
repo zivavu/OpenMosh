@@ -925,7 +925,9 @@
 		dab: ReturnType<typeof createStroke>;
 	} | null = null;
 
-	/** A repair stroke takes the frame on screen, drawn down to the plate's size. */
+	/** A repair stroke takes the frame on screen, drawn down to the plate's size.
+	 * Its edge is hard, so it acts right out to the brush ring: feathered, a Remove
+	 * only cut in its core while a Keep held to the rim. The cut's Softness feathers. */
 	function startPlateStroke(keep: boolean): boolean {
 		const p = plate;
 		const full = preview?.framePixels();
@@ -950,7 +952,7 @@
 			target,
 			cover,
 			dab: createStroke((x, y, r) =>
-				plateDab(p.px, base, target, cover, p.w, p.h, x, y, r, softness),
+				plateDab(p.px, base, target, cover, p.w, p.h, x, y, r, 0),
 			),
 		};
 		return true;
