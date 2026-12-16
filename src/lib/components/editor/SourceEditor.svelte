@@ -16,6 +16,7 @@
 		Crop,
 		Eraser,
 		Move,
+		Wand,
 		Pause,
 		Pipette,
 		Play,
@@ -35,6 +36,9 @@
 		createKeyPoint,
 		DEFAULT_KEY_POINT,
 		DEFAULT_STILL_CUT,
+		IMAGE_STILL_CUT,
+		IMAGE_STILL_RANGE_MAX,
+		IMAGE_STILL_SOFTNESS_MAX,
 		FULL_CROP,
 		IDENTITY_MASK_TRANSFORM,
 		isDefaultKeyPoints,
@@ -67,6 +71,7 @@
 		type SourceSpan,
 		type StillCut,
 	} from "../../media";
+	import { edgePlate } from "../../media/edge-plate";
 	import { readPlateFrames } from "../../media/plate-frames";
 	import {
 		buildPlate,
@@ -167,9 +172,16 @@
 			hint: "Keeps what moves and removes the background that stays put, learned from the whole clip. Where it gets something wrong, paint over it with the brush below: a stroke fixes every frame",
 		},
 	];
-	/** Motion needs a clip to look across; an image has one frame. */
+	/** An image has no motion to go by, so its background is guessed from its edges. */
+	const IMAGE_MOTION = {
+		label: "Cutout",
+		hint: "Removes the background, guessed from the colors along the image's edges. Where it guesses wrong, paint over it with the brush below.",
+	};
+	let isImage = $derived(source.kind === "image");
 	let tools = $derived(
-		TOOLS.filter((t) => t.value !== "motion" || duration > 0),
+		TOOLS.map((t) =>
+			t.value === "motion" && isImage ? { ...t, ...IMAGE_MOTION } : t,
+		),
 	);
 
 	/** Brush width as a share of the preview's long edge. */
@@ -761,7 +773,12 @@
 	}
 
 	/** The still cut as stored, or its defaults before its first use. */
-	let still = $derived<StillCut>(edit.still ?? DEFAULT_STILL_CUT);
+	let stillDefaults = $derived(isImage ? IMAGE_STILL_CUT : DEFAULT_STILL_CUT);
+	let rangeMax = $derived(isImage ? IMAGE_STILL_RANGE_MAX : STILL_RANGE_MAX);
+	let softnessMax = $derived(
+		isImage ? IMAGE_STILL_SOFTNESS_MAX : STILL_SOFTNESS_MAX,
+	);
+	let still = $derived<StillCut>(edit.still ?? stillDefaults);
 	type Plate = { px: Uint8ClampedArray<ArrayBuffer>; w: number; h: number };
 	/** The plate while the dialog is open, so a repair paints straight into it. */
 	let plate: Plate | null = null;
@@ -824,10 +841,37 @@
 		onChange({ ...edit, still: { ...still, ...patch } });
 	}
 
-	/** Builds the plate from frames across the whole clip, and switches the cut on. */
+	/** The plate guessed from the image's own pixels, drawn down to the plate's size. */
+	function imagePlate(size: { w: number; h: number }) {
+		if (!(media instanceof HTMLImageElement)) throw new Error("no image");
+		const c = document.createElement("canvas");
+		c.width = size.w;
+		c.height = size.h;
+		const ctx = c.getContext("2d", { willReadFrequently: true });
+		if (!ctx) throw new Error("No 2D canvas.");
+		ctx.imageSmoothingQuality = "high";
+		ctx.drawImage(media, 0, 0, size.w, size.h);
+		return edgePlate(
+			ctx.getImageData(0, 0, size.w, size.h).data,
+			size.w,
+			size.h,
+		);
+	}
+
+	/** Builds the plate, from frames across the whole clip or an image's edges, and
+	 * switches the cut on. */
 	async function findBackground() {
 		if (building !== null || !mediaSize) return;
 		const size = plateSize(mediaSize.w, mediaSize.h);
+		if (isImage) {
+			buildError = null;
+			try {
+				usePlate({ px: imagePlate(size), ...size });
+			} catch {
+				buildError = "Couldn't read this image.";
+			}
+			return;
+		}
 		const ac = new AbortController();
 		buildAbort = ac;
 		building = 0;
@@ -848,12 +892,7 @@
 				ac.signal,
 				(p) => (building = 0.5 + p * 0.5),
 			);
-			const made = { px, ...size };
-			const url = plateUrl(made);
-			plate = made;
-			plateLoaded = url;
-			plateVersion++;
-			setStill({ enabled: true, plate: url });
+			usePlate({ px, ...size });
 		} catch {
 			if (!ac.signal.aborted) {
 				buildError = "Couldn't read enough frames from this video.";
@@ -864,6 +903,14 @@
 				building = null;
 			}
 		}
+	}
+
+	function usePlate(made: Plate) {
+		const url = plateUrl(made);
+		plate = made;
+		plateLoaded = url;
+		plateVersion++;
+		setStill({ enabled: true, plate: url });
 	}
 
 	function setStillOn(on: boolean) {
@@ -1890,7 +1937,9 @@
 						>
 							{#if t.value === "key"}<Pipette size={12} />
 							{:else if t.value === "crop"}<Crop size={12} />
-							{:else if t.value === "motion"}<Move size={12} />
+							{:else if t.value === "motion"}{#if isImage}<Wand
+										size={12}
+									/>{:else}<Move size={12} />{/if}
 							{:else}<Eraser size={12} />{/if}
 							{t.label}
 						</button>
@@ -1899,13 +1948,13 @@
 
 				<!-- Every tool opens the same way: what it does, then its Reset, then its rows. -->
 				<div class="tool-head">
-					<p class="tool-hint">{TOOLS.find((t) => t.value === tool)?.hint}</p>
+					<p class="tool-hint">{tools.find((t) => t.value === tool)?.hint}</p>
 					<div class="bar-cluster">
 						<button
 							class="bar-icon"
 							disabled={!dirty[tool]}
 							onclick={() => resetTool(tool)}
-							title="Reset {TOOLS.find((t) => t.value === tool)?.label}"
+							title="Reset {tools.find((t) => t.value === tool)?.label}"
 							aria-label="Reset {TOOLS.find((t) => t.value === tool)?.label}"
 						>
 							<RotateCcw size={12} />
@@ -2086,7 +2135,9 @@
 						</div>
 					{:else if tool === "motion"}
 						<div class="row">
-							<label for="mo-on">Keep what moves</label>
+							<label for="mo-on"
+								>{isImage ? "Remove background" : "Keep what moves"}</label
+							>
 							<Checkbox
 								id="mo-on"
 								checked={still.enabled}
@@ -2103,78 +2154,78 @@
 							<p class="tool-note">{buildError}</p>
 						{/if}
 
-						<div class="row stacked">
-							<span class="row-label">Background</span>
-							<div class="bar-cluster reach-toggle">
-								<button
-									class="tool-btn"
-									disabled={building !== null}
-									title="Look across the clip again for the background. Repairs you painted are lost."
-									onclick={findBackground}
-								>
-									{still.plate ? "Find again" : "Find"}
-								</button>
-								<button
-									class="tool-btn"
-									class:open={showPlate}
-									aria-pressed={showPlate}
-									disabled={!still.plate}
-									title="Shows the background each frame is compared with. Spots painted with Keep show as empty."
-									onclick={() => (showPlate = !showPlate)}
-								>
-									Show
-								</button>
+						<!-- An image's guess comes out the same every time, and is only a blur. -->
+						{#if !isImage}
+							<div class="row stacked">
+								<span class="row-label">Background</span>
+								<div class="bar-cluster reach-toggle">
+									<button
+										class="tool-btn"
+										disabled={building !== null}
+										title="Look across the clip again for the background. Repairs you painted are lost."
+										onclick={findBackground}
+									>
+										{still.plate ? "Find again" : "Find"}
+									</button>
+									<button
+										class="tool-btn"
+										class:open={showPlate}
+										aria-pressed={showPlate}
+										disabled={!still.plate}
+										title="Shows the background each frame is compared with. Spots painted with Keep show as empty."
+										onclick={() => (showPlate = !showPlate)}
+									>
+										Show
+									</button>
+								</div>
 							</div>
-						</div>
+						{/if}
 
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
 							class="row"
 							title="How different from the background a pixel has to be to stay. Raise it if background is left behind; lower it if parts of the subject go. Double-click to reset."
-							ondblclick={() => setStill({ range: DEFAULT_STILL_CUT.range })}
+							ondblclick={() => setStill({ range: stillDefaults.range })}
 						>
 							<label for="mo-range">Range</label>
 							<RangeSlider
 								id="mo-range"
 								value={still.range}
 								min={0}
-								max={STILL_RANGE_MAX}
+								max={rangeMax}
 								step={0.001}
 								disabled={!still.enabled}
 								oninput={(v) => setStill({ range: v }, "still-range")}
-								display={percentOf(STILL_RANGE_MAX)}
+								display={percentOf(rangeMax)}
 							/>
-							<span class="val">{keyPct(still.range / STILL_RANGE_MAX)}</span>
+							<span class="val">{keyPct(still.range / rangeMax)}</span>
 						</div>
 
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
 							class="row"
 							title="How soft the cut's edge is. Double-click to reset."
-							ondblclick={() =>
-								setStill({ softness: DEFAULT_STILL_CUT.softness })}
+							ondblclick={() => setStill({ softness: stillDefaults.softness })}
 						>
 							<label for="mo-soft">Softness</label>
 							<RangeSlider
 								id="mo-soft"
 								value={still.softness}
 								min={0}
-								max={STILL_SOFTNESS_MAX}
+								max={softnessMax}
 								step={0.001}
 								disabled={!still.enabled}
 								oninput={(v) => setStill({ softness: v }, "still-softness")}
-								display={percentOf(STILL_SOFTNESS_MAX)}
+								display={percentOf(softnessMax)}
 							/>
-							<span class="val"
-								>{keyPct(still.softness / STILL_SOFTNESS_MAX)}</span
-							>
+							<span class="val">{keyPct(still.softness / softnessMax)}</span>
 						</div>
 
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div
 							class="row"
 							title="Clears specks of leftover background and small holes in the subject. Higher clears bigger ones, and rounds off fine detail. Double-click to reset."
-							ondblclick={() => setStill({ clean: DEFAULT_STILL_CUT.clean })}
+							ondblclick={() => setStill({ clean: stillDefaults.clean })}
 						>
 							<label for="mo-clean">Clean up</label>
 							<RangeSlider
@@ -2222,7 +2273,9 @@
 
 						<div
 							class="row stacked"
-							title="Remove: what's under the brush on this frame counts as background, and goes from every frame. Keep: what's under the brush is never cut. Hold Alt to switch while you paint."
+							title={isImage
+								? "Remove: what's under the brush counts as background and goes. Keep: what's under the brush is never cut. Hold Alt to switch while you paint."
+								: "Remove: what's under the brush on this frame counts as background, and goes from every frame. Keep: what's under the brush is never cut. Hold Alt to switch while you paint."}
 						>
 							<span class="row-label">Brush</span>
 							<div
@@ -2252,7 +2305,9 @@
 							<p class="tool-note">
 								{keeping
 									? "Paint over parts of the subject that got cut. Nothing there is cut again."
-									: "Paint over leftover background on a frame where it shows. It goes from every frame."}
+									: isImage
+										? "Paint over leftover background to take it out."
+										: "Paint over leftover background on a frame where it shows. It goes from every frame."}
 							</p>
 						</div>
 

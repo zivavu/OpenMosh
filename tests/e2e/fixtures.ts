@@ -37,6 +37,10 @@ export interface Rgb {
 /** A solid-colour PNG. Flat on purpose: a source the specs recognise on the preview by
  * its colour alone, with no detail for an effect to smear into something ambiguous. */
 export function pngBytes(color: Rgb, size = 64): Buffer {
+	return pngOf(size, () => color);
+}
+
+function pngOf(size: number, colorAt: (x: number, y: number) => Rgb): Buffer {
 	const ihdr = Buffer.alloc(13);
 	ihdr.writeUInt32BE(size, 0);
 	ihdr.writeUInt32BE(size, 4);
@@ -48,6 +52,7 @@ export function pngBytes(color: Rgb, size = 64): Buffer {
 		raw[row] = 0; // no filter
 		for (let x = 0; x < size; x++) {
 			const px = row + 1 + x * 3;
+			const color = colorAt(x, y);
 			raw[px] = color.r;
 			raw[px + 1] = color.g;
 			raw[px + 2] = color.b;
@@ -155,6 +160,21 @@ export const BLUE: Rgb = { r: 40, g: 70, b: 230 };
 /** What `setInputFiles` wants, for a source of the given colour. */
 export function imageFile(name: string, color: Rgb, size = 64) {
 	return { name, mimeType: "image/png", buffer: pngBytes(color, size) };
+}
+
+/** A square of `subject` in the middle of a `bg` backdrop, half the image across. */
+export function subjectImageFile(
+	name: string,
+	bg: Rgb,
+	subject: Rgb,
+	size = 64,
+) {
+	const inside = (v: number) => v >= size / 4 && v < (size * 3) / 4;
+	return {
+		name,
+		mimeType: "image/png",
+		buffer: pngOf(size, (x, y) => (inside(x) && inside(y) ? subject : bg)),
+	};
 }
 
 /** The detailed pattern as an upload, for specs that assert the frame changed. */

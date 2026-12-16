@@ -7,7 +7,13 @@ import {
 	selectMode,
 	waitForRender,
 } from "./app";
-import { GREEN, movingSquareGif, RED, trackFile } from "./fixtures";
+import {
+	GREEN,
+	movingSquareGif,
+	RED,
+	subjectImageFile,
+	trackFile,
+} from "./fixtures";
 
 /** Edit media opens from the rail and from a clip's panel, and both report to one
  * flag. A clip panel's editor once fought the rail's "closed" in an endless update loop. */
@@ -86,6 +92,37 @@ test("Motion takes out a GIF's still background", async ({ page }) => {
 	await closeAndCheck(page);
 
 	// The square stays; the green it crossed is gone.
+	await expect
+		.poll(async () => (await canvasStats(page)).mean.g, { timeout: 10_000 })
+		.toBeLessThan(40);
+	const after = await canvasStats(page);
+	expect(after.mean.r).toBeGreaterThan(after.mean.g);
+	expect(errors.filter((e) => /shader|WebGL|GL_/i.test(e))).toEqual([]);
+});
+
+test("Cutout takes out an image's backdrop", async ({ page }) => {
+	await page.goto("/");
+	await selectMode(page, "Editor");
+	await page
+		.locator('input[type="file"][accept*="audio"]')
+		.setInputFiles(trackFile());
+	await page
+		.locator('input[type="file"][accept*="image/png"]')
+		.setInputFiles(subjectImageFile("subject.png", GREEN, RED));
+	await expect(page.locator(PREVIEW_CANVAS)).toBeVisible({ timeout: 30_000 });
+	const before = await waitForRender(page);
+	expect(before.mean.g).toBeGreaterThan(100);
+
+	const railEdit = page.locator(".rail-edit").first();
+	await railEdit.hover({ force: true });
+	await railEdit.click({ force: true });
+	const dialog = editDialog(page);
+	await dialog.getByRole("button", { name: "Cutout" }).click();
+	await dialog.getByLabel("Remove background").check();
+	await expect(dialog.getByLabel("Remove background")).toBeChecked();
+	await closeAndCheck(page);
+
+	// The square stays; the green around it is gone.
 	await expect
 		.poll(async () => (await canvasStats(page)).mean.g, { timeout: 10_000 })
 		.toBeLessThan(40);

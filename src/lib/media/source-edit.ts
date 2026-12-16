@@ -125,6 +125,17 @@ export const DEFAULT_STILL_CUT: StillCut = {
 	clean: 2,
 };
 
+/** An image's plate is its own pixels wherever the background reached, so it
+ * matches far closer than a video's and wants a much tighter cut. */
+export const IMAGE_STILL_RANGE_MAX = 0.1;
+export const IMAGE_STILL_SOFTNESS_MAX = 0.05;
+
+export const IMAGE_STILL_CUT: StillCut = {
+	...DEFAULT_STILL_CUT,
+	range: 0.01,
+	softness: 0.01,
+};
+
 /** A rectangle of the source to keep, normalized to its own frame. */
 export interface CropRect {
 	x: number;

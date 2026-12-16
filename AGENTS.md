@@ -127,6 +127,12 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
   the frame on screen into the plate, Keep clears the plate's alpha so the spot is never cut.
   I tried guessing what lies behind the subject instead; wrong guesses cut holes elsewhere.
   The Motion Mask effect stays the live glitch it is.
+  An image has no motion, so the same tool (Cutout) guesses its plate from the border
+  (`media/edge-plate.ts`): border runs coloured like the longest seed it, it grows inward
+  only while it stays close to a smooth guess, and the subject is filled in from around
+  it. The plate stays smooth, never the image's own pixels, so Range decides the cut;
+  images get a tighter default and scale, and no Find again or Show: the guess never
+  changes and the plate is only a blur. Kept cautious on purpose. No ML model, by choice.
 - A slideshow doesn't need a song. Without one it runs on its export duration (render
   settings) as its length and a hand-set BPM; its cuts are kept apart from each song's.
 - A saved slideshow enters the editor frozen into a cut list (`media/cut-list.ts`): a pool
