@@ -94,12 +94,13 @@
 	$effect(() => onEditingChange?.(!!editingSource));
 	onDestroy(() => onEditingChange?.(false));
 
-	/** Any of the three tools having been used, not just the key. */
+	/** Any of the tools having been used, not just the key. */
 	function isEdited(src: SequenceSource): boolean {
 		const e = edits[src.id];
 		return (
 			!!e &&
 			(e.chromaKey.enabled ||
+				!!e.still?.enabled ||
 				!isFullCrop(e.crop) ||
 				!!e.mask ||
 				hasAnimation(e))
