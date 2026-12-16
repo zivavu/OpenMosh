@@ -1,5 +1,36 @@
 # Changelog
 
+## [1.0.12](https://github.com/zivavu/OpenMosh/compare/v1.0.11...v1.0.12) (2026-12-16)
+
+Edit media's Motion tool works on images now, under the name Cutout. It guesses the background from the colors along the image's edges and cuts it away; where it guesses wrong, the same Remove and Keep brush fixes the spot. Generate takes any batch size you type, up to 256. Keys on beat shows only once the timeline has keys, and Escape closes Settings and Add a project. Startup downloads less, and the editor, slideshows, effects, generators and exports all do less work. Previews stay smooth in fullscreen, with layered fast slideshows, and with hundreds of slideshow images on fast cuts.
+
+Each project now remembers its output format (PNG, JPG or video), and project files carry it too. Projects saved before this version open on the default format until you pick one.
+
+
+### Added
+
+* Remove the background from images with Edit media's Cutout tool ([337c4cb](https://github.com/zivavu/OpenMosh/commit/337c4cbc643dae9a9fd5661a853efb1c97c6b45e), [d363afe](https://github.com/zivavu/OpenMosh/commit/d363afef8d292768bc6418612a0aaaa8af814738), [7ecba58](https://github.com/zivavu/OpenMosh/commit/7ecba580bfd3d8769f1b16b37656de722f66bed8))
+* Show Keys on beat only once the timeline has keys ([3db1a7e](https://github.com/zivavu/OpenMosh/commit/3db1a7ec4ac874be960b0d4fd371664ce357fb31))
+* Type any image count, up to 256, when generating a batch, and see each palette's full name ([8943d75](https://github.com/zivavu/OpenMosh/commit/8943d75f94efe870d7fcdb9d97ec5ef93db47a19), [7177e29](https://github.com/zivavu/OpenMosh/commit/7177e297679e935d508928010f1fd05e0d503b70))
+
+
+### Fixed
+
+* Close Settings and Add a project with Escape ([bc4dafb](https://github.com/zivavu/OpenMosh/commit/bc4dafb01f54c44e3a63933f8567c8713c76352c))
+* Keep each project's output format after a reload ([7117aff](https://github.com/zivavu/OpenMosh/commit/7117aff5683bc74c870cc6c34b1f9cd7e2c80780))
+* Show keyframe diamonds as bright as the buttons beside them ([f98cf4c](https://github.com/zivavu/OpenMosh/commit/f98cf4c09a19a8063e92c6e453bf5eecdff0a43d))
+* Stop frozen effects jumping when moving or selecting layers in Chrome ([e97259f](https://github.com/zivavu/OpenMosh/commit/e97259f5c6108a3d9a9e1926b5bf38453cccdb4f))
+
+
+### Faster
+
+* Start up faster with a smaller first download ([e57291e](https://github.com/zivavu/OpenMosh/commit/e57291e61c0c9a89dd8366faf934a16ab7fa07f2))
+* Keep editor previews smooth in fullscreen and with layered fast slideshows, and draw transitions, layer compositing, live generators and heavy effects faster, skipping passes that change nothing ([8866e4f](https://github.com/zivavu/OpenMosh/commit/8866e4fae3e041975f415d1230eeb88b8f28b8fa), [1a75cf1](https://github.com/zivavu/OpenMosh/commit/1a75cf1ba4c8700eb00754f33b48fd4ceab9b9ac), [a225585](https://github.com/zivavu/OpenMosh/commit/a2255853a7e9553fa8c7e1f1663c0579fbaea6fc), [9d6ae3b](https://github.com/zivavu/OpenMosh/commit/9d6ae3b0e66cc282cb481e294540263f44bb6d84))
+* Edit, undo and animate text with less lag ([d19b487](https://github.com/zivavu/OpenMosh/commit/d19b4873489d7e0e3d4cefbe223d875898fa4878), [be8e8fe](https://github.com/zivavu/OpenMosh/commit/be8e8fef66243baa6f32dbca680f7c0a59041ff3))
+* Generate images faster ([4bd472c](https://github.com/zivavu/OpenMosh/commit/4bd472cf7987b2695d2004b319fd2e96314a5625))
+* Load, save and export slideshows faster, and keep their preview smooth with hundreds of images on fast cuts ([45d424a](https://github.com/zivavu/OpenMosh/commit/45d424aea5cdb131758cc65ef74e6f59a9a4ea55), [1b276f1](https://github.com/zivavu/OpenMosh/commit/1b276f18994e04f00d14d332aa73ef8823e4e771))
+* Export faster, and analyze songs, decode video and run media tools quicker ([4081257](https://github.com/zivavu/OpenMosh/commit/4081257f0db5bb9827d81a37ed372a7a5cc46d15))
+
 ## [1.0.11](https://github.com/zivavu/OpenMosh/compare/v1.0.10...v1.0.11) (2026-12-09)
 
 In the editor and single mode, effect sliders can cycle on the project's beat. Each runs a wave of its own length, from an eighth of a beat to 16 bars, and stays in step across cuts. Text clips move, scale, turn and fade with keys, cycles or the music, and their text can appear a word, letter or line at a time, across the clip or on the beat. There's a new Ink Fade effect that dissolves a layer's edges and an ink spill transition for layer clips, and WebM exports can keep a transparent background. The installed app opens files, and you can share photos and videos to it. In single mode, Stop freezes every effect, and the play button shows whenever something moves. Startup downloads less. Heavy effects, slider drags and timeline edits run lighter, 3D models load faster, exports use less memory, and autosave and song analysis are quicker.
