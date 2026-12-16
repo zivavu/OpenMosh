@@ -193,6 +193,7 @@
 		return (
 			!!e &&
 			(e.chromaKey.enabled ||
+				!!e.still?.enabled ||
 				!isFullCrop(e.crop) ||
 				!!e.mask ||
 				!!e.span ||
