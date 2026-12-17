@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { untrack } from "svelte";
+	import { Pipette } from "lucide-svelte";
 	import { hexToHsv, hsvToHex, normalizeHex, type Hsv } from "../../color";
+	import {
+		probeAvailable,
+		probeOwner,
+		startProbe,
+		stopProbe,
+	} from "../../color-probe/probe.svelte";
 
 	interface Props {
 		value: string;
@@ -29,6 +36,19 @@
 	let open = $state(false);
 	let hsv = $state<Hsv>(untrack(() => hexToHsv(value, defaultValue)));
 	let root = $state<HTMLElement | null>(null);
+
+	const probeId = {};
+	let probeButton = $state<HTMLButtonElement | null>(null);
+	const probing = $derived(probeOwner() === probeId);
+
+	function toggleProbe() {
+		if (probing) stopProbe();
+		else startProbe(probeId, probeButton, (hex) => onChange(hex));
+	}
+
+	$effect(() => () => {
+		if (probeOwner() === probeId) stopProbe();
+	});
 
 	// Click-away / Escape to close. Bound on pointerdown so a drag starting
 	// outside closes at once, capture-phase so a stopPropagation() can't strand it open.
@@ -149,6 +169,22 @@
 			onblur={(e) =>
 				onChange(normalizeHex(e.currentTarget.value, defaultValue))}
 		/>
+		{#if probeAvailable()}
+			<button
+				bind:this={probeButton}
+				type="button"
+				class="probe"
+				class:active={probing}
+				title={probing
+					? "Click the picture to pick its color. Esc cancels"
+					: "Pick a color from the picture"}
+				aria-label="Pick a color from the picture"
+				aria-pressed={probing}
+				onclick={toggleProbe}
+			>
+				<Pipette size={12} />
+			</button>
+		{/if}
 	</div>
 
 	{#if open}
@@ -246,6 +282,30 @@
 
 	.hex:focus {
 		border-color: var(--text-4);
+	}
+
+	.probe {
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 20px;
+		padding: 0;
+		background: none;
+		color: var(--text-3);
+		border: 1px solid var(--line);
+		border-radius: 3px;
+		cursor: pointer;
+		flex-shrink: 0;
+	}
+
+	.probe:hover {
+		color: var(--text);
+		border-color: var(--line-hover);
+	}
+
+	.probe.active {
+		color: var(--live);
+		border-color: var(--live-dim);
 	}
 
 	.picker {

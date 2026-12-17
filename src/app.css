@@ -687,5 +687,38 @@ input[type="range"]:focus-visible:not(:disabled)::-moz-range-thumb {
 	height: 100svh;
 }
 
+/* The colour probe is armed: everything takes the crosshair, hover cursors included. */
+html[data-color-probe],
+html[data-color-probe] * {
+	cursor: crosshair !important;
+}
+
+.color-probe-chip {
+	position: fixed;
+	z-index: 10000;
+	display: flex;
+	align-items: center;
+	gap: 0.35rem;
+	padding: 0.2rem 0.45rem 0.2rem 0.2rem;
+	background: var(--raised);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-1);
+	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5);
+	font: 0.68rem var(--font-mono);
+	color: var(--text);
+	pointer-events: none;
+}
+
+.color-probe-chip span {
+	width: 18px;
+	height: 18px;
+	border-radius: 2px;
+	border: 1px solid var(--line-strong);
+}
+
+.color-probe-chip b {
+	font-weight: 500;
+}
+
 /* No prefers-reduced-motion reset on purpose: Windows ships that flag off by default,
    so the blanket !important version flattened every animation, glitch effects included. */
