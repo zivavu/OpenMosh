@@ -103,6 +103,8 @@
 		};
 
 		const drawFrame = () => {
+			// App builds a fresh renderer; this one draws nothing until then.
+			if (renderer.contextLost) return;
 			const now = performance.now();
 			const dt = lastTs ? (now - lastTs) / 1000 : 0;
 			lastTs = now;

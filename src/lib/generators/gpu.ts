@@ -1,6 +1,7 @@
 /** GL plumbing for the generators that run their own passes (cutout, attractor,
  * ink) on the shared generator context, and the GLSL they share. */
 
+import { ContextLostError } from "../gl/utils";
 import type { Colors } from "./palette";
 
 type Programs = Map<string, WebGLProgram>;
@@ -20,6 +21,7 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string) {
 	gl.shaderSource(s, src);
 	gl.compileShader(s);
 	if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+		if (gl.isContextLost()) throw new ContextLostError();
 		const log = gl.getShaderInfoLog(s);
 		gl.deleteShader(s);
 		throw new Error(`Shader compile error: ${log}`);

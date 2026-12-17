@@ -69,6 +69,15 @@ export function isProgramComplete(
 	);
 }
 
+/** A shader that "failed" because the context is gone: every query on a lost context
+ * returns null. The renderer's owner rebuilds it; it's no bug to report. */
+export class ContextLostError extends Error {
+	override name = "ContextLostError";
+	constructor() {
+		super("The WebGL context was lost");
+	}
+}
+
 /** Verify link status (only querying compile logs on failure) and detach/delete the fragment shader. */
 export function finishProgram(
 	gl: WebGL2RenderingContext,
@@ -77,6 +86,7 @@ export function finishProgram(
 	const { program, vs, fs, vsSource, fsSource, cachedVs } = pending;
 	const ok = gl.getProgramParameter(program, gl.LINK_STATUS);
 	if (!ok) {
+		if (gl.isContextLost()) throw new ContextLostError();
 		const vsOk = gl.getShaderParameter(vs, gl.COMPILE_STATUS);
 		const fsOk = gl.getShaderParameter(fs, gl.COMPILE_STATUS);
 		const vsLog = vsOk ? null : gl.getShaderInfoLog(vs);
