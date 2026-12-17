@@ -146,7 +146,7 @@ function checkAbort(signal?: AbortSignal) {
 
 /** `work`, or a rejection as soon as the export is cancelled: a frame stuck on a
  * decoder or a seek mustn't keep Cancel from landing. */
-function untilAborted<T>(
+export function untilAborted<T>(
 	work: T | Promise<T>,
 	signal?: AbortSignal,
 ): Promise<T> {
@@ -232,7 +232,7 @@ async function prepareFrameAudio(
 	audioBuffer: AudioBuffer;
 }> {
 	checkAbort(signal);
-	const decoded = await getDecodedAudioBuffer(audioFile);
+	const decoded = await untilAborted(getDecodedAudioBuffer(audioFile), signal);
 	const end = audioEnd ?? duration;
 	// Stretch before looping so the loop length matches the sped-up video span.
 	const trimmed = stretchAudioBuffer(
@@ -266,6 +266,7 @@ async function prepareFrameAudio(
 		frameTimes,
 		FFT_SIZE,
 		onProgress,
+		signal,
 	);
 	return { frameAudioData, sampleRate: audioBuffer.sampleRate, audioBuffer };
 }
@@ -421,7 +422,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 	let frameAudioData: FrameAudioData[] = [];
 	let audioSampleRate = 0;
 	// The links and bars read the song's profile; the preview's must be in first.
-	if (needsAudioAnalysis) await songProfileReady();
+	if (needsAudioAnalysis) await untilAborted(songProfileReady(), signal);
 
 	if (audioMix) {
 		audioBufferForMux = audioMix.mix;
@@ -431,8 +432,12 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 			const frameTimes = Array.from({ length: totalFrames }, (_, i) =>
 				Math.min(i * frameDuration, last),
 			);
-			frameAudioData = await analyzeFrames(drive, frameTimes, FFT_SIZE, (p) =>
-				onProgress?.(p * 0.15),
+			frameAudioData = await analyzeFrames(
+				drive,
+				frameTimes,
+				FFT_SIZE,
+				(p) => onProgress?.(p * 0.15),
+				signal,
 			);
 			audioSampleRate = drive.sampleRate;
 		} else {
@@ -460,6 +465,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		audioSampleRate = audio.sampleRate;
 	}
 
+	checkAbort(signal);
 	const mp4 = container === "mp4";
 	const keepAlpha = transparent && !mp4;
 	// Moov at the end: the target seeks, so nothing is held in memory for fast start.
@@ -528,6 +534,7 @@ async function encodeVideo(opts: RecordOptions): Promise<Blob> {
 		);
 	}
 
+	checkAbort(signal);
 	const buffer = await openOutputBuffer();
 	// Chunked so the muxer batches its writes instead of calling us per packet.
 	const target = new mb.StreamTarget(

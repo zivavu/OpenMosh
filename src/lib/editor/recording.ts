@@ -219,6 +219,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 		),
 	]);
 	await preloadTextTimelineFonts(textTimeline);
+	signal.throwIfAborted();
 
 	// Sequential WebCodecs decode: each packet decoded at most once, vs. a seek per frame.
 	let videoFrames: AsyncGenerator<
@@ -398,6 +399,7 @@ export async function executeRecording(ctx: RecordingContext): Promise<void> {
 				meshOf,
 			);
 		}
+		signal.throwIfAborted();
 		const modelIds = new Set(
 			(layerSources ?? []).filter((s) => s.kind === "model").map((s) => s.id),
 		);

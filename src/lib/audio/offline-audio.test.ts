@@ -26,4 +26,30 @@ describe("analyzeFrames", () => {
 			expect(bins[far]).toBe(0);
 		}
 	});
+
+	test("stops at the next slice once the export is cancelled", async () => {
+		const abort = new AbortController();
+		const times = Array.from({ length: 50_000 }, (_, i) => (i % 900) / 1000);
+		let progressAfterAbort = 0;
+		const run = analyzeFrames(
+			sineBuffer(440),
+			times,
+			FFT_SIZE,
+			() => {
+				if (abort.signal.aborted) progressAfterAbort++;
+				abort.abort();
+			},
+			abort.signal,
+		);
+		await expect(run).rejects.toMatchObject({ name: "AbortError" });
+		expect(progressAfterAbort).toBe(0);
+	});
+
+	test("does nothing for an export already cancelled", async () => {
+		const abort = new AbortController();
+		abort.abort();
+		await expect(
+			analyzeFrames(sineBuffer(440), [0.5], FFT_SIZE, undefined, abort.signal),
+		).rejects.toMatchObject({ name: "AbortError" });
+	});
 });
