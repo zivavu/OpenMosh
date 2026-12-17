@@ -23,7 +23,7 @@
 	import { pastedFiles } from "../../media/paste";
 	import { AudioManager } from "../../audio/audio-manager.svelte";
 	import type { AudioLinkGroup } from "../../audio/audio-utils";
-	import { downloadBlob } from "../../recorder";
+	import { downloadBlob, untilAborted } from "../../recorder";
 	import { getExportFormat } from "../../export-format.svelte";
 	import type { ProjectContent } from "../../project-file/export";
 	import type { AudioResponse } from "../../audio/auto-range";
@@ -3081,7 +3081,7 @@
 								masterIsAudio: true,
 								fxLanes: $state.snapshot(fxState.lanes) as FxLane[],
 								span,
-								mix: await mixSound(),
+								mix: await untilAborted(mixSound(), signal),
 							}
 						: null,
 					onProgress: (p) => {

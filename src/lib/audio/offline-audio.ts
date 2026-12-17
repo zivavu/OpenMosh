@@ -358,7 +358,9 @@ export async function analyzeFrames(
 	frameTimes: number[],
 	fftSize: number = FFT_SIZE,
 	onProgress?: (progress: number) => void,
+	signal?: AbortSignal,
 ): Promise<FrameAudioData[]> {
+	signal?.throwIfAborted();
 	const numChannels = buffer.numberOfChannels;
 	const length = buffer.length;
 	let mono: Float32Array;
@@ -416,6 +418,7 @@ export async function analyzeFrames(
 			if (now - sliceStart >= SLICE_MS) {
 				onProgress?.(i / frameTimes.length);
 				await yieldMacrotask();
+				signal?.throwIfAborted();
 				sliceStart = performance.now();
 			}
 		}
