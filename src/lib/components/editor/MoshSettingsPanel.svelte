@@ -2,7 +2,11 @@
 	import { DEFAULT_SETTINGS } from "../../editor/settings";
 	import Checkbox from "../ui/Checkbox.svelte";
 	import type { FreqBand } from "../../effects";
-	import type { MoshStyle } from "../../editor/mosh";
+	import {
+		MOSH_STYLE_HINT,
+		MOSH_STYLES,
+		type MoshStyle,
+	} from "../../editor/mosh";
 	import { RotateCcw } from "lucide-svelte";
 	import BpmControl from "../ui/BpmControl.svelte";
 	import RangeSlider from "../ui/RangeSlider.svelte";
@@ -15,20 +19,6 @@
 		{ id: "mid", label: "Mid", title: "Mid (500–4000 Hz)" },
 		{ id: "high", label: "High", title: "High (4k–16k Hz)" },
 	] as const satisfies { id: FreqBand; label: string; title: string }[];
-
-	const STYLES = [
-		{
-			id: "curated",
-			label: "Curated",
-			title:
-				"Effects that work together, in a signal-chain order, one leading and the rest supporting; dead frames are rolled again.",
-		},
-		{
-			id: "random",
-			label: "Random",
-			title: "Any effects, any order, any strength.",
-		},
-	] as const satisfies { id: MoshStyle; label: string; title: string }[];
 
 	interface Props {
 		moshMin: number;
@@ -225,7 +215,7 @@
 	)}
 	{#snippet styleCtl()}
 		<div class="band-presets" role="group" aria-label="Mosh style">
-			{#each STYLES as style (style.id)}
+			{#each MOSH_STYLES as style (style.id)}
 				<button
 					type="button"
 					class="pill"
@@ -239,7 +229,7 @@
 	{@render row(
 		"mosh-style",
 		"Style",
-		"Random picks any effects in any order at any strength. Curated picks effects that don't fight, runs them in signal-chain order, lets one lead while the rest support it, and rolls again when the frame comes out dead.",
+		MOSH_STYLE_HINT,
 		moshStyle !== DEFAULT_SETTINGS.moshStyle,
 		() => (moshStyle = DEFAULT_SETTINGS.moshStyle),
 		styleCtl,

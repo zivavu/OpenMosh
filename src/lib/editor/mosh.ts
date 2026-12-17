@@ -18,6 +18,23 @@ import { applyHierarchy, curatedOrder, pickCurated } from "./curated-mosh";
 /** Random scatters any effects in any order; curated composes. See curated-mosh.ts. */
 export type MoshStyle = "random" | "curated";
 
+export const MOSH_STYLES = [
+	{
+		id: "curated",
+		label: "Curated",
+		title:
+			"Effects that work together, in a signal-chain order, one leading and the rest supporting; dead frames are rolled again.",
+	},
+	{
+		id: "random",
+		label: "Random",
+		title: "Any effects, any order, any strength.",
+	},
+] as const satisfies { id: MoshStyle; label: string; title: string }[];
+
+export const MOSH_STYLE_HINT =
+	"Random picks any effects in any order at any strength. Curated picks effects that don't fight, runs them in signal-chain order, lets one lead while the rest support it, and rolls again when the frame comes out dead.";
+
 export interface MoshOptions {
 	moshMin: number;
 	moshMax: number;
