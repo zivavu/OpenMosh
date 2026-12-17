@@ -156,7 +156,7 @@ const CLIP_ROWS: ShortcutRow[] = [
 	{
 		keys: ["Ctrl/Cmd+V"],
 		description:
-			"Paste onto the selected clips — the text, the effects, or what the copies showed; with none selected, stamp copies at the start marker on the lane you last touched",
+			"Give the selected clips the copied clip's effects, fades and volume, on any lane; their own media, words and sound stay. With none selected, stamp copies at the start marker on the lane you last touched",
 	},
 	{ keys: ["Delete", "Backspace"], description: "Delete the selection" },
 	{

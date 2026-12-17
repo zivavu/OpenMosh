@@ -1,9 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import {
-	copyMediaClips,
-	pasteMediaClips,
-	pasteMediaContentOnto,
-} from "./clipboard";
+import { copyMediaClips, pasteMediaClips } from "./clipboard";
 import {
 	createMediaClip,
 	createMediaLane,
@@ -243,82 +239,5 @@ describe("pasteMediaClips onto another lane", () => {
 			expect(onL1.end).toBe(28);
 			expect(onL1.sourceId).toBe("src-2");
 		}
-	});
-});
-
-describe("pasteMediaContentOnto", () => {
-	it("puts the source and in-point into the targets, keeping their spans", () => {
-		const from = laneWith([[0, 5, 30]]);
-		from.clips[0].fadeInSec = 0.5;
-		const to = laneWith([[10, 12]], "Layer 2");
-		to.clips[0].fadeInSec = 0.1;
-		const tl = timelineOf([from, to]);
-		const entries = copyMediaClips(tl, [from.clips[0].id]);
-		const next = pasteMediaContentOnto(tl, [to.clips[0].id], entries);
-		const target = next.lanes[1].clips[0];
-		expect([target.start, target.end]).toEqual([10, 12]);
-		expect(target.sourceStart).toBe(30);
-		expect(target.fadeInSec).toBe(0.1);
-	});
-
-	it("brings the copied clip's chain onto the target, with fresh ids", () => {
-		const from = laneWith([[0, 5]]);
-		const src = from.clips[0];
-		src.effects = src.effects.map((e, i) =>
-			i === 0
-				? { ...e, enabled: true, values: { ...e.values, amount: 0.7 } }
-				: e,
-		);
-		src.label = "mosh";
-		const to = laneWith([[10, 12]], "Layer 2");
-		const tl = timelineOf([from, to]);
-		const entries = copyMediaClips(tl, [src.id]);
-		const next = pasteMediaContentOnto(tl, [to.clips[0].id], entries);
-		const target = next.lanes[1].clips[0];
-		expect(target.effects[0].enabled).toBe(true);
-		expect(target.effects[0].values.amount).toBe(0.7);
-		expect(target.effects[0].instanceId).not.toBe(src.effects[0].instanceId);
-		expect(target.label).toBe("mosh");
-		// The source clip is untouched.
-		expect(next.lanes[0].clips[0].effects).toBe(src.effects);
-	});
-
-	it("pins the source it showed when the target lane shows something else", () => {
-		const from = laneWith([[0, 5]]);
-		const to = { ...laneWith([[10, 12]], "Layer 2"), sourceId: "src-b" };
-		const tl = timelineOf([from, to]);
-		const entries = copyMediaClips(tl, [from.clips[0].id]);
-		const next = pasteMediaContentOnto(tl, [to.clips[0].id], entries);
-		expect(next.lanes[1].clips[0].sourceId).toBe("src-a");
-	});
-
-	it("leaves the source unpinned when the target lane already shows it", () => {
-		const from = laneWith([[0, 5]]);
-		from.clips[0].sourceId = "src-b";
-		const to = { ...laneWith([[10, 12]], "Layer 2"), sourceId: "src-b" };
-		const tl = timelineOf([from, to]);
-		const entries = copyMediaClips(tl, [from.clips[0].id]);
-		const next = pasteMediaContentOnto(tl, [to.clips[0].id], entries);
-		expect(next.lanes[1].clips[0].sourceId).toBeUndefined();
-	});
-
-	it("repeats a shorter copy over the targets in time order", () => {
-		const lane = laneWith([
-			[0, 1, 5],
-			[2, 3, 6],
-			[4, 5, 0],
-			[6, 7, 0],
-			[8, 9, 0],
-		]);
-		const tl = timelineOf([lane]);
-		const entries = copyMediaClips(tl, [lane.clips[0].id, lane.clips[1].id]);
-		const next = pasteMediaContentOnto(
-			tl,
-			[lane.clips[4].id, lane.clips[2].id, lane.clips[3].id],
-			entries,
-		);
-		expect(next.lanes[0].clips.slice(2).map((c) => c.sourceStart)).toEqual([
-			5, 6, 5,
-		]);
 	});
 });

@@ -1,8 +1,7 @@
-/** One clipboard for effect chains, shared by every lane whose clips carry one. */
+/** A chain clip's effects and how they roll, lifted off one clip onto another. */
 
 import { cloneEffectInstance } from "../effects";
 import type { ChainClip } from "./chain-clip";
-import { markCopied } from "./copy-stamp";
 
 /** The chain and how it rolls: a clip minus its span. */
 export type CopiedChain = Omit<ChainClip, "id" | "start" | "end">;
@@ -21,30 +20,6 @@ export function captureChain(src: ChainClip): CopiedChain {
 		seed: src.seed,
 	};
 }
-
-class ChainClipboard {
-	clips: CopiedChain[] = [];
-
-	/** The copy stamp (see copy-stamp.ts) of the last fill. */
-	stamp = 0;
-
-	/** Snapshot chains in the order given; the caller sorts by time. */
-	copy(items: ChainClip[]) {
-		if (items.length === 0) return false;
-		this.clips = items.map(captureChain);
-		this.stamp = markCopied();
-		return true;
-	}
-
-	/** Fresh instance ids each paste, so two pasted copies never share state. */
-	at(i: number): CopiedChain | null {
-		const clip = this.clips[i % this.clips.length];
-		if (!clip) return null;
-		return { ...clip, effects: clip.effects.map(cloneEffectInstance) };
-	}
-}
-
-export const chainClipboard = new ChainClipboard();
 
 /** Overwrite what a clip does, keeping what it *is*: its id, its span. */
 export function applyChainTo<C extends ChainClip>(

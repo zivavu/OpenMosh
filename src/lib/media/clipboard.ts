@@ -1,6 +1,6 @@
 /** Copy/paste for media layer clips. A clip carries its span, in-point, source
  * and chain; the placement lives on the lane, so a whole-clip paste brings the
- * clip and not that. Pasting onto a clip keeps its span, fade and lane. */
+ * clip and not that. */
 
 import {
 	applyChainTo,
@@ -8,11 +8,7 @@ import {
 	type CopiedChain,
 } from "../editor/chain-clipboard";
 import { cloneChainEffects } from "../editor/chain-clip";
-import {
-	copyClipBlock,
-	pasteClipBlock,
-	pasteOntoClips,
-} from "../timeline/clip-clipboard";
+import { copyClipBlock, pasteClipBlock } from "../timeline/clip-clipboard";
 import type { ClipBlockEntry } from "../timeline/clips";
 import type { FadeCurve } from "../timeline/fade-curve";
 import {
@@ -129,32 +125,4 @@ export function pasteMediaClips(
 		timeline: lanes === timeline.lanes ? timeline : { ...timeline, lanes },
 		clipIds,
 	};
-}
-
-/** Put what the copied clips showed into the selected clips, in time order; a
- * shorter copy repeats. Each target keeps its span, fade and lane. */
-export function pasteMediaContentOnto(
-	timeline: MediaTimeline,
-	clipIds: string[],
-	entries: MediaClipboardEntry[],
-): MediaTimeline {
-	const lanes = pasteOntoClips<MediaClip, MediaLane, MediaClipboardEntry>(
-		timeline.lanes,
-		clipIds,
-		entries,
-		(c, e, lane) =>
-			applyChainTo(
-				{
-					...c,
-					sourceStart: e.sourceStart,
-					speed: e.speed,
-					animation: e.animation,
-					sourceId: pinnedSource(e, lane),
-					bounce: e.bounce,
-					bounceBack: e.bounceBack,
-				},
-				chainOf(e),
-			),
-	);
-	return lanes === timeline.lanes ? timeline : { ...timeline, lanes };
 }

@@ -18,7 +18,13 @@
 	import { updateClipsIn } from "../../timeline/clips";
 	import LoadFailed from "../ui/LoadFailed.svelte";
 	import { getTimelineStack } from "../../editor/timeline-stack.svelte";
-	import { latestCopy, markCopied } from "../../editor/copy-stamp";
+	import {
+		applyLook,
+		copyLooks,
+		lookOf,
+		pasteAction,
+		pasteLooks,
+	} from "../../editor/clip-look";
 	import type { Preset } from "../../effects";
 	import type { ChainMode } from "../../editor/sequence";
 	import { ClipLaneController } from "../../timeline/clip-lane-controller.svelte";
@@ -27,7 +33,6 @@
 		createTextClip,
 		lyricsDraftFromTimeline,
 		pasteTextClips,
-		pasteTextOnto,
 		splitTextClipAt,
 		type TextClip,
 		type TextClipboardEntry,
@@ -283,27 +288,33 @@
 	let copiedIds = new Set<string>();
 	/** The copy stamp when the clipboard was last filled; a paste answers only if it
 	 * matches. */
-	let clipStamp = -1;
+	let clipStamp = 0;
 
 	function copySelection(): boolean {
+		const stamp = copyLooks(timeline.lanes, selectedClipIds, lookOf.text);
+		if (!stamp) return false;
 		clipboard = copyTextClips(timeline, selectedClipIds);
-		if (clipboard.length === 0) return false;
 		copiedIds = new Set(selectedClipIds);
-		clipStamp = markCopied();
+		clipStamp = stamp;
 		return true;
 	}
 
 	function pasteClipboard(): boolean {
-		if (clipboard.length === 0 || latestCopy() !== clipStamp) return false;
-		const ontoSelf =
-			selectedClipIds.length > 0 &&
-			selectedClipIds.every((id) => copiedIds.has(id));
-		if (selectedClipIds.length > 0 && !ontoSelf) {
+		const action = pasteAction(
+			selectedClipIds,
+			copiedIds,
+			clipStamp,
+			stack.hasSelection(),
+		);
+		if (action === "look") {
 			onBeforeEdit?.();
-			onChange(pasteTextOnto(timeline, selectedClipIds, clipboard));
+			onChange({
+				...timeline,
+				lanes: pasteLooks(timeline.lanes, selectedClipIds, applyLook.text),
+			});
 			return true;
 		}
-		return pasteClips();
+		return action === "clips" && pasteClips();
 	}
 
 	function pasteClips(): boolean {

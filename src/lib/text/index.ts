@@ -15,7 +15,6 @@ export {
 export {
 	copyTextClips,
 	pasteTextClips,
-	pasteTextOnto,
 	type TextClipboardEntry,
 } from "./clipboard";
 export {

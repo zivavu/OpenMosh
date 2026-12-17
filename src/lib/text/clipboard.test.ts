@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { copyTextClips, pasteTextClips, pasteTextOnto } from "./clipboard";
+import { copyTextClips, pasteTextClips } from "./clipboard";
 import {
 	createTextClip,
 	createTextLane,
@@ -113,41 +113,5 @@ describe("pasteTextClips", () => {
 		expect(pasteTextClips(t, [], 0, 60).clipIds).toEqual([]);
 		const copied = copyTextClips(t, [t.lanes[0].clips[0].id]);
 		expect(pasteTextClips(t, copied, 0, 0).timeline).toBe(t);
-	});
-});
-
-describe("pasteTextOnto", () => {
-	it("swaps the words and keeps the span, repeating a shorter copy", () => {
-		const src = laneWith([
-			[0, 2, "a"],
-			[3, 5, "b"],
-		]);
-		const dst = laneWith(
-			[
-				[0, 1, "x"],
-				[2, 3, "y"],
-				[4, 9, "z"],
-			],
-			"Text 2",
-		);
-		const t = timelineOf([src, dst]);
-		const copied = copyTextClips(
-			t,
-			src.clips.map((c) => c.id),
-		);
-		const out = pasteTextOnto(
-			t,
-			dst.clips.map((c) => c.id),
-			copied,
-		);
-		expect(out.lanes[1].clips.map((c) => [c.start, c.end, c.text])).toEqual([
-			[0, 1, "a"],
-			[2, 3, "b"],
-			[4, 9, "a"],
-		]);
-		expect(out.lanes[0]).toBe(src);
-		// The chain comes with the words; the target keeps its own id.
-		expect(out.lanes[1].clips[0].id).toBe(dst.clips[0].id);
-		expect(out.lanes[1].clips[0].effects).not.toBe(src.clips[0].effects);
 	});
 });

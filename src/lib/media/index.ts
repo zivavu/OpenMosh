@@ -12,11 +12,7 @@ export {
 	syncMediaClipsToPreset,
 } from "./chain";
 export type { MediaClipboardEntry, MediaPasteResult } from "./clipboard";
-export {
-	copyMediaClips,
-	pasteMediaClips,
-	pasteMediaContentOnto,
-} from "./clipboard";
+export { copyMediaClips, pasteMediaClips } from "./clipboard";
 export type {
 	AnimatedKey,
 	ChromaKey,
