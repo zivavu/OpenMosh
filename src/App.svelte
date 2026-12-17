@@ -129,6 +129,8 @@
 		// context, leaving a stray hidden one behind.
 		if (v !== "upload") {
 			cancelWarm();
+			// The editor taking the warm canvas watches its context from here on.
+			unwatchWarm();
 			void loadCustomFonts();
 		}
 		view = v;
@@ -137,8 +139,30 @@
 	let warmCanvas: HTMLCanvasElement | null = $state(null);
 	let warmRenderer: GlRenderer | null = $state(null);
 
+	/** Contexts the upload screen rebuilt after losing; past this it does without. */
+	const MAX_WARM_REBUILDS = 3;
+	let warmRebuilds = 0;
+	let unwatchWarm = () => {};
+
+	/** Mobile browsers drop WebGL contexts freely. A fresh one brings the demo back
+	 * and hands the editor a live context. */
+	function watchWarm(canvas: HTMLCanvasElement) {
+		unwatchWarm();
+		const onLost = () => {
+			if (view !== "upload") return;
+			if (++warmRebuilds > MAX_WARM_REBUILDS) disposeWarm();
+			else scheduleWarm();
+		};
+		canvas.addEventListener("webglcontextlost", onLost);
+		unwatchWarm = () => {
+			canvas.removeEventListener("webglcontextlost", onLost);
+			unwatchWarm = () => {};
+		};
+	}
+
 	/** Destroy the current warm renderer/canvas (if any) so contexts don't accumulate. */
 	function disposeWarm() {
+		unwatchWarm();
 		try {
 			warmRenderer?.destroy();
 		} catch {
@@ -159,6 +183,7 @@
 				const w = GlRenderer.warmup();
 				warmCanvas = w.canvas;
 				warmRenderer = w.renderer;
+				watchWarm(w.canvas);
 				void probeCapabilities({
 					webgl2: true,
 					floatTargets: w.renderer.hasFloatTargets,
@@ -242,6 +267,7 @@
 	 * out; cleared in this same step, so that editor never sees it go. */
 	function releaseWarm() {
 		cancelWarm();
+		unwatchWarm();
 		warmCanvas = null;
 		warmRenderer = null;
 	}

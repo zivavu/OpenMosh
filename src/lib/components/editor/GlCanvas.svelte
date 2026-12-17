@@ -1251,6 +1251,8 @@
 				}
 			};
 			attach(activeCanvas);
+			// The warm context may have gone before this listened for it.
+			if (r.contextLost) rebuildTimer = setTimeout(rebuildOnFreshCanvas, 0);
 
 			return () => {
 				clearTimeout(rebuildTimer);

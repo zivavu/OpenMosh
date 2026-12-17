@@ -43,6 +43,8 @@ function markReload() {
 let lastErrorToast = 0;
 function reportUncaught(reason: unknown) {
 	if (reason instanceof DOMException && reason.name === "AbortError") return;
+	// Lost WebGL contexts are rebuilt where they're used; see ContextLostError.
+	if (reason instanceof Error && reason.name === "ContextLostError") return;
 	const message = reason instanceof Error ? reason.message : String(reason);
 	if (message.includes("ResizeObserver loop")) return;
 	if (Date.now() - lastErrorToast < 5000) return;
