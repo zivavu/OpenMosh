@@ -130,3 +130,26 @@ test("Cutout takes out an image's backdrop", async ({ page }) => {
 	expect(after.mean.r).toBeGreaterThan(after.mean.g);
 	expect(errors.filter((e) => /shader|WebGL|GL_/i.test(e))).toEqual([]);
 });
+
+test("Erase and Cutout paint with one brush", async ({ page }) => {
+	await openEditor(page, { sources: [["red.png", RED]] });
+	await waitForRender(page);
+	const railEdit = page.locator(".rail-edit").first();
+	await railEdit.hover({ force: true });
+	await railEdit.click({ force: true });
+	const dialog = editDialog(page);
+
+	await dialog.getByRole("button", { name: "Erase", exact: true }).click();
+	const box = (await dialog.getByLabel("Media preview").boundingBox())!;
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await expect(dialog.locator(".brush-ring")).toBeVisible();
+	await dialog.getByRole("button", { name: "Keep", exact: true }).click();
+	await dialog.getByLabel("Brush size").fill("0.3");
+
+	await dialog.getByRole("button", { name: "Cutout", exact: true }).click();
+	await expect(
+		dialog.getByRole("button", { name: "Keep", exact: true }),
+	).toHaveAttribute("aria-pressed", "true");
+	await expect(dialog.getByLabel("Brush size")).toHaveValue("0.3");
+	await closeAndCheck(page);
+});

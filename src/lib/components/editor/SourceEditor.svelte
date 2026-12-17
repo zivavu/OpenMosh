@@ -189,8 +189,13 @@
 	const BRUSH_DEFAULT = 0.12;
 	let brush = $state(BRUSH_DEFAULT);
 	let softness = $state(DEFAULT_BRUSH_SOFTNESS);
-	/** Alt, or the toggle: paint coverage back instead of taking it away. */
-	let restoring = $state(false);
+	/** The brush's Keep mode, shared by Erase and Motion: paints back what was taken
+	 * away. Alt flips it for one stroke. */
+	let keeping = $state(false);
+	/** Where the brush's ring sits over the preview, in its own pixels. */
+	let ring = $state<{ x: number; y: number; keep: boolean } | null>(null);
+	/** The mode the stroke in flight was pressed in. */
+	let strokeKeeps = false;
 	let canvasEl = $state<HTMLCanvasElement | undefined>(undefined);
 	let loadError = $state<string | null>(null);
 	/** True once the media is decoded and its first frame is on the canvas. */
@@ -736,7 +741,7 @@
 		const ctx = ensureMask();
 		if (!ctx || !maskCanvas || !raw) return;
 		stroke ??= createStroke((sx, sy, r) =>
-			maskDab(maskCtx ?? ctx, sx, sy, r, restoring, softness),
+			maskDab(maskCtx ?? ctx, sx, sy, r, strokeKeeps, softness),
 		);
 		// Back through the mask's own transform: a moved mask is painted where the brush appears.
 		const u = unmoved(x / raw.width, y / raw.height);
@@ -780,6 +785,10 @@
 		isImage ? IMAGE_STILL_SOFTNESS_MAX : STILL_SOFTNESS_MAX,
 	);
 	let still = $derived<StillCut>(edit.still ?? stillDefaults);
+	/** A tool that paints with the brush is up. */
+	let brushOn = $derived(
+		tool === "erase" || (tool === "motion" && !!still.plate),
+	);
 	type Plate = { px: Uint8ClampedArray<ArrayBuffer>; w: number; h: number };
 	/** The plate while the dialog is open, so a repair paints straight into it. */
 	let plate: Plate | null = null;
@@ -790,10 +799,6 @@
 	let plateUploaded = -1;
 	/** How far a plate being built has got, 0..1; null when none is. */
 	let building = $state<number | null>(null);
-	/** The repair brush's mode: Keep paints back subject the cut took. */
-	let keeping = $state(false);
-	/** Where the repair brush's ring sits over the preview, in its own pixels. */
-	let ring = $state<{ x: number; y: number; keep: boolean } | null>(null);
 	let buildError = $state<string | null>(null);
 	let buildAbort: AbortController | null = null;
 	/** Show the background the cut compares against, in place of the frame. */
@@ -1388,9 +1393,9 @@
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
 		gestureTime = currentTime;
 
+		strokeKeeps = keeping !== e.altKey;
 		if (tool === "motion") {
-			// Alt is the transient form of the Remove / Keep switch.
-			if (!still.plate || !startPlateStroke(keeping !== e.altKey)) {
+			if (!still.plate || !startPlateStroke(strokeKeeps)) {
 				dragRect = null;
 				return;
 			}
@@ -1417,14 +1422,10 @@
 			// Mid-morph the working canvas holds the shape being left, not the blend on screen.
 			bakeMorph();
 			painting = true;
-			// Alt is the transient form of the Restore toggle.
-			const held = restoring;
-			if (e.altKey) restoring = !restoring;
 			drag = { kind: "erase" };
 			stroke = null;
 			strokeTo(p.x, p.y);
 			paint();
-			if (e.altKey) restoring = held;
 			return;
 		}
 		const n = normAt(e, dragRect);
@@ -1441,15 +1442,17 @@
 	}
 
 	function onPreviewMove(e: PointerEvent) {
-		if (tool === "motion" && still.plate) {
+		if (brushOn) {
 			const rect = dragRect ?? canvasEl?.getBoundingClientRect();
-			ring = rect
-				? {
-						x: e.clientX - rect.left,
-						y: e.clientY - rect.top,
-						keep: keeping !== e.altKey,
-					}
-				: null;
+			// Shift on Erase moves the shape, and a stroke keeps the mode it started in.
+			const moving =
+				drag?.kind === "mask-move" ||
+				(!drag && e.shiftKey && tool === "erase" && !!edit.mask);
+			const keep = drag ? strokeKeeps : keeping !== e.altKey;
+			ring =
+				rect && !moving
+					? { x: e.clientX - rect.left, y: e.clientY - rect.top, keep }
+					: null;
 		}
 		if (!drag) {
 			// Nothing is being dragged, so the only job is to say what a press here would do.
@@ -1492,11 +1495,8 @@
 		if (drag.kind === "erase") {
 			const p = atEvent(e);
 			if (!p) return;
-			const held = restoring;
-			if (e.altKey) restoring = !restoring;
 			strokeTo(p.x, p.y);
 			schedulePaint();
-			if (e.altKey) restoring = held;
 			return;
 		}
 		const n = normAt(e);
@@ -1783,8 +1783,12 @@
 								onpointerleave={() => (ring = null)}
 								aria-label="Media preview"
 							></canvas>
-							{#if ring && tool === "motion" && fitted}
-								{@const d = brush * Math.max(fitted.w, fitted.h)}
+							{#if ring && brushOn && fitted}
+								<!-- A dab is sized in the erased shape's own space, so its Scale grows it. -->
+								{@const d =
+									brush *
+									Math.max(fitted.w, fitted.h) *
+									(tool === "erase" ? maskXform.scale : 1)}
 								<div
 									class="brush-ring"
 									class:keep={ring.keep}
@@ -2286,111 +2290,28 @@
 							</div>
 						</div>
 
-						<div
-							class="row stacked"
-							title={isImage
+						{@render brushControls({
+							disabled: !still.enabled,
+							title: isImage
 								? "Remove: what's under the brush counts as background and goes. Keep: what's under the brush is never cut. Hold Alt to switch while you paint."
-								: "Remove: what's under the brush on this frame counts as background, and goes from every frame. Keep: what's under the brush is never cut. Hold Alt to switch while you paint."}
-						>
-							<span class="row-label">Brush</span>
-							<div
-								class="bar-cluster reach-toggle"
-								role="group"
-								aria-label="Brush"
-							>
-								<button
-									class="tool-btn"
-									class:open={!keeping}
-									aria-pressed={!keeping}
-									disabled={!still.enabled}
-									onclick={() => (keeping = false)}
-								>
-									Remove
-								</button>
-								<button
-									class="tool-btn"
-									class:open={keeping}
-									aria-pressed={keeping}
-									disabled={!still.enabled}
-									onclick={() => (keeping = true)}
-								>
-									Keep
-								</button>
-							</div>
-							<p class="tool-note">
-								{keeping
-									? "Paint over parts of the subject that got cut. Nothing there is cut again."
-									: isImage
-										? "Paint over leftover background to take it out."
-										: "Paint over leftover background on a frame where it shows. It goes from every frame."}
-							</p>
-						</div>
-
-						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<div
-							class="row"
-							title="Size of the repair brush, as a share of the frame. Double-click to reset."
-							ondblclick={() => (brush = BRUSH_DEFAULT)}
-						>
-							<label for="mo-brush">Brush size</label>
-							<RangeSlider
-								id="mo-brush"
-								value={brush}
-								min={0.02}
-								max={0.5}
-								step={0.01}
-								oninput={(v) => (brush = v)}
-								display={percent}
-							/>
-							<span class="val">{Math.round(brush * 100)}%</span>
-						</div>
+								: "Remove: what's under the brush on this frame counts as background, and goes from every frame. Keep: what's under the brush is never cut. Hold Alt to switch while you paint.",
+							note: keeping
+								? "Paint over parts of the subject that got cut. Nothing there is cut again."
+								: isImage
+									? "Paint over leftover background to take it out."
+									: "Paint over leftover background on a frame where it shows. It goes from every frame.",
+							soft: false,
+						})}
 					{:else}
-						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<div
-							class="row"
-							title="Size of the erase brush, as a share of the frame. Double-click to reset."
-							ondblclick={() => (brush = BRUSH_DEFAULT)}
-						>
-							<label for="er-brush">Brush</label>
-							<RangeSlider
-								id="er-brush"
-								value={brush}
-								min={0.02}
-								max={0.5}
-								step={0.01}
-								oninput={(v) => (brush = v)}
-								display={percent}
-							/>
-							<span class="val">{Math.round(brush * 100)}%</span>
-						</div>
-
-						<!-- svelte-ignore a11y_no_static_element_interactions -->
-						<div
-							class="row"
-							title="How far the brush's edge fades. Double-click to reset."
-							ondblclick={() => (softness = DEFAULT_BRUSH_SOFTNESS)}
-						>
-							<label for="er-softness">Softness</label>
-							<RangeSlider
-								id="er-softness"
-								value={softness}
-								min={0}
-								max={1}
-								step={0.01}
-								oninput={(v) => (softness = v)}
-								display={percent}
-							/>
-							<span class="val">{Math.round(softness * 100)}%</span>
-						</div>
-
-						<div class="row">
-							<label for="er-restore">Paint back</label>
-							<Checkbox
-								id="er-restore"
-								checked={restoring}
-								onchange={(e) => (restoring = e.currentTarget.checked)}
-							/>
-						</div>
+						{@render brushControls({
+							disabled: false,
+							title:
+								"Remove: what's under the brush is erased. Keep: what's under the brush comes back. Hold Alt to switch while you paint.",
+							note: keeping
+								? "Paint over erased parts to bring them back."
+								: "Paint over what should go.",
+							soft: true,
+						})}
 
 						{#if edit.mask && animatable}
 							<!-- Position as sliders, not only Shift+drag on the preview: the drag is invisible. -->
@@ -2502,6 +2423,78 @@
 	</div>
 </div>
 
+{#snippet brushControls(b: {
+	disabled: boolean;
+	title: string;
+	note: string;
+	soft: boolean;
+})}
+	<div class="row stacked" title={b.title}>
+		<span class="row-label">Brush</span>
+		<div class="bar-cluster reach-toggle" role="group" aria-label="Brush">
+			<button
+				class="tool-btn"
+				class:open={!keeping}
+				aria-pressed={!keeping}
+				disabled={b.disabled}
+				onclick={() => (keeping = false)}
+			>
+				Remove
+			</button>
+			<button
+				class="tool-btn"
+				class:open={keeping}
+				aria-pressed={keeping}
+				disabled={b.disabled}
+				onclick={() => (keeping = true)}
+			>
+				Keep
+			</button>
+		</div>
+		<p class="tool-note">{b.note}</p>
+	</div>
+
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="row"
+		title="Size of the brush, as a share of the frame. Double-click to reset."
+		ondblclick={() => (brush = BRUSH_DEFAULT)}
+	>
+		<label for="brush-size">Brush size</label>
+		<RangeSlider
+			id="brush-size"
+			value={brush}
+			min={0.02}
+			max={0.5}
+			step={0.01}
+			oninput={(v) => (brush = v)}
+			display={percent}
+		/>
+		<span class="val">{Math.round(brush * 100)}%</span>
+	</div>
+
+	{#if b.soft}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="row"
+			title="How far the brush's edge fades. Double-click to reset."
+			ondblclick={() => (softness = DEFAULT_BRUSH_SOFTNESS)}
+		>
+			<label for="brush-softness">Softness</label>
+			<RangeSlider
+				id="brush-softness"
+				value={softness}
+				min={0}
+				max={1}
+				step={0.01}
+				oninput={(v) => (softness = v)}
+				display={percent}
+			/>
+			<span class="val">{Math.round(softness * 100)}%</span>
+		</div>
+	{/if}
+{/snippet}
+
 <style>
 	/* The crop overlay is positioned against this, not the preview box. */
 	.canvas-wrap {
@@ -2525,7 +2518,7 @@
 	}
 
 	.canvas-wrap canvas.tool-erase {
-		cursor: cell;
+		cursor: crosshair;
 	}
 
 	.canvas-wrap canvas.tool-key {
@@ -2536,7 +2529,7 @@
 		cursor: crosshair;
 	}
 
-	/* What a repair stroke will cover: red takes it out, green keeps it. */
+	/* What a brush stroke will cover: red takes it out, green keeps it. */
 	.brush-ring {
 		position: absolute;
 		border: 1.5px solid var(--rec);
