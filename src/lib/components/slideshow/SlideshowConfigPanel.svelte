@@ -4,6 +4,11 @@
 	import RangeSlider from "../ui/RangeSlider.svelte";
 	import { percent } from "../../value-field";
 	import type { BeatSubdivision, SlideshowConfig } from "../../slideshow/types";
+	import {
+		MOSH_STYLE_HINT,
+		MOSH_STYLES,
+		type MoshStyle,
+	} from "../../editor/mosh";
 
 	interface Props {
 		config: SlideshowConfig;
@@ -108,6 +113,23 @@
 			<option value="random">Random</option>
 			<option value="consistent">Consistent</option>
 			<option value="smooth">Smooth</option>
+		</select>
+	</div>
+
+	<div class="config-row" title={MOSH_STYLE_HINT}>
+		<label for="ss-style">Style</label>
+		<select
+			id="ss-style"
+			value={config.moshStyle}
+			onchange={(e) =>
+				set(
+					"moshStyle",
+					(e.currentTarget as HTMLSelectElement).value as MoshStyle,
+				)}
+		>
+			{#each MOSH_STYLES as style (style.id)}
+				<option value={style.id} title={style.title}>{style.label}</option>
+			{/each}
 		</select>
 	</div>
 

@@ -1,3 +1,5 @@
+import type { MoshStyle } from "../editor/mosh";
+
 export type SlideshowMoshMode = "random" | "consistent" | "smooth";
 
 /** The segment lane's id on the shared timeline, as a target for S. */
@@ -56,6 +58,9 @@ export interface SlideshowConfig {
 	/** Beats per image flash: 1 = every beat, 0.5 = half-beat, 2 = every 2 beats. */
 	subdivision: BeatSubdivision;
 	moshMode: SlideshowMoshMode;
+	/** Which effects a roll picks. Saves from before it was a setting keep their
+	 * mode's (see `savedMoshStyle`). */
+	moshStyle: MoshStyle;
 	moshMin: number;
 	moshMax: number;
 	/** Effects toggled per beat in smooth mode (1 = slow drift, 5 = fast churn). */
@@ -75,6 +80,7 @@ export const DEFAULT_SLIDESHOW_CONFIG: SlideshowConfig = {
 	beatOffset: 0,
 	subdivision: 1,
 	moshMode: "random",
+	moshStyle: "curated",
 	moshMin: 2,
 	moshMax: 5,
 	smoothSpeed: 1,
@@ -83,3 +89,12 @@ export const DEFAULT_SLIDESHOW_CONFIG: SlideshowConfig = {
 	segments: [],
 	text: { ...EMPTY_TEXT_TIMELINE },
 };
+
+/** Random mode rolled Curated and Smooth drifted Random before the style was theirs to pick. */
+export function savedMoshStyle(
+	style: unknown,
+	mode: SlideshowMoshMode,
+): MoshStyle {
+	if (style === "curated" || style === "random") return style;
+	return mode === "smooth" ? "random" : "curated";
+}

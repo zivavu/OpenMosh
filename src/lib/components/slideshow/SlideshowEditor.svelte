@@ -62,6 +62,7 @@
 	import {
 		BEAT_LANE_ID,
 		DEFAULT_SLIDESHOW_CONFIG,
+		savedMoshStyle,
 	} from "../../slideshow/types";
 	import {
 		probeSlideVideo,
@@ -810,10 +811,12 @@
 		// A reopened session carries its own config; the global key is the new-session default.
 		const restored = untrack(() => initialConfig);
 		if (restored) {
+			const moshMode = knownMoshMode(restored.moshMode);
 			return {
 				...DEFAULT_SLIDESHOW_CONFIG,
 				...restored,
-				moshMode: knownMoshMode(restored.moshMode),
+				moshMode,
+				moshStyle: savedMoshStyle(restored.moshStyle, moshMode),
 				text: normalizeTextTimeline(restored.text),
 			};
 		}
@@ -828,10 +831,12 @@
 				span: _span,
 				...settings
 			} = saved;
+			const moshMode = knownMoshMode(settings.moshMode);
 			return {
 				...DEFAULT_SLIDESHOW_CONFIG,
 				...settings,
-				moshMode: knownMoshMode(settings.moshMode),
+				moshMode,
+				moshStyle: savedMoshStyle(settings.moshStyle, moshMode),
 			};
 		}
 		return { ...DEFAULT_SLIDESHOW_CONFIG };
@@ -1719,6 +1724,7 @@
 		return {
 			moshMin: config.moshMin,
 			moshMax: config.moshMax,
+			moshStyle: config.moshStyle,
 			randomizeOrder: true,
 			moshAudioLink: config.moshAudioLink,
 			moshAudioLinkStrength: config.moshAudioLinkStrength,

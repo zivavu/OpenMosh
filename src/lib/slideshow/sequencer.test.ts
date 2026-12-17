@@ -5,9 +5,13 @@ import {
 	type EffectInstance,
 } from "../effects";
 import { withSeededRandom } from "../editor/sequence";
-import type { MoshOptions } from "../editor/mosh";
+import type { MoshOptions, MoshStyle } from "../editor/mosh";
 import { computeEffectsForBeat } from "./sequencer";
-import { DEFAULT_SLIDESHOW_CONFIG, type SlideshowConfig } from "./types";
+import {
+	DEFAULT_SLIDESHOW_CONFIG,
+	savedMoshStyle,
+	type SlideshowConfig,
+} from "./types";
 
 const OPTIONS: MoshOptions = {
 	moshMin: 3,
@@ -19,26 +23,44 @@ const OPTIONS: MoshOptions = {
 };
 
 describe("computeEffectsForBeat random mode", () => {
-	it("rolls curated, so effects a curated roll leaves out never turn on", () => {
-		const excluded = new Set(
-			EFFECT_DEFINITIONS.filter((d) => d.moshable === false).map((d) => d.id),
-		);
-		expect(excluded.size).toBeGreaterThan(0);
-
-		const base = loadInitialEffects();
+	const excluded = new Set(
+		EFFECT_DEFINITIONS.filter((d) => d.moshable === false).map((d) => d.id),
+	);
+	const base = loadInitialEffects();
+	/** Whether any of 200 rolls turned on an effect only Random picks. */
+	const picksExcluded = (moshStyle: MoshStyle) => {
 		for (let seed = 1; seed <= 200; seed++) {
 			const beat = withSeededRandom(seed, () =>
 				computeEffectsForBeat(
 					{ ...DEFAULT_SLIDESHOW_CONFIG, moshMode: "random" },
 					base,
 					{ effects: base },
-					OPTIONS,
+					{ ...OPTIONS, moshStyle },
 				),
 			);
-			for (const e of beat) {
-				if (e.enabled) expect(excluded.has(e.defId)).toBe(false);
-			}
+			if (beat.some((e) => e.enabled && excluded.has(e.defId))) return true;
 		}
+		return false;
+	};
+
+	it("rolls in the slideshow's style", () => {
+		expect(excluded.size).toBeGreaterThan(0);
+		expect(picksExcluded("curated")).toBe(false);
+		expect(picksExcluded("random")).toBe(true);
+	});
+});
+
+describe("savedMoshStyle", () => {
+	it("keeps a style that was picked", () => {
+		expect(savedMoshStyle("random", "random")).toBe("random");
+		expect(savedMoshStyle("curated", "smooth")).toBe("curated");
+	});
+
+	it("gives a save from before the setting the style its mode used", () => {
+		expect(savedMoshStyle(undefined, "random")).toBe("curated");
+		expect(savedMoshStyle(undefined, "consistent")).toBe("curated");
+		expect(savedMoshStyle(undefined, "smooth")).toBe("random");
+		expect(savedMoshStyle("bogus", "smooth")).toBe("random");
 	});
 });
 
