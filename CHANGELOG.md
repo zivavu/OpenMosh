@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.0.13](https://github.com/zivavu/OpenMosh/compare/v1.0.12...v1.0.13) (2026-12-17)
+
+Ctrl+V onto selected clips gives them the copied clip's effects, fades and volume, on any kind of lane and across kinds, and each clip keeps its own media, words or sound. Slideshows have a Style setting, Curated or Random, that every roll follows. Shift-click picks a range of clips even when it lands on a clip's edge. Exports can be cancelled from the first moment. A slideshow export retries a slide that fails to load, where before that slide stayed blank for the rest of the video. The upload screen recovers when the browser drops its graphics context, which used to show a shader error.
+
+Slideshows saved before this version keep the style their mosh mode used: Smooth opens on Random, Random and Consistent on Curated.
+
+
+### Added
+
+* Paste a clip's effects and fades onto clips on any lane ([9fd3ba8](https://github.com/zivavu/OpenMosh/commit/9fd3ba83ce112fba7efcfa7e44a3b6a77d4774d9))
+* Pick a Curated or Random style for slideshow moshes ([215367f](https://github.com/zivavu/OpenMosh/commit/215367f5dc3532f20a066269ff716c8b22d9279f))
+
+
+### Fixed
+
+* Cancel an export before it reaches 15% ([0002b50](https://github.com/zivavu/OpenMosh/commit/0002b50c03ed12eae7d6421b52bec063f4c530e3))
+* Recover from a lost WebGL context on the upload screen ([74eaf4f](https://github.com/zivavu/OpenMosh/commit/74eaf4f7bf3048e4d40dd0adc731f2a12d891826))
+* Retry slides that fail to load during a slideshow export ([b0725d3](https://github.com/zivavu/OpenMosh/commit/b0725d3b3a83234727836800363f92e95e4ab2c4))
+* Shift-click a clip's edge to extend the selection ([fcf44d7](https://github.com/zivavu/OpenMosh/commit/fcf44d7ee1fc963a8fe86db60f32e67881a851aa))
+
 ## [1.0.12](https://github.com/zivavu/OpenMosh/compare/v1.0.11...v1.0.12) (2026-12-16)
 
 Edit media's Motion tool works on images now, under the name Cutout. It guesses the background from the colors along the image's edges and cuts it away; where it guesses wrong, the same Remove and Keep brush fixes the spot. Generate takes any batch size you type, up to 256. Keys on beat shows only once the timeline has keys, and Escape closes Settings and Add a project. Startup downloads less, and the editor, slideshows, effects, generators and exports all do less work. Previews stay smooth in fullscreen, with layered fast slideshows, and with hundreds of slideshow images on fast cuts.
