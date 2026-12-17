@@ -1,3 +1,5 @@
+import { RowEdgeScroll, rowScrollerOf } from "./edge-scroll";
+
 /** One stacking order across every kind of layer, text and media alike. Each lane
  * carries a `z`; this merges the lists into the order the compositor and the UI
  * read. Kept apart because neither timeline can see the other. */
@@ -110,8 +112,9 @@ function layerRowIdAt(x: number, y: number): string | null {
 }
 
 /** A grip drag that restacks a layer row. Live reorder: the row under the pointer
- * trades places with the held one as it passes. One undo entry for the gesture,
- * however many rows it crosses. */
+ * trades places with the held one as it passes. Held at or past the top or bottom of
+ * a lane list that scrolls, the list scrolls and the row keeps moving with it. One
+ * undo entry for the gesture, however many rows it crosses. */
 export function startLayerRowDrag(
 	e: PointerEvent,
 	laneId: string,
@@ -127,13 +130,26 @@ export function startLayerRowDrag(
 	opts.setDragging(laneId);
 	const handle = e.currentTarget as HTMLElement;
 	handle.setPointerCapture(e.pointerId);
-	const onMove = (ev: PointerEvent) => {
-		const overId = layerRowIdAt(ev.clientX, ev.clientY);
+	const scroller = rowScrollerOf(handle);
+	const edgeScroll = new RowEdgeScroll();
+	const reorderAt = (x: number, y: number) => {
+		// Past the list's edge, the row at that edge: the one the scroll brings in.
+		const r = scroller?.getBoundingClientRect();
+		const overId = r
+			? layerRowIdAt(x, Math.min(Math.max(y, r.top + 1), r.bottom - 1))
+			: layerRowIdAt(x, y);
 		if (!overId || overId === laneId) return;
 		const to = opts.order().findIndex((l) => l.id === overId);
 		if (to !== -1) opts.reorder(laneId, to, `layer-drag-${laneId}`);
 	};
+	const onMove = (ev: PointerEvent) => {
+		reorderAt(ev.clientX, ev.clientY);
+		edgeScroll.update(scroller, ev.clientY, () =>
+			reorderAt(ev.clientX, ev.clientY),
+		);
+	};
 	const onUp = (ev: PointerEvent) => {
+		edgeScroll.stop();
 		opts.setDragging(null);
 		handle.releasePointerCapture?.(ev.pointerId);
 		window.removeEventListener("pointermove", onMove);
