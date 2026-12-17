@@ -146,6 +146,8 @@ interface OverlayTexture {
 	/** True when `tex` is borrowed from `stillTextureCache` rather than owned by the lane. */
 	cached?: boolean;
 	cacheKey?: string;
+	/** The share of the texture the last draw kept after the source's crop. */
+	crop?: { w: number; h: number };
 }
 
 interface StillCacheEntry {
@@ -1481,7 +1483,13 @@ export class GlRenderer {
 		const drawn = this.mediaLayerTextures.has(key) ? key : altLayerKey(key);
 		const entry = this.mediaLayerTextures.get(drawn);
 		if (!entry || entry.w <= 0 || this.imgW <= 0) return null;
-		const box = this.sideBox(drawn, style, entry.w, entry.h);
+		// The box as drawn: a cropped source is fitted at its cropped size.
+		const box = this.sideBox(
+			drawn,
+			style,
+			entry.w * (entry.crop?.w ?? 1),
+			entry.h * (entry.crop?.h ?? 1),
+		);
 		return {
 			x: box.cx * this.imgW - box.drawW / 2,
 			y: box.cy * this.imgH - box.drawH / 2,
@@ -3718,6 +3726,7 @@ export class GlRenderer {
 		const edit = stored
 			? sampleSourceEdit(stored, this.editTime(side.sourceId, side.sourceTime))
 			: undefined;
+		entry.crop = edit?.crop;
 		const cropW = entry.w * (edit?.crop?.w ?? 1);
 		const cropH = entry.h * (edit?.crop?.h ?? 1);
 		const box = this.sideBox(side.key, style, cropW, cropH);

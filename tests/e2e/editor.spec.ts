@@ -167,3 +167,28 @@ test("dragging a side handle past the far side mirrors the layer", async ({
 		})
 		.toBeGreaterThan(before + 80);
 });
+
+test("a cropped layer's box is the size of its crop", async ({ page }) => {
+	await openEditor(page, { sources: [["red.png", RED]] });
+	await waitForRender(page);
+	await selectClip(page, 0);
+	const full = (await page.locator(".layer-outline").boundingBox())!;
+
+	const railEdit = page.locator(".rail-edit").first();
+	await railEdit.hover({ force: true });
+	await railEdit.click({ force: true });
+	const dialog = page.getByRole("dialog", { name: "Edit media" });
+	await dialog.getByRole("button", { name: "Crop", exact: true }).click();
+	await dialog.getByLabel("Width").fill("0.5");
+	await dialog.getByRole("button", { name: "Done" }).click();
+	await expect(dialog).toBeHidden();
+
+	await expect
+		.poll(async () => {
+			const box = (await page.locator(".layer-outline").boundingBox())!;
+			return Math.round((box.width / full.width) * 100);
+		})
+		.toBe(50);
+	const box = (await page.locator(".layer-outline").boundingBox())!;
+	expect(Math.round(box.height)).toBe(Math.round(full.height));
+});
