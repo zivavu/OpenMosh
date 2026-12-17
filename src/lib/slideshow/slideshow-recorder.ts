@@ -11,6 +11,7 @@ import { preloadCaptionFonts } from "../caption";
 import { createTextChainSource, preloadTextTimelineFonts } from "../text";
 import { SlideshowFrameDriver, slideIndexAtTime } from "./frame-driver";
 import { cloneEffects } from "./sequencer";
+import { withRetries } from "./load-retry";
 import { decodeFittedOffThread } from "./slide-bitmap";
 import type { SlideshowConfig, SlideshowSlide } from "./types";
 import { SlideVideoSampler } from "./video-sampler";
@@ -89,9 +90,10 @@ export async function executeSlideshowRecording(
 	let notifiedUnreadable = false;
 	let disposed = false;
 
-	const noteUnreadable = (id: string) => {
+	const noteUnreadable = (id: string, err?: unknown) => {
 		if (failedIds.has(id)) return;
 		failedIds.add(id);
+		console.warn(`Slide ${id} couldn't be read for the export:`, err);
 		if (!notifiedUnreadable) {
 			notifiedUnreadable = true;
 			ctx.onNotice?.(
@@ -132,9 +134,13 @@ export async function executeSlideshowRecording(
 		if (failedIds.has(slide.id)) return Promise.resolve(null);
 		const pending = imageJobs.get(slide.id);
 		if (pending) return pending;
-		const job = fetch(slide.objectUrl)
-			.then((r) => r.blob())
-			.then((blob) => decodeFittedOffThread(blob, decodeCap))
+		// The URL is read on each try: a generated slide's can be replaced meanwhile.
+		const read = async () => {
+			const res = await fetch(slide.objectUrl);
+			if (!res.ok) throw new Error(`HTTP ${res.status}`);
+			return decodeFittedOffThread(await res.blob(), decodeCap);
+		};
+		const job = withRetries(read, signal)
 			.then((bmp) => {
 				if (disposed) {
 					bmp.close();
@@ -144,8 +150,8 @@ export async function executeSlideshowRecording(
 				evictImages(slide.id);
 				return bmp;
 			})
-			.catch(() => {
-				if (!disposed) noteUnreadable(slide.id);
+			.catch((err) => {
+				if (!disposed && !signal.aborted) noteUnreadable(slide.id, err);
 				return null;
 			})
 			.finally(() => imageJobs.delete(slide.id));
@@ -164,7 +170,7 @@ export async function executeSlideshowRecording(
 		if (failedIds.has(slide.id)) return Promise.resolve(null);
 		const pending = samplerJobs.get(slide.id);
 		if (pending) return pending;
-		const job = SlideVideoSampler.create(slide.file)
+		const job = withRetries(() => SlideVideoSampler.create(slide.file), signal)
 			.then((sampler) => {
 				if (!sampler || disposed) {
 					sampler?.dispose();
@@ -175,8 +181,8 @@ export async function executeSlideshowRecording(
 				evictSamplers(slide.id);
 				return sampler;
 			})
-			.catch(() => {
-				if (!disposed) noteUnreadable(slide.id);
+			.catch((err) => {
+				if (!disposed && !signal.aborted) noteUnreadable(slide.id, err);
 				return null;
 			})
 			.finally(() => samplerJobs.delete(slide.id));
