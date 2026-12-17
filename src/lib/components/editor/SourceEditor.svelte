@@ -27,7 +27,7 @@
 		X,
 	} from "lucide-svelte";
 	import { untrack } from "svelte";
-	import { hexToVec3 } from "../../color";
+	import { hexToVec3, rgbToHex } from "../../color";
 	import { KEY_RANGE_MAX, KEY_SOFTNESS_MAX } from "../../color-key";
 	import { formatTime } from "../../audio/audio-utils";
 	import { createSnapshotHistory } from "../../timeline/snapshot-history.svelte";
@@ -98,6 +98,7 @@
 	import { SourceEditPreview } from "../../gl/source-edit-preview";
 	import { SlideVideoSampler } from "../../slideshow/video-sampler";
 	import ColorPicker from "../ui/ColorPicker.svelte";
+	import { probeSource } from "../../color-probe/probe.svelte";
 	import RangeSlider from "../ui/RangeSlider.svelte";
 	import { percent, percentOf, speedFactor } from "../../value-field";
 	import SourceKeyframes, { type KeyTrackView } from "./SourceKeyframes.svelte";
@@ -1299,6 +1300,17 @@
 		setPoint(index, patch, extend ? gesture : newGesture());
 	}
 
+	/** The source frame under a client point: what a key runs on, not the keyed picture. */
+	function probeFrame(x: number, y: number): string | null {
+		const r = canvasEl?.getBoundingClientRect();
+		if (!r || r.width <= 0 || r.height <= 0) return null;
+		const fx = (x - r.left) / r.width;
+		const fy = (y - r.top) / r.height;
+		if (fx < 0 || fx > 1 || fy < 0 || fy > 1) return null;
+		const c = preview?.sample(fx, fy);
+		return c ? rgbToHex({ r: c.r * 255, g: c.g * 255, b: c.b * 255 }) : null;
+	}
+
 	/** A moved point takes the colour where it landed, in the same undo step. */
 	function pickerMoved(index: number) {
 		const p = key.points[index];
@@ -1756,6 +1768,7 @@
 							class="canvas-wrap"
 							style:width={fitted ? `${fitted.w}px` : undefined}
 							style:height={fitted ? `${fitted.h}px` : undefined}
+							{@attach probeSource(probeFrame)}
 						>
 							<canvas
 								bind:this={canvasEl}

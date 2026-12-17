@@ -2,6 +2,8 @@
 	import { hasLaneKeys, laneStyleAt } from "../../media/lane-keys";
 	import { clipAt } from "../../timeline/clips";
 	import { Minimize } from "lucide-svelte";
+	import { probeSource } from "../../color-probe/probe.svelte";
+	import { sampleCanvas } from "../../color-probe/sample";
 	import type { LiveSpec } from "../../generators/live";
 	import type { Snippet } from "svelte";
 	import type { EffectInstance } from "../../effects";
@@ -913,6 +915,15 @@
 	});
 	let error: string | null = $state(null);
 
+	/** What's on screen under a client point, for the colour probe. */
+	function probePicture(x: number, y: number): string | null {
+		const shown =
+			previewArea?.querySelector<HTMLCanvasElement>(".preview-canvas");
+		return shown && canvasShown && !overlay && !error
+			? sampleCanvas(shown, x, y)
+			: null;
+	}
+
 	// Displayed preview size in device pixels; the renderer fits the output aspect into it.
 	let displayW = $state(0);
 	let displayH = $state(0);
@@ -1693,6 +1704,7 @@
 	onpointerup={endDrag}
 	onpointercancel={endDrag}
 	onpointerleave={() => !drag && !textDrag && hoverCursor && (hoverCursor = "")}
+	{@attach probeSource(probePicture)}
 >
 	{#if !warmCanvas}
 		<canvas
