@@ -47,7 +47,13 @@
 		videoSourceEnds,
 	} from "../../mix/plan";
 	import { TRANSITION_OPTIONS, transitionLength } from "../../media/transition";
-	import { latestCopy, markCopied } from "../../editor/copy-stamp";
+	import {
+		applyLook,
+		copyLooks,
+		lookOf,
+		pasteAction,
+		pasteLooks,
+	} from "../../editor/clip-look";
 	import type { Preset } from "../../effects";
 	import type { ChainMode } from "../../editor/sequence";
 	import { getTimelineStack } from "../../editor/timeline-stack.svelte";
@@ -63,7 +69,6 @@
 		newClipSourceId,
 		newClipSpan,
 		pasteMediaClips,
-		pasteMediaContentOnto,
 		setMediaClipSources,
 		splitMediaClipAt,
 		updateMediaLane,
@@ -769,28 +774,33 @@
 	let copiedIds = new Set<string>();
 	/** The copy stamp when the clipboard was last filled; a paste answers only if it
 	 * matches. */
-	let clipStamp = -1;
+	let clipStamp = 0;
 
 	function copySelection(): boolean {
-		if (selectedClipIds.length === 0) return false;
+		const stamp = copyLooks(timeline.lanes, selectedClipIds, lookOf.media);
+		if (!stamp) return false;
 		clipboard = copyMediaClips(timeline, selectedClipIds);
 		copiedIds = new Set(selectedClipIds);
-		if (clipboard.length === 0) return false;
-		clipStamp = markCopied();
+		clipStamp = stamp;
 		return true;
 	}
 
 	function pasteClipboard(): boolean {
-		if (clipboard.length === 0 || latestCopy() !== clipStamp) return false;
-		const ontoSelf =
-			selectedClipIds.length > 0 &&
-			selectedClipIds.every((id) => copiedIds.has(id));
-		if (selectedClipIds.length > 0 && !ontoSelf) {
+		const action = pasteAction(
+			selectedClipIds,
+			copiedIds,
+			clipStamp,
+			stack.hasSelection(),
+		);
+		if (action === "look") {
 			onBeforeEdit?.();
-			onChange(pasteMediaContentOnto(timeline, selectedClipIds, clipboard));
+			onChange({
+				...timeline,
+				lanes: pasteLooks(timeline.lanes, selectedClipIds, applyLook.media),
+			});
 			return true;
 		}
-		return pasteClips();
+		return action === "clips" && pasteClips();
 	}
 
 	/** Where the Ctrl ghost shows, so Ctrl+V lands like a Ctrl+click would. */

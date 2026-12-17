@@ -26,16 +26,20 @@
 		type FxLane,
 	} from "../../editor/fx-lanes";
 	import { intervalLabel, type ChainMode } from "../../editor/sequence";
-	import { applyChainTo, chainClipboard } from "../../editor/chain-clipboard";
+	import {
+		applyLook,
+		copyLooks,
+		lookOf,
+		pasteAction,
+		pasteLooks,
+	} from "../../editor/clip-look";
 	import {
 		copyFxClips,
 		pasteFxClips,
 		type FxClipboardEntry,
 	} from "../../editor/fx-clipboard";
-	import { latestCopy } from "../../editor/copy-stamp";
 	import { getTimelineStack } from "../../editor/timeline-stack.svelte";
 	import { ClipLaneController } from "../../timeline/clip-lane-controller.svelte";
-	import { pasteOntoClips } from "../../timeline/clip-clipboard";
 	import ChainClipBar from "../timeline/ChainClipBar.svelte";
 	import ClipBoundaries from "../timeline/ClipBoundaries.svelte";
 	import ClipLaneGutter from "../timeline/ClipLaneGutter.svelte";
@@ -300,43 +304,40 @@
 		return `${label} — ${active} effect${active === 1 ? "" : "s"}`;
 	}
 
-	// Two things a Ctrl+C here fills: the chain clipboard and the clip clipboard.
-
 	let clipClipboard = $state<FxClipboardEntry[]>([]);
 	/** The copy stamp when the clip clipboard was last filled. */
-	let clipClipStamp = -1;
+	let clipClipStamp = 0;
 	/** What the clip clipboard was copied from, plus every copy stamped from it since. */
 	let copiedIds = new Set<string>();
 
 	function copySelectedChains(): boolean {
-		const picked = new Set(selectedClipIds);
-		const clips = lanes
-			.flatMap((l) => l.clips)
-			.filter((c) => picked.has(c.id))
-			.sort((a, b) => a.start - b.start);
-		if (!chainClipboard.copy(clips)) return false;
+		const stamp = copyLooks(lanes, selectedClipIds, lookOf.fx);
+		if (!stamp) return false;
 		clipClipboard = copyFxClips(lanes, selectedClipIds);
-		clipClipStamp = chainClipboard.stamp;
-		copiedIds = picked;
+		clipClipStamp = stamp;
+		copiedIds = new Set(selectedClipIds);
 		return true;
 	}
 
 	/** Onto the selection when there is one; otherwise whole clips at the start marker. */
 	function paste(): boolean {
-		// Something copied on a lane that shares no chain is the newest: that lane pastes.
-		if (latestCopy() > chainClipboard.stamp) return false;
-		const ontoSelf =
-			selectedClipIds.length > 0 &&
-			selectedClipIds.every((id) => copiedIds.has(id));
-		if (selectedClipIds.length > 0 && !ontoSelf) return pasteChains();
-		return pasteClips();
+		const action = pasteAction(
+			selectedClipIds,
+			copiedIds,
+			clipClipStamp,
+			stack.hasSelection(),
+		);
+		if (action === "look") {
+			onBeforeEdit?.();
+			onChange(pasteLooks(lanes, selectedClipIds, applyLook.fx));
+			return true;
+		}
+		return action === "clips" && pasteClips();
 	}
 
 	/** Stamp the copied clips at the start marker, on the lane last clicked. */
 	function pasteClips(): boolean {
-		if (clipClipboard.length === 0 || latestCopy() !== clipClipStamp) {
-			return false;
-		}
+		if (clipClipboard.length === 0) return false;
 		const at = stack.pasteTarget();
 		const result = pasteFxClips(
 			lanes,
@@ -351,26 +352,6 @@
 		for (const id of result.clipIds) copiedIds.add(id);
 		selectedClipIds = result.clipIds;
 		selectedClipId = result.clipIds[result.clipIds.length - 1];
-		return true;
-	}
-
-	/** Paste onto every selected clip; a shorter copy repeats over them. */
-	function pasteChains(): boolean {
-		if (chainClipboard.clips.length === 0 || selectedClipIds.length === 0) {
-			return false;
-		}
-		onBeforeEdit?.();
-		onChange(
-			pasteOntoClips<FxClip, FxLane, number>(
-				lanes,
-				selectedClipIds,
-				chainClipboard.clips.map((_, i) => i),
-				(c, i) => {
-					const chain = chainClipboard.at(i);
-					return chain ? applyChainTo(c, chain) : c;
-				},
-			),
-		);
 		return true;
 	}
 </script>

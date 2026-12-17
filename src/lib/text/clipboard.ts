@@ -1,7 +1,6 @@
 /** Copy/paste for text clips. A clip is its span, its words, its chain and its
  * position (the rest of the style is the lane's): a whole-clip paste stamps them
- * down in the lane's own look, a paste onto a clip swaps words and chain but keeps
- * its span and position. The same two gestures the media and fx lanes answer to. */
+ * down in the lane's own look. */
 
 import {
 	applyChainTo,
@@ -9,11 +8,7 @@ import {
 	type CopiedChain,
 } from "../editor/chain-clipboard";
 import { cloneChainEffects } from "../editor/chain-clip";
-import {
-	copyClipBlock,
-	pasteClipBlock,
-	pasteOntoClips,
-} from "../timeline/clip-clipboard";
+import { copyClipBlock, pasteClipBlock } from "../timeline/clip-clipboard";
 import type { ClipBlockEntry } from "../timeline/clips";
 import type { FadeCurve } from "../timeline/fade-curve";
 import {
@@ -94,20 +89,4 @@ export function pasteTextClips(
 		timeline: lanes === timeline.lanes ? timeline : { ...timeline, lanes },
 		clipIds,
 	};
-}
-
-/** Put the copied words and chain into the selected clips, in time order; a
- * shorter copy repeats over them. Each target keeps its span, fade and lane. */
-export function pasteTextOnto(
-	timeline: TextTimeline,
-	clipIds: string[],
-	entries: TextClipboardEntry[],
-): TextTimeline {
-	const lanes = pasteOntoClips<TextClip, TextLane, TextClipboardEntry>(
-		timeline.lanes,
-		clipIds,
-		entries,
-		(c, e) => applyChainTo({ ...c, text: e.text }, chainOf(e)),
-	);
-	return lanes === timeline.lanes ? timeline : { ...timeline, lanes };
 }

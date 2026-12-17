@@ -102,6 +102,13 @@ export class TimelineStackState {
 		return () => this.#selectionSources.delete(laneId);
 	}
 
+	hasSelection(): boolean {
+		for (const source of this.#selectionSources.values()) {
+			if (source().length > 0) return true;
+		}
+		return false;
+	}
+
 	/** Frame the selected clips; with none, or with them framed already, the whole project. */
 	frameSelection(): void {
 		const duration = this.#getDuration();

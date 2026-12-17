@@ -2,7 +2,13 @@
 	import { onDestroy } from "svelte";
 	import { Activity, Metronome, Mic, Repeat } from "lucide-svelte";
 	import { getTimelineStack } from "../../editor/timeline-stack.svelte";
-	import { latestCopy, markCopied } from "../../editor/copy-stamp";
+	import {
+		applyLook,
+		copyLooks,
+		lookOf,
+		pasteAction,
+		pasteLooks,
+	} from "../../editor/clip-look";
 	import {
 		draggedTrackId,
 		endTrackDrag,
@@ -211,20 +217,38 @@
 	});
 
 	let clipboard: AudioClipboardEntry[] = [];
-	/** The copy stamp when the clipboard was last filled; a paste answers only if it matches. */
-	let clipStamp = -1;
+	/** What the clipboard was copied from, plus every copy stamped since. */
+	let copiedIds = new Set<string>();
+	/** The copy stamp when the clipboard was last filled. */
+	let clipStamp = 0;
 
 	function copySelection(): boolean {
+		const stamp = copyLooks(lanes, selectedClipIds, lookOf.audio);
+		if (!stamp) return false;
 		clipboard = copyAudioClips(lanes, selectedClipIds);
-		if (clipboard.length === 0) return false;
-		clipStamp = markCopied();
+		copiedIds = new Set(selectedClipIds);
+		clipStamp = stamp;
 		return true;
 	}
 
-	/** Stamp the copied clips under the pointer, or at the start marker on the lane
-	 * last clicked. */
+	/** Onto the selection when there is one; otherwise whole clips under the pointer,
+	 * or at the start marker on the lane last clicked. */
 	function pasteClipboard(): boolean {
-		if (clipboard.length === 0 || latestCopy() !== clipStamp) return false;
+		const action = pasteAction(
+			selectedClipIds,
+			copiedIds,
+			clipStamp,
+			stack.hasSelection(),
+		);
+		if (action === "look") {
+			onBeforeEdit?.();
+			onChange(pasteLooks(lanes, selectedClipIds, applyLook.audio));
+			return true;
+		}
+		return action === "clips" && pasteClips();
+	}
+
+	function pasteClips(): boolean {
 		const at = stack.pasteTarget();
 		const result = pasteAudioClips(
 			lanes,
@@ -236,6 +260,7 @@
 		if (result.clipIds.length === 0) return false;
 		onBeforeEdit?.();
 		onChange(result.lanes);
+		for (const id of result.clipIds) copiedIds.add(id);
 		selectedClipIds = result.clipIds;
 		selectedClipId = result.clipIds[result.clipIds.length - 1];
 		return true;
