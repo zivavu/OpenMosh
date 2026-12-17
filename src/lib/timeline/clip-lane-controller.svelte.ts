@@ -441,6 +441,8 @@ export class ClipLaneController<
 		if (this.#pasteClick(e, laneId)) return;
 		this.#clickOnUp = null;
 		const host = this.host;
+		// Shift picks clips, so an edge handle counts as the clip itself.
+		if (e.shiftKey) mode = "move";
 
 		// Selection gestures first, and none of them start a drag, since dragging from one
 		// would move clips the user was only trying to pick.

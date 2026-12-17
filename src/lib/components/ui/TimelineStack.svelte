@@ -243,11 +243,15 @@
 
 	// Ctrl-click splits or creates a clip, so the grab handles fall through while held.
 	let modifierHeld = $state(false);
+	// Shift-click extends the selection, so the trim handles step aside while held.
+	let shiftHeld = $state(false);
 	function trackModifier(e: KeyboardEvent) {
 		modifierHeld = e.ctrlKey || e.metaKey;
+		shiftHeld = e.shiftKey;
 	}
 	function releaseModifier() {
 		modifierHeld = false;
+		shiftHeld = false;
 	}
 
 	// Stopping puts the clock back where playback started.
@@ -393,6 +397,7 @@
 
 <div
 	class="tl-stack"
+	class:shift-held={shiftHeld}
 	use:stackRoot
 	style:max-height={height === null ? null : `min(${height}px, var(--tl-cap))`}
 >
@@ -782,6 +787,11 @@
 
 	:global(.tl-stack .clip-edge:hover) {
 		background: var(--clip-accent);
+	}
+
+	:global(.tl-stack.shift-held .clip-edge),
+	:global(.tl-stack.shift-held .clip-boundary:not(.editable)) {
+		pointer-events: none;
 	}
 
 	:global(.tl-stack .clip-boundary) {

@@ -283,23 +283,39 @@ describe("ClipLaneController keyboard", () => {
 	});
 });
 
-describe("ClipLaneController Esc mid-drag", () => {
-	const pointer = (x: number, buttons = 1) =>
-		({
-			button: 0,
-			buttons,
-			clientX: x,
-			clientY: 0,
-			pointerId: 1,
-			ctrlKey: false,
-			metaKey: false,
-			shiftKey: false,
-			altKey: false,
-			currentTarget: { setPointerCapture() {}, releasePointerCapture() {} },
-			stopPropagation() {},
-			preventDefault() {},
-		}) as unknown as PointerEvent;
+const pointer = (x: number, buttons = 1, shiftKey = false) =>
+	({
+		button: 0,
+		buttons,
+		clientX: x,
+		clientY: 0,
+		pointerId: 1,
+		ctrlKey: false,
+		metaKey: false,
+		shiftKey,
+		altKey: false,
+		currentTarget: { setPointerCapture() {}, releasePointerCapture() {} },
+		stopPropagation() {},
+		preventDefault() {},
+	}) as unknown as PointerEvent;
 
+describe("ClipLaneController shift-click", () => {
+	test("on an edge handle extends the selection, trimming nothing", () => {
+		const s = setup();
+		s.lanes.stack.laneIdsBetween = () => [s.ids.a, s.ids.b];
+		select(s, s.ids.a1);
+		s.lanes.onClipPointerDown(pointer(10, 1, true), s.ids.a, s.ids.a2, "end");
+		expect(s.lanes.drag).toBeNull();
+		s.lanes.onPointerUp(pointer(10, 0, true));
+		expect(s.host.selectedClipIds).toEqual([s.ids.a1, s.ids.a2]);
+		expect(spans(s, s.ids.a)).toEqual([
+			[0, 2],
+			[4, 6],
+		]);
+	});
+});
+
+describe("ClipLaneController Esc mid-drag", () => {
 	function dragWithUndo() {
 		const s = setup();
 		let undos = 0;
