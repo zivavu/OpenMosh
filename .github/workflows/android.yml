@@ -1,0 +1,32 @@
+name: Android
+
+# Not a required check, so the path filter can't leave a web PR waiting on it.
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+
+concurrency:
+  group: android-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Caches Gradle and checks the wrapper jar against Gradle's published checksums.
+      - uses: gradle/actions/setup-gradle@v6
+
+      - run: ./gradlew --console=plain :engine:testDebugUnitTest lintDebug :app:assembleDebug
