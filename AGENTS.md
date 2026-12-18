@@ -283,11 +283,15 @@ what Vercel serves. `main` itself only deploys as a Vercel preview.
   locally; installing with bun sets `core.hooksPath` to it. PRs are rebase-merged (squash is
   off), so every commit on a branch lands on `main` as-is and becomes its own changelog line.
 - Work goes on a batch branch, `batch/<slug>` (`batch/editor-polish`), from an up-to-date `main`:
-  one branch collects several tasks, one commit each. Keep adding to the batch branch until its
+  one branch collects several tasks. Keep adding to the batch branch until its
   PR is opened; after that, start the next batch from it (or from `main` once it has merged) and
   rebase onto `main` before that batch's PR.
-- Commit each completed task automatically once its checks pass rather than waiting to be asked;
-  follow-up tweaks amend or fixup that commit.
+- Commit step by step, not one big commit per task: each step (a model, the logic on it, the UI,
+  the wiring) is its own commit that builds and passes its tests alone. Only the step a user
+  would notice is `feat`/`fix`/`perf`; the steps under it are `refactor`, `build` and the like,
+  so a task still makes one changelog line.
+- Commit each completed step automatically once its checks pass rather than waiting to be asked;
+  follow-up tweaks amend or fixup the step they belong to.
 - A tweak to a change already committed on the branch is part of that commit: amend it, or fold it
   in with a fixup and an autosquash rebase. `main` should never see "fix the thing from before".
 - Stage files by name, never `git commit -a` or `git add .`, and check
