@@ -226,6 +226,13 @@ Outside CI a run reuses whatever already serves its port, so when my dev server 
 - Chrome never grants `navigator.storage.persist()` on `localhost`, and code can't fix that. Use
   `127.0.0.1`.
 
+## Android app
+
+- `android/` is a native app (Kotlin, Compose, GLES 3), Android only for now, with its own UI.
+  It shares the effect catalog with the web app and nothing else, through
+  `bun run export:android-fx`. Its own guide is `android/AGENTS.md`.
+- One repo on purpose: shared shaders, one place for stars and issues.
+
 ## Releases
 
 Releases are cut by [release-please](https://github.com/googleapis/release-please)
@@ -234,6 +241,12 @@ PR that bumps `version` in `package.json` and writes the new `CHANGELOG.md` sect
 messages merged since the last release. Merging that PR is the release: it tags
 `vX.Y.Z`, publishes the GitHub Release and moves the `production` branch to the tag, which is
 what Vercel serves. `main` itself only deploys as a Vercel preview.
+
+- The Android app releases on its own: a separate "release android" PR bumps
+  `android/version.txt`, writes `android/CHANGELOG.md` and tags `android-vX.Y.Z`. Commits that
+  only touch `android/` stay out of the web changelog, an Android release never moves
+  `production`, and Vercel skips builds where only `android/` changed
+  (`scripts/vercel-ignore.sh`). Uploading to Play is by hand for now.
 
 - Never bump the version or edit `CHANGELOG.md` by hand; tidy the release PR's changelog instead.
   release-please rebuilds its PR only when the notes change, so a tidy means: `git fetch origin`
