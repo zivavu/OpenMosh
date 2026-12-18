@@ -1,6 +1,7 @@
 package com.openmosh.engine
 
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,5 +20,44 @@ class EffectPackTest {
 			val keys = effect.params.map { it.key }.toSet()
 			for (b in effect.uniforms.orEmpty()) assertTrue("${effect.id}.${b.param}", b.param in keys)
 		}
+	}
+
+	@Test
+	fun resolvesDefaultsForEverySinglePassEffect() {
+		val runnable = pack.effects.filter { it.isSinglePass }
+		assertTrue(runnable.size > 40)
+		for (effect in runnable) Uniforms.resolve(effect, effect.defaults())
+	}
+
+	@Test
+	fun readsAChoiceThroughItsTable() {
+		val effect = pack.effects.first { e -> e.uniforms.orEmpty().any { it is Binding.Choice } }
+		val choice = effect.uniforms!!.filterIsInstance<Binding.Choice>().first()
+		val select = effect.params.first { it.key == choice.param } as Param.Select
+		val last = select.options.last().value
+		val set = Uniforms.resolve(effect, effect.defaults() + (choice.param to last))
+			.first { it.name == choice.uniform }
+		val want = choice.table.last()
+		when (set) {
+			is UniformValue.I1 -> assertEquals(want.toInt(), set.value)
+			is UniformValue.F1 -> assertEquals(want.toFloat(), set.value)
+			else -> error("a choice is never a vec3")
+		}
+	}
+
+	@Test
+	fun parsesColorsLikeTheWeb() {
+		assertEquals(Triple(1f, 128 / 255f, 0f), Uniforms.hexToVec3("#ff8000"))
+		assertEquals(Triple(1f, 1f, 0f), Uniforms.hexToVec3("#ff0"))
+		assertEquals(Triple(0f, 0f, 0f), Uniforms.hexToVec3("nope"))
+	}
+
+	@Test
+	fun clockRunsAtTheRateParam() {
+		val clock = EffectClock(Rate("speed", 2.0, restsAtZero = true))
+		clock.advance(0.5, mapOf("speed" to -2.0))
+		assertEquals(2.0, clock.time, 1e-9)
+		clock.advance(0.5, mapOf("speed" to 0.0))
+		assertEquals(0.0, clock.time, 1e-9)
 	}
 }
