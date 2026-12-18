@@ -1,6 +1,7 @@
 {
 	"$schema": "https://openapi.vercel.sh/vercel.json",
 	"trailingSlash": false,
+	"ignoreCommand": "sh scripts/vercel-ignore.sh",
 	"headers": [
 		{
 			"source": "/(.*)",
