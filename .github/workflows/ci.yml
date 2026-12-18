@@ -68,7 +68,7 @@ jobs:
       - id: playwright
         run: echo "version=$(bunx playwright --version | cut -d" " -f2)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
@@ -85,7 +85,7 @@ jobs:
           cat tests/e2e/ci-part-{1,2,3,4}.txt > "$RUNNER_TEMP/ci-parts.txt"
           bun run test:e2e --test-list-invert "$RUNNER_TEMP/ci-parts.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report-${{ matrix.part }}
