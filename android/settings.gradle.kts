@@ -15,3 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "openmosh-android"
+include(":engine")
