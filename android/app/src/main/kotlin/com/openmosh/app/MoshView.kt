@@ -99,7 +99,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 		private fun draw(pages: List<List<ChainLink>>, page: Int, offsetY: Int, dt: Double) {
 			val links = pages.getOrNull(page) ?: return
-			val chain = running.getOrPut(page) { RunningChain(links) }
+			// A changed count rolls the pages ahead again, so a page's chain can change.
+			val chain = running[page]?.takeIf { it.links === links } ?: RunningChain(links).also { running[page] = it }
 			chains.render(chain, source, sourceW, sourceH, viewW, viewH, offsetY, dt)
 		}
 
