@@ -16,8 +16,14 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Saves moshed frames to the device gallery or prepares a temporary PNG for Android's share sheet. */
+/** Saves moshed photos and MP4 clips to the device gallery or prepares share intents. */
 object ImageExporter {
+	fun newRecordingFile(context: Context): File {
+		val dir = File(context.cacheDir, "shared").apply { mkdirs() }
+		dir.listFiles()?.filter { it.name.endsWith(".mp4") }?.forEach { it.delete() }
+		return File(dir, "OpenMosh_${timestamp()}.mp4")
+	}
+
 	suspend fun saveToGallery(context: Context, bitmap: Bitmap): Uri? = withContext(Dispatchers.IO) {
 		val filename = "OpenMosh_${timestamp()}.png"
 		val resolver = context.contentResolver
@@ -47,9 +53,39 @@ object ImageExporter {
 		uri
 	}
 
+	suspend fun saveVideoToGallery(context: Context, file: File): Uri? = withContext(Dispatchers.IO) {
+		if (!file.exists() || file.length() == 0L) return@withContext null
+		val filename = "OpenMosh_${timestamp()}.mp4"
+		val resolver = context.contentResolver
+		val values = ContentValues().apply {
+			put(MediaStore.Video.Media.DISPLAY_NAME, filename)
+			put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+				put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/OpenMosh")
+				put(MediaStore.Video.Media.IS_PENDING, 1)
+			}
+		}
+		val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
+		val ok = runCatching {
+			resolver.openOutputStream(uri)?.use { out ->
+				file.inputStream().use { input -> input.copyTo(out) }
+			} != null
+		}.getOrDefault(false)
+		if (!ok) {
+			resolver.delete(uri, null, null)
+			return@withContext null
+		}
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			values.clear()
+			values.put(MediaStore.Video.Media.IS_PENDING, 0)
+			resolver.update(uri, values, null, null)
+		}
+		uri
+	}
+
 	suspend fun createShareIntent(context: Context, bitmap: Bitmap): Intent? = withContext(Dispatchers.IO) {
 		val dir = File(context.cacheDir, "shared").apply { mkdirs() }
-		dir.listFiles()?.forEach { it.delete() }
+		dir.listFiles()?.filter { it.name.endsWith(".png") }?.forEach { it.delete() }
 		val outFile = File(dir, "OpenMosh_${timestamp()}.png")
 		val ok = runCatching {
 			outFile.outputStream().use { out ->
@@ -60,6 +96,16 @@ object ImageExporter {
 		val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
 		Intent(Intent.ACTION_SEND).apply {
 			type = "image/png"
+			putExtra(Intent.EXTRA_STREAM, uri)
+			addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+		}
+	}
+
+	fun createVideoShareIntent(context: Context, file: File): Intent? {
+		if (!file.exists() || file.length() == 0L) return null
+		val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+		return Intent(Intent.ACTION_SEND).apply {
+			type = "video/mp4"
 			putExtra(Intent.EXTRA_STREAM, uri)
 			addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 		}
