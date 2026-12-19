@@ -86,24 +86,30 @@ fun FeedOverlay(
 						),
 				)
 
-				// Top bar: optional left action, centered Random | Presets tabs, optional right actions
-				Box(
-					Modifier
+				// Top bar: balanced 3-slot row so side icons never overlap the centered tabs
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					modifier = Modifier
 						.fillMaxWidth()
 						.align(Alignment.TopCenter)
 						.safeDrawingPadding()
-						.padding(horizontal = 16.dp, vertical = 10.dp),
+						.padding(horizontal = 14.dp, vertical = 10.dp),
 				) {
-					if (topLeftAction != null) {
-						Box(Modifier.align(Alignment.CenterStart)) { topLeftAction() }
+					Box(
+						contentAlignment = Alignment.CenterStart,
+						modifier = Modifier.weight(1f),
+					) {
+						if (topLeftAction != null) topLeftAction()
 					}
 					FeedTabSwitcher(
 						activeTab = activeTab,
 						onSelectTab = onSelectTab,
-						modifier = Modifier.align(Alignment.Center),
 					)
-					if (topRightAction != null) {
-						Box(Modifier.align(Alignment.CenterEnd)) { topRightAction() }
+					Box(
+						contentAlignment = Alignment.CenterEnd,
+						modifier = Modifier.weight(1f),
+					) {
+						if (topRightAction != null) topRightAction()
 					}
 				}
 
@@ -250,7 +256,7 @@ private fun FeedTabSwitcher(
 	modifier: Modifier = Modifier,
 ) {
 	Row(
-		horizontalArrangement = Arrangement.spacedBy(22.dp),
+		horizontalArrangement = Arrangement.spacedBy(18.dp),
 		verticalAlignment = Alignment.CenterVertically,
 		modifier = modifier,
 	) {
