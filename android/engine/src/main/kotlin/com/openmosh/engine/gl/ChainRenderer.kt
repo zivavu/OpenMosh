@@ -7,6 +7,7 @@ import com.openmosh.engine.AudioAnalyzer
 import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.AudioReactivity
 import com.openmosh.engine.AudioSnapshot
+import com.openmosh.engine.BeatState
 import com.openmosh.engine.Effect
 import com.openmosh.engine.EffectClock
 import com.openmosh.engine.EffectPack
@@ -179,6 +180,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		audio: AudioSnapshot? = null,
 		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
 		reactiveIntensity: Float = 0.8f,
+		beat: BeatState? = null,
 	) {
 		if (
 			runRange(
@@ -196,6 +198,7 @@ class ChainRenderer(private val pack: EffectPack) {
 				audio = audio,
 				reactiveMode = reactiveMode,
 				reactiveIntensity = reactiveIntensity,
+				beat = beat,
 			)
 		) {
 			return
@@ -237,6 +240,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		audio: AudioSnapshot? = null,
 		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
 		reactiveIntensity: Float = 0.8f,
+		beat: BeatState? = null,
 	): Bitmap {
 		val target = frame(outW, outH)
 		try {
@@ -250,6 +254,7 @@ class ChainRenderer(private val pack: EffectPack) {
 				audio = audio,
 				reactiveMode = reactiveMode,
 				reactiveIntensity = reactiveIntensity,
+				beat = beat,
 			)
 			val buf = ByteBuffer.allocateDirect(outW * outH * 4)
 			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fbo)
@@ -335,6 +340,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		audio: AudioSnapshot? = null,
 		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
 		reactiveIntensity: Float = 0.8f,
+		beat: BeatState? = null,
 	): Boolean {
 		var lastRunnable = -1
 		for (i in fromIndex until toIndex) {
@@ -368,7 +374,7 @@ class ChainRenderer(private val pack: EffectPack) {
 			val link = chain.links[i]
 			val prog = programs[link.effect.id] ?: continue
 			val clock = chain.clocks[i]
-			clock.advance(dt, link.values)
+			clock.advance(dt, link.values, beat)
 			val last = i == lastRunnable
 			if (last) {
 				bindOffscreen(intoFbo, passW, passH)
