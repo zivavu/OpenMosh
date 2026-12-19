@@ -6,21 +6,26 @@ import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import com.openmosh.engine.EffectPack
-import com.openmosh.engine.QuickRoll
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
 import com.openmosh.engine.gl.RunningChain
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.random.Random
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
-/** Draws the source through a rolled chain, every frame. */
-class MoshView(
-	context: Context,
-	private val pack: EffectPack,
-	private val onChain: (List<ChainLink>) -> Unit,
-) : GLSurfaceView(context) {
-	private val renderer = Renderer()
+/**
+ * Draws the feed: the source through each page's chain, every frame. [position] is the
+ * scroll in pages (2.25 is a quarter of the way from page 2 to page 3).
+ */
+class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
+	@Volatile
+	var pages: List<List<ChainLink>> = emptyList()
+
+	@Volatile
+	var position = 0f
+
+	private val renderer = Renderer(pack)
 
 	init {
 		setEGLContextClientVersion(3)
@@ -28,14 +33,11 @@ class MoshView(
 		renderMode = RENDERMODE_CONTINUOUSLY
 	}
 
-	fun roll() = queueEvent { renderer.roll() }
-
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
 
-	private inner class Renderer : GLSurfaceView.Renderer {
+	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
-		private var chain: RunningChain? = null
-		private val random = Random(System.nanoTime())
+		private val running = HashMap<Int, RunningChain>()
 		private var bitmap: Bitmap = TestCard.draw(720, 1280)
 		private var stale = true
 		private var source = 0
@@ -50,7 +52,6 @@ class MoshView(
 			// A new context lost every texture, so upload the picture again.
 			source = 0
 			stale = true
-			if (chain == null) roll()
 		}
 
 		override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -66,14 +67,23 @@ class MoshView(
 			val now = System.nanoTime()
 			val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1e9).coerceAtMost(0.1)
 			lastNanos = now
+
+			val pages = pages
+			val at = position.coerceAtLeast(0f)
+			val top = floor(at).toInt()
+			val offset = ((at - top) * viewH).roundToInt()
 			chains.clearScreen()
-			chain?.let { chains.render(it, source, sourceW, sourceH, viewW, viewH, offsetY = 0, dt) }
+			draw(pages, top, -offset, dt)
+			if (offset > 0) draw(pages, top + 1, viewH - offset, dt)
+			// Compile what's coming next now, so the swipe to it doesn't stall.
+			pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
+			running.keys.retainAll(top - 1..top + 2)
 		}
 
-		fun roll() {
-			val links = QuickRoll.roll(pack, random).filter { chains.warm(it.effect) }
-			chain = RunningChain(links)
-			post { onChain(links) }
+		private fun draw(pages: List<List<ChainLink>>, page: Int, offsetY: Int, dt: Double) {
+			val links = pages.getOrNull(page) ?: return
+			val chain = running.getOrPut(page) { RunningChain(links) }
+			chains.render(chain, source, sourceW, sourceH, viewW, viewH, offsetY, dt)
 		}
 
 		fun setSource(picked: Bitmap) {
