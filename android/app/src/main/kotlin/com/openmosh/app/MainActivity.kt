@@ -57,6 +57,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.Preset
@@ -71,12 +72,15 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 	private lateinit var view: MoshView
 	private lateinit var cameraFeed: CameraFeed
+	private lateinit var audioController: AudioSourceController
 
 	private var cameraEnabled by mutableStateOf(false)
 	private var cameraFrontFacing by mutableStateOf(false)
 	private var isRecording by mutableStateOf(false)
+	private var audioState by mutableStateOf<AudioSourceState>(AudioSourceState.Off)
 	private var toastMessage by mutableStateOf<String?>(null)
 	private var resumed = false
+	private var previewSuppressesAudio = false
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -87,6 +91,9 @@ class MainActivity : ComponentActivity() {
 		val pack = EffectPack.parse(assets.open("effects.json").bufferedReader().use { it.readText() })
 		view = MoshView(this, pack)
 		cameraFeed = CameraFeed(this)
+		audioController = AudioSourceController(this)
+		audioController.onStateChanged = { next -> runOnUiThread { audioState = next } }
+		view.audioController = audioController
 		view.onCameraSurfaceReady = { st ->
 			if (cameraEnabled && resumed) startCameraOn(st)
 		}
@@ -96,6 +103,22 @@ class MainActivity : ComponentActivity() {
 
 		setContent {
 			val scope = rememberCoroutineScope()
+			var loadingAudioTrack by remember { mutableStateOf(false) }
+
+			fun loadAudioTrack(uri: Uri, fromVideo: Boolean) {
+				if (loadingAudioTrack) return
+				loadingAudioTrack = true
+				scope.launch {
+					val result = audioController.loadTrack(uri, fromVideo)
+					loadingAudioTrack = false
+					result.onSuccess { track ->
+						toastMessage = "Loaded \"${track.title}\""
+					}.onFailure { err ->
+						toastMessage = err.message ?: "Could not load audio"
+					}
+				}
+			}
+
 			val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
 				if (uri != null) {
 					TestCard.load(contentResolver, uri)?.let { bmp ->
@@ -103,6 +126,12 @@ class MainActivity : ComponentActivity() {
 						view.setSource(bmp)
 					}
 				}
+			}
+			val pickVideoAudio = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+				if (uri != null) loadAudioTrack(uri, fromVideo = true)
+			}
+			val pickAudioFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+				if (uri != null) loadAudioTrack(uri, fromVideo = false)
 			}
 			val requestCameraPermission = rememberLauncherForActivityResult(
 				ActivityResultContracts.RequestPermission(),
@@ -113,6 +142,17 @@ class MainActivity : ComponentActivity() {
 					toastMessage = "Camera permission is needed for live input"
 				}
 			}
+			val requestMicPermission = rememberLauncherForActivityResult(
+				ActivityResultContracts.RequestPermission(),
+			) { granted ->
+				if (granted) {
+					if (!audioController.startMic()) {
+						toastMessage = "Could not start microphone"
+					}
+				} else {
+					toastMessage = "Microphone permission is needed for live audio"
+				}
+			}
 
 			var activeTab by remember { mutableStateOf(FeedTab.RANDOM) }
 			var captureMode by remember { mutableStateOf(CaptureMode.PHOTO) }
@@ -121,6 +161,9 @@ class MainActivity : ComponentActivity() {
 			var tweakingAt by remember { mutableStateOf<Int?>(null) }
 			var showingTweak by remember { mutableStateOf(false) }
 			var showingLibrary by remember { mutableStateOf(false) }
+			var showingAudio by remember { mutableStateOf(false) }
+			var audioReactiveMode by remember { mutableStateOf(AudioReactiveMode.AUTO) }
+			var audioReactiveIntensity by remember { mutableFloatStateOf(0.8f) }
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var bookmarkBurst by remember { mutableStateOf(false) }
@@ -210,6 +253,19 @@ class MainActivity : ComponentActivity() {
 
 			LaunchedEffect(peekingOriginal) {
 				view.showOriginal = peekingOriginal
+			}
+
+			LaunchedEffect(audioReactiveMode) {
+				view.audioReactiveMode = audioReactiveMode
+			}
+
+			LaunchedEffect(audioReactiveIntensity) {
+				view.audioReactiveIntensity = audioReactiveIntensity
+			}
+
+			LaunchedEffect(capturedMedia != null) {
+				previewSuppressesAudio = capturedMedia != null
+				syncAudioSuppression()
 			}
 
 			fun stopAndPreviewVideo() {
@@ -361,8 +417,9 @@ class MainActivity : ComponentActivity() {
 					CaptureMode.VIDEO -> {
 						captureBusy = true
 						val outFile = ImageExporter.newRecordingFile(this@MainActivity)
+						val audioConfig = audioController.activeRecordConfig()
 						scope.launch {
-							val started = view.startRecording(outFile)
+							val started = view.startRecording(outFile, audioConfig)
 							captureBusy = false
 							if (started) {
 								isRecording = true
@@ -433,6 +490,30 @@ class MainActivity : ComponentActivity() {
 				} else {
 					requestCameraPermission.launch(Manifest.permission.CAMERA)
 				}
+			}
+
+			fun toggleMic() {
+				if (audioState is AudioSourceState.Mic) {
+					audioController.stop()
+				} else if (
+					ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+					PackageManager.PERMISSION_GRANTED
+				) {
+					if (!audioController.startMic()) {
+						toastMessage = "Could not start microphone"
+					}
+				} else {
+					requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+				}
+			}
+
+			fun addAudioBarsToActive() {
+				val current = activeItem ?: return
+				if (current.links.any { it.effect.isAudioBars }) return
+				val effect = pack.effect("audio-bars") ?: return
+				updateActiveChain(current.links + ChainLink(effect, effect.defaults()))
+				showingAudio = false
+				toastMessage = "Added Audio Bars"
 			}
 
 			val savedBadgeCount = savedPresets.size + StarterPresets.ALL.count { it.id in likedStarterIds }
@@ -570,6 +651,22 @@ class MainActivity : ComponentActivity() {
 									onClick = { flipCamera() },
 								)
 							}
+							val audioActive = audioState != AudioSourceState.Off
+							RailAction(
+								icon = when (audioState) {
+									AudioSourceState.Mic -> MoshIcons.Mic
+									is AudioSourceState.Track -> MoshIcons.Music
+									AudioSourceState.Off -> MoshIcons.AudioBars
+								},
+								label = when (audioState) {
+									AudioSourceState.Mic -> "Mic"
+									is AudioSourceState.Track -> "Sound"
+									AudioSourceState.Off -> "Audio"
+								},
+								tint = if (audioActive) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
+								activeBorder = if (audioActive) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+								onClick = { showingAudio = true },
+							)
 							RailAction(
 								icon = if (activeSaved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
 								label = if (activeSaved) "Saved" else "Save",
@@ -656,6 +753,33 @@ class MainActivity : ComponentActivity() {
 						)
 					}
 
+					if (showingAudio) {
+						AudioSheet(
+							sourceState = audioState,
+							loadingTrack = loadingAudioTrack,
+							reactiveMode = audioReactiveMode,
+							reactiveIntensity = audioReactiveIntensity,
+							hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,
+							readLevels = { view.latestAudioLevels },
+							onToggleMic = ::toggleMic,
+							onPickVideoAudio = {
+								pickVideoAudio.launch(
+									PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+								)
+							},
+							onPickAudioFile = {
+								pickAudioFile.launch(arrayOf("audio/*"))
+							},
+							onTogglePlayPause = { audioController.togglePlayPause() },
+							onRestartTrack = { audioController.restartTrack() },
+							onStopAudio = { audioController.stop() },
+							onReactiveModeChange = { audioReactiveMode = it },
+							onReactiveIntensityChange = { audioReactiveIntensity = it },
+							onAddAudioBars = ::addAudioBarsToActive,
+							onDismiss = { showingAudio = false },
+						)
+					}
+
 					val media = capturedMedia
 					if (media != null) {
 						CapturePreview(
@@ -725,9 +849,14 @@ class MainActivity : ComponentActivity() {
 		}
 	}
 
+	private fun syncAudioSuppression() {
+		audioController.setSuppressed(!resumed || previewSuppressesAudio)
+	}
+
 	override fun onResume() {
 		super.onResume()
 		resumed = true
+		syncAudioSuppression()
 		view.onResume()
 		val st = view.cameraSurfaceTexture
 		if (cameraEnabled && st != null) startCameraOn(st)
@@ -735,6 +864,7 @@ class MainActivity : ComponentActivity() {
 
 	override fun onPause() {
 		resumed = false
+		syncAudioSuppression()
 		if (isRecording) {
 			isRecording = false
 			view.queueEvent { view.stopRecordingNow() }
@@ -742,6 +872,11 @@ class MainActivity : ComponentActivity() {
 		cameraFeed.stop()
 		view.onPause()
 		super.onPause()
+	}
+
+	override fun onDestroy() {
+		audioController.release()
+		super.onDestroy()
 	}
 }
 
