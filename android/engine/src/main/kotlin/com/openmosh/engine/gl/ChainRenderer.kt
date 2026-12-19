@@ -16,6 +16,9 @@ data class ChainLink(val effect: Effect, val values: Map<String, Any>)
 /** A small read-back of a chain's output, RGBA rows. */
 class Sample(val rgba: ByteArray, val width: Int, val height: Int)
 
+/** A texture holding a chain's output at the size it shows on screen. */
+class Frame internal constructor(val fbo: Int, val texture: Int, val width: Int, val height: Int)
+
 /** A chain with the clocks it runs on, kept for as long as it stays on screen. */
 class RunningChain(val links: List<ChainLink>) {
 	val clocks = links.map { EffectClock(it.effect.rate) }
@@ -23,7 +26,8 @@ class RunningChain(val links: List<ChainLink>) {
 
 /**
  * Runs chains of single-pass effects over a source texture, ping-ponging through two
- * framebuffers at the source's size, and draws each chain's last pass to the screen.
+ * framebuffers at the source's size, with each chain's last pass landing in a [Frame]
+ * at its on-screen size; [present] puts a frame on screen.
  * Textures keep the web's orientation: row 0 is the picture's top, so the screen draw
  * flips (u_flipY = -1) and every framebuffer draw doesn't.
  * Call everything on the GL thread.
@@ -33,6 +37,7 @@ class ChainRenderer(private val pack: EffectPack) {
 	private val broken = HashSet<String>()
 	private val locations = HashMap<Int, HashMap<String, Int>>()
 	private var quad = 0
+	private var copy = 0
 	private var fbos = IntArray(0)
 	private var targets = IntArray(0)
 	private var targetW = 0
@@ -55,6 +60,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		sampleW = 0
 		sampleH = 0
 		quad = Gl.quad()
+		copy = Gl.program(pack.vertex, COPY_FRAGMENT)
 	}
 
 	/** Compiles the effect's program if it isn't yet. False, logged once, if it doesn't compile. */
@@ -74,19 +80,43 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 	}
 
-	/** Draws the chain fitted to the view, [offsetY] pixels down from its place. */
-	fun render(
-		chain: RunningChain,
-		source: Int,
-		sourceW: Int,
-		sourceH: Int,
-		viewW: Int,
-		viewH: Int,
-		offsetY: Int,
-		dt: Double,
-	) = run(chain, source, sourceW, sourceH, dt, lastFlipY = -1f) {
+	fun frame(width: Int, height: Int): Frame {
+		val texture = Gl.texture(width, height)
+		return Frame(Gl.framebuffer(texture), texture, width, height)
+	}
+
+	fun release(frame: Frame) {
+		GLES30.glDeleteFramebuffers(1, intArrayOf(frame.fbo), 0)
+		GLES30.glDeleteTextures(1, intArrayOf(frame.texture), 0)
+	}
+
+	/** Runs the chain [dt] seconds on into [into]; with no effect that runs, the source as it is. */
+	fun render(chain: RunningChain, source: Int, sourceW: Int, sourceH: Int, dt: Double, into: Frame) {
+		val bindLast = {
+			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, into.fbo)
+			GLES30.glViewport(0, 0, into.width, into.height)
+		}
+		if (run(chain, source, sourceW, sourceH, dt, lastFlipY = 1f, bindLast)) return
+		bindLast()
+		blit(source, flipY = 1f)
+	}
+
+	/** Puts [frame] in the middle of the view, [offsetY] pixels down from there. GL's y runs up. */
+	fun present(frame: Frame, viewW: Int, viewH: Int, offsetY: Int) {
 		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-		fitViewport(sourceW, sourceH, viewW, viewH, offsetY)
+		GLES30.glViewport((viewW - frame.width) / 2, (viewH - frame.height) / 2 - offsetY, frame.width, frame.height)
+		blit(frame.texture, flipY = -1f)
+	}
+
+	private fun blit(texture: Int, flipY: Float) {
+		GLES30.glBindVertexArray(quad)
+		GLES30.glUseProgram(copy)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
+		Gl.clampAndFilter(linear = false)
+		GLES30.glUniform1i(loc(copy, "u_texture"), 0)
+		GLES30.glUniform1f(loc(copy, "u_flipY"), flipY)
+		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
 	}
 
 	/**
@@ -201,14 +231,22 @@ class ChainRenderer(private val pack: EffectPack) {
 		targetW = w
 		targetH = h
 	}
+}
 
-	/** Letterbox the picture into the view at its own aspect. GL's y runs up, the offset's down. */
-	private fun fitViewport(srcW: Int, srcH: Int, viewW: Int, viewH: Int, offsetY: Int) {
-		val scale = minOf(viewW.toFloat() / srcW, viewH.toFloat() / srcH)
-		val w = (srcW * scale).toInt()
-		val h = (srcH * scale).toInt()
-		GLES30.glViewport((viewW - w) / 2, (viewH - h) / 2 - offsetY, w, h)
-	}
+/** The picture's size letterboxed into the view at its own aspect. */
+fun fitSize(srcW: Int, srcH: Int, viewW: Int, viewH: Int): Pair<Int, Int> {
+	val scale = minOf(viewW.toFloat() / srcW, viewH.toFloat() / srcH)
+	return maxOf(1, (srcW * scale).toInt()) to maxOf(1, (srcH * scale).toInt())
 }
 
 private const val TAG = "ChainRenderer"
+
+private const val COPY_FRAGMENT = """#version 300 es
+precision highp float;
+uniform sampler2D u_texture;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  outColor = texture(u_texture, v_uv);
+}
+"""

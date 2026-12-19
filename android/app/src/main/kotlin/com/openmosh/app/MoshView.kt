@@ -10,7 +10,9 @@ import com.openmosh.engine.EffectPack
 import com.openmosh.engine.FrameCheck
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
+import com.openmosh.engine.gl.Frame
 import com.openmosh.engine.gl.RunningChain
+import com.openmosh.engine.gl.fitSize
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -56,7 +58,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
-		private val running = HashMap<Int, RunningChain>()
+		private val shown = HashMap<Int, Page>()
+		private var frameCount = 0L
 		private var bitmap: Bitmap = TestCard.draw(720, 1280)
 		private var stale = true
 		private var source = 0
@@ -71,6 +74,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			// A new context lost every texture, so upload the picture again.
 			source = 0
 			stale = true
+			for (page in shown.values) page.frame = null
 		}
 
 		override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -97,11 +101,37 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				checks.poll()?.let { (links, done) -> done(judge(links)) }
 				pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
 			}
+			val (fitW, fitH) = fitSize(sourceW, sourceH, viewW, viewH)
+			val onScreen = if (settled) listOf(top to 0) else listOf(top to -offset, top + 1 to viewH - offset)
+			// Mid-swipe the two pages take turns running their chains, so the scroll
+			// keeps the display's full rate while each mosh animates at half of it.
+			val turn = (frameCount++ % onScreen.size).toInt()
+			for ((i, placed) in onScreen.withIndex()) {
+				val page = page(pages, placed.first) ?: continue
+				page.behind += dt
+				val frame = page.frame?.takeIf { it.width == fitW && it.height == fitH }
+				if (frame != null && i != turn && !page.redraw) continue
+				val into = frame ?: chains.frame(fitW, fitH).also { fresh ->
+					page.frame?.let(chains::release)
+					page.frame = fresh
+				}
+				chains.render(page.chain, source, sourceW, sourceH, page.behind, into)
+				page.behind = 0.0
+				page.redraw = false
+			}
 			chains.clearScreen()
-			draw(pages, top, -offset, dt)
-			if (!settled) draw(pages, top + 1, viewH - offset, dt)
-			running.keys.retainAll(top - 1..top + 2)
+			for ((index, offsetY) in onScreen) shown[index]?.frame?.let { chains.present(it, viewW, viewH, offsetY) }
+			val keep = top - 1..top + 2
+			shown.entries.removeAll { (index, page) ->
+				(index !in keep).also { gone -> if (gone) page.frame?.let(chains::release) }
+			}
 			stats?.frame(now, moving = !settled)
+		}
+
+		private fun page(pages: List<List<ChainLink>>, index: Int): Page? {
+			val links = pages.getOrNull(index) ?: return null
+			shown[index]?.let { if (it.chain.links === links) return it else it.frame?.let(chains::release) }
+			return Page(RunningChain(links)).also { shown[index] = it }
 		}
 
 		private fun judge(links: List<ChainLink>): Boolean {
@@ -110,16 +140,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			return FrameCheck.looksDead(sample.rgba, sample.width, sample.height)
 		}
 
-		private fun draw(pages: List<List<ChainLink>>, page: Int, offsetY: Int, dt: Double) {
-			val links = pages.getOrNull(page) ?: return
-			// A changed count rolls the pages ahead again, so a page's chain can change.
-			val chain = running[page]?.takeIf { it.links === links } ?: RunningChain(links).also { running[page] = it }
-			chains.render(chain, source, sourceW, sourceH, viewW, viewH, offsetY, dt)
-		}
-
 		fun setSource(picked: Bitmap) {
 			bitmap = picked
 			stale = true
+			for (page in shown.values) page.redraw = true
 		}
 
 		private fun upload(bitmap: Bitmap) {
@@ -134,4 +158,11 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			sourceH = bitmap.height
 		}
 	}
+}
+
+/** A page on or near the screen: its chain, its last output, and how far its clocks are behind. */
+private class Page(val chain: RunningChain) {
+	var frame: Frame? = null
+	var behind = 0.0
+	var redraw = true
 }
