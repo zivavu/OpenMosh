@@ -1,0 +1,228 @@
+package com.openmosh.app
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
+
+/** Lightweight minimalist icons drawn on a 24x24 grid so the APK stays small. */
+object MoshIcons {
+	val Bookmark: ImageVector by lazy {
+		icon("Bookmark") {
+			stroke {
+				moveTo(6f, 4f)
+				lineTo(18f, 4f)
+				lineTo(18f, 20f)
+				lineTo(12f, 15.8f)
+				lineTo(6f, 20f)
+				close()
+			}
+		}
+	}
+
+	val BookmarkFilled: ImageVector by lazy {
+		icon("BookmarkFilled") {
+			fill {
+				moveTo(6f, 4f)
+				lineTo(18f, 4f)
+				lineTo(18f, 20f)
+				lineTo(12f, 15.8f)
+				lineTo(6f, 20f)
+				close()
+			}
+		}
+	}
+
+	val Sliders: ImageVector by lazy {
+		icon("Sliders") {
+			stroke {
+				moveTo(4f, 6f); lineTo(20f, 6f)
+				moveTo(4f, 12f); lineTo(20f, 12f)
+				moveTo(4f, 18f); lineTo(20f, 18f)
+			}
+			fill {
+				circle(9f, 6f, 2.1f)
+				circle(15f, 12f, 2.1f)
+				circle(10f, 18f, 2.1f)
+			}
+		}
+	}
+
+	val Download: ImageVector by lazy {
+		icon("Download") {
+			stroke {
+				moveTo(12f, 4f); lineTo(12f, 15f)
+				moveTo(7.5f, 10.5f); lineTo(12f, 15f); lineTo(16.5f, 10.5f)
+				moveTo(5f, 19f); lineTo(19f, 19f)
+			}
+		}
+	}
+
+	val Share: ImageVector by lazy {
+		icon("Share") {
+			stroke {
+				moveTo(12f, 15f); lineTo(12f, 4f)
+				moveTo(7.5f, 8.5f); lineTo(12f, 4f); lineTo(16.5f, 8.5f)
+				moveTo(5f, 14f); lineTo(5f, 19f); lineTo(19f, 19f); lineTo(19f, 14f)
+			}
+		}
+	}
+
+	val Photo: ImageVector by lazy {
+		icon("Photo") {
+			stroke {
+				moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 19f); lineTo(4f, 19f); close()
+				moveTo(4f, 15.5f); lineTo(9.2f, 10.8f); lineTo(13.5f, 14.8f); lineTo(16.2f, 12.2f); lineTo(20f, 16f)
+			}
+			fill { circle(15.5f, 9f, 1.3f) }
+		}
+	}
+
+	val Camera: ImageVector by lazy {
+		icon("Camera") {
+			stroke {
+				moveTo(3.5f, 8f); lineTo(7.5f, 8f); lineTo(9.2f, 5.5f); lineTo(14.8f, 5.5f)
+				lineTo(16.5f, 8f); lineTo(20.5f, 8f); lineTo(20.5f, 18.5f); lineTo(3.5f, 18.5f); close()
+			}
+			stroke { circle(12f, 13f, 3.2f) }
+		}
+	}
+
+	val FlipCamera: ImageVector by lazy {
+		icon("FlipCamera") {
+			stroke {
+				moveTo(5f, 10f)
+				arcTo(7f, 7f, 0f, isMoreThanHalf = false, isPositiveArc = true, 17.5f, 7.5f)
+				moveTo(17.5f, 4.5f); lineTo(17.5f, 7.8f); lineTo(14.2f, 7.8f)
+				moveTo(19f, 14f)
+				arcTo(7f, 7f, 0f, isMoreThanHalf = false, isPositiveArc = true, 6.5f, 16.5f)
+				moveTo(6.5f, 19.5f); lineTo(6.5f, 16.2f); lineTo(9.8f, 16.2f)
+			}
+		}
+	}
+
+	val Layers: ImageVector by lazy {
+		icon("Layers") {
+			stroke {
+				moveTo(12f, 4f); lineTo(20f, 8.5f); lineTo(12f, 13f); lineTo(4f, 8.5f); close()
+				moveTo(4f, 12.5f); lineTo(12f, 17f); lineTo(20f, 12.5f)
+				moveTo(4f, 16.5f); lineTo(12f, 21f); lineTo(20f, 16.5f)
+			}
+		}
+	}
+
+	val Dice: ImageVector by lazy {
+		icon("Dice") {
+			stroke {
+				moveTo(4.5f, 4.5f); lineTo(19.5f, 4.5f); lineTo(19.5f, 19.5f); lineTo(4.5f, 19.5f); close()
+			}
+			fill {
+				circle(8.5f, 8.5f, 1.25f)
+				circle(15.5f, 8.5f, 1.25f)
+				circle(12f, 12f, 1.25f)
+				circle(8.5f, 15.5f, 1.25f)
+				circle(15.5f, 15.5f, 1.25f)
+			}
+		}
+	}
+
+	val Plus: ImageVector by lazy {
+		icon("Plus") {
+			stroke {
+				moveTo(12f, 5f); lineTo(12f, 19f)
+				moveTo(5f, 12f); lineTo(19f, 12f)
+			}
+		}
+	}
+
+	val Trash: ImageVector by lazy {
+		icon("Trash") {
+			stroke {
+				moveTo(5f, 7f); lineTo(19f, 7f)
+				moveTo(9f, 7f); lineTo(9.5f, 4.5f); lineTo(14.5f, 4.5f); lineTo(15f, 7f)
+				moveTo(7f, 7f); lineTo(8f, 19.5f); lineTo(16f, 19.5f); lineTo(17f, 7f)
+				moveTo(10.5f, 10.5f); lineTo(10.5f, 16f)
+				moveTo(13.5f, 10.5f); lineTo(13.5f, 16f)
+			}
+		}
+	}
+
+	val Close: ImageVector by lazy {
+		icon("Close") {
+			stroke {
+				moveTo(6f, 6f); lineTo(18f, 18f)
+				moveTo(18f, 6f); lineTo(6f, 18f)
+			}
+		}
+	}
+
+	val Check: ImageVector by lazy {
+		icon("Check") {
+			stroke {
+				moveTo(5f, 12.5f); lineTo(9.8f, 17.2f); lineTo(19f, 7f)
+			}
+		}
+	}
+
+	val Eye: ImageVector by lazy {
+		icon("Eye") {
+			stroke {
+				moveTo(2.5f, 12f)
+				quadTo(12f, 4.5f, 21.5f, 12f)
+				quadTo(12f, 19.5f, 2.5f, 12f)
+				close()
+			}
+			stroke { circle(12f, 12f, 2.8f) }
+		}
+	}
+
+	val ChevronDown: ImageVector by lazy {
+		icon("ChevronDown") {
+			stroke {
+				moveTo(6.5f, 9.5f); lineTo(12f, 15f); lineTo(17.5f, 9.5f)
+			}
+		}
+	}
+
+	val ChevronUp: ImageVector by lazy {
+		icon("ChevronUp") {
+			stroke {
+				moveTo(6.5f, 14.5f); lineTo(12f, 9f); lineTo(17.5f, 14.5f)
+			}
+		}
+	}
+
+	private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
+		ImageVector.Builder(
+			name = name,
+			defaultWidth = 24.dp,
+			defaultHeight = 24.dp,
+			viewportWidth = 24f,
+			viewportHeight = 24f,
+		).apply(block).build()
+
+	private fun ImageVector.Builder.stroke(width: Float = 1.9f, block: PathBuilder.() -> Unit) {
+		path(
+			stroke = SolidColor(Color.White),
+			strokeLineWidth = width,
+			strokeLineCap = StrokeCap.Round,
+			strokeLineJoin = StrokeJoin.Round,
+			pathBuilder = block,
+		)
+	}
+
+	private fun ImageVector.Builder.fill(block: PathBuilder.() -> Unit) {
+		path(fill = SolidColor(Color.White), pathBuilder = block)
+	}
+
+	private fun PathBuilder.circle(cx: Float, cy: Float, r: Float) {
+		moveTo(cx - r, cy)
+		arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = false, cx + r, cy)
+		arcTo(r, r, 0f, isMoreThanHalf = true, isPositiveArc = false, cx - r, cy)
+		close()
+	}
+}
