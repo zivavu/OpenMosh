@@ -1,0 +1,83 @@
+package com.openmosh.engine
+
+import java.io.File
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PresetTest {
+	private val pack = EffectPack.parse(File("src/main/assets/effects.json").readText())
+
+	@Test
+	fun starterPresetsResolveEveryEffectInRange() {
+		assertTrue(StarterPresets.ALL.size >= 10)
+		val ids = StarterPresets.ALL.map { it.id }
+		assertEquals(ids.distinct().size, ids.size)
+		for (preset in StarterPresets.ALL) {
+			val chain = preset.toChain(pack)
+			assertEquals(preset.name, preset.effects.size, chain.size)
+			for (link in chain) {
+				assertTrue("${preset.name}:${link.effect.id}", link.effect.isSinglePass)
+				Uniforms.resolve(link.effect, link.values)
+				for (p in link.effect.params.filterIsInstance<Param.Range>()) {
+					val v = link.values.getValue(p.key) as Double
+					assertTrue("${preset.name}:${link.effect.id}.${p.key}=$v", v in p.min..p.max)
+				}
+			}
+		}
+	}
+
+	@Test
+	fun roundTripsChainThroughJson() {
+		val preset = StarterPresets.ALL.first()
+		val chain = preset.toChain(pack)
+		val encoded = PresetJson.encode(Preset.fromChain("u-1", "My Look", chain, "@me"))
+		val decoded = PresetJson.decode(encoded)
+		assertEquals("u-1", decoded.id)
+		assertEquals("My Look", decoded.name)
+		assertEquals("@me", decoded.author)
+		assertEquals(chain, decoded.toChain(pack))
+	}
+
+	@Test
+	fun clampsRangesAndSkipsUnknownOrDisabledEffects() {
+		val preset = Preset(
+			id = "edge",
+			name = "Edge",
+			effects = listOf(
+				PresetEffect("nope", mapOf("x" to JsonPrimitive(1.0))),
+				PresetEffect("scanlines", mapOf("count" to JsonPrimitive(9999.0), "amount" to JsonPrimitive(-5.0))),
+				PresetEffect("bleach", mapOf("amount" to JsonPrimitive(0.5)), enabled = false),
+			),
+		)
+		val chain = preset.toChain(pack)
+		assertEquals(1, chain.size)
+		val scanlines = chain.first()
+		assertEquals("scanlines", scanlines.effect.id)
+		assertEquals(500.0, scanlines.values["count"])
+		assertEquals(0.0, scanlines.values["amount"])
+	}
+
+	@Test
+	fun fallsBackToDefaultsForInvalidSelectOrColor() {
+		val preset = Preset(
+			id = "fallback",
+			name = "Fallback",
+			effects = listOf(
+				PresetEffect(
+					"duotone",
+					mapOf("shadowColor" to JsonPrimitive("bad"), "intensity" to JsonPrimitive(0.5)),
+				),
+				PresetEffect(
+					"thermal",
+					mapOf("palette" to JsonPrimitive("not-a-palette")),
+				),
+			),
+		)
+		val chain = preset.toChain(pack)
+		assertEquals(2, chain.size)
+		assertEquals("#00194d", chain[0].values["shadowColor"])
+		assertEquals("thermal", chain[1].values["palette"])
+	}
+}
