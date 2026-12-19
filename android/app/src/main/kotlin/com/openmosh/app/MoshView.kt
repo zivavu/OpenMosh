@@ -5,11 +5,11 @@ import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
-import android.util.Log
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.QuickRoll
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
+import com.openmosh.engine.gl.RunningChain
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.random.Random
@@ -33,7 +33,8 @@ class MoshView(
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
 
 	private inner class Renderer : GLSurfaceView.Renderer {
-		private val chain = ChainRenderer(pack)
+		private val chains = ChainRenderer(pack)
+		private var chain: RunningChain? = null
 		private val random = Random(System.nanoTime())
 		private var bitmap: Bitmap = TestCard.draw(720, 1280)
 		private var stale = true
@@ -45,11 +46,11 @@ class MoshView(
 		private var lastNanos = 0L
 
 		override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-			chain.onSurfaceCreated()
+			chains.onSurfaceCreated()
 			// A new context lost every texture, so upload the picture again.
 			source = 0
 			stale = true
-			if (chain.chain.isEmpty()) roll()
+			if (chain == null) roll()
 		}
 
 		override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -65,16 +66,13 @@ class MoshView(
 			val now = System.nanoTime()
 			val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1e9).coerceAtMost(0.1)
 			lastNanos = now
-			chain.render(source, sourceW, sourceH, viewW, viewH, dt)
+			chains.clearScreen()
+			chain?.let { chains.render(it, source, sourceW, sourceH, viewW, viewH, offsetY = 0, dt) }
 		}
 
 		fun roll() {
-			val links = QuickRoll.roll(pack, random).filter { link ->
-				runCatching { chain.warm(link.effect) }
-					.onFailure { Log.e(TAG, "${link.effect.id} didn't compile", it) }
-					.isSuccess
-			}
-			chain.chain = links
+			val links = QuickRoll.roll(pack, random).filter { chains.warm(it.effect) }
+			chain = RunningChain(links)
 			post { onChain(links) }
 		}
 
@@ -94,9 +92,5 @@ class MoshView(
 			sourceW = bitmap.width
 			sourceH = bitmap.height
 		}
-	}
-
-	private companion object {
-		const val TAG = "MoshView"
 	}
 }
