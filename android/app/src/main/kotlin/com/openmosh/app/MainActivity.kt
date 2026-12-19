@@ -73,6 +73,7 @@ class MainActivity : ComponentActivity() {
 	private lateinit var view: MoshView
 	private lateinit var cameraFeed: CameraFeed
 	private lateinit var audioController: AudioSourceController
+	private lateinit var feedSettings: FeedSettings
 
 	private var cameraEnabled by mutableStateOf(false)
 	private var cameraFrontFacing by mutableStateOf(false)
@@ -97,9 +98,17 @@ class MainActivity : ComponentActivity() {
 		view.onCameraSurfaceReady = { st ->
 			if (cameraEnabled && resumed) startCameraOn(st)
 		}
-		val settings = FeedSettings(this)
+		val settings = FeedSettings(this).also { feedSettings = it }
 		val store = PresetStore(this)
 		val canFlipCamera = cameraFeed.hasCamera(frontFacing = false) && cameraFeed.hasCamera(frontFacing = true)
+		cameraFrontFacing = settings.cameraFrontFacing
+		if (settings.cameraEnabled) {
+			if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+				enableCamera()
+			} else {
+				settings.cameraEnabled = false
+			}
+		}
 
 		setContent {
 			val scope = rememberCoroutineScope()
@@ -800,19 +809,22 @@ class MainActivity : ComponentActivity() {
 
 	private fun enableCamera() {
 		cameraEnabled = true
+		feedSettings.cameraEnabled = true
 		view.setCameraActive(true)
 		val st = view.cameraSurfaceTexture
 		if (st != null && resumed) startCameraOn(st)
 	}
 
-	private fun disableCamera() {
+	private fun disableCamera(persist: Boolean = true) {
 		cameraEnabled = false
+		if (persist) feedSettings.cameraEnabled = false
 		cameraFeed.stop()
 		view.setCameraActive(false)
 	}
 
 	private fun flipCamera() {
 		cameraFrontFacing = !cameraFrontFacing
+		feedSettings.cameraFrontFacing = cameraFrontFacing
 		val st = view.cameraSurfaceTexture
 		if (cameraEnabled && st != null && resumed) startCameraOn(st)
 	}
@@ -827,7 +839,7 @@ class MainActivity : ComponentActivity() {
 			},
 			onError = { msg ->
 				runOnUiThread {
-					disableCamera()
+					disableCamera(persist = false)
 					toastMessage = msg
 				}
 			},
