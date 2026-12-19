@@ -206,6 +206,81 @@ object MoshIcons {
 		}
 	}
 
+	val AudioBars: ImageVector by lazy {
+		icon("AudioBars") {
+			stroke {
+				moveTo(5f, 15f); lineTo(5f, 19f)
+				moveTo(9.5f, 8f); lineTo(9.5f, 19f)
+				moveTo(14.5f, 5f); lineTo(14.5f, 19f)
+				moveTo(19f, 11f); lineTo(19f, 19f)
+			}
+		}
+	}
+
+	val Mic: ImageVector by lazy {
+		icon("Mic") {
+			stroke {
+				moveTo(9f, 6.5f)
+				arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, 15f, 6.5f)
+				lineTo(15f, 11.5f)
+				arcTo(3f, 3f, 0f, isMoreThanHalf = false, isPositiveArc = true, 9f, 11.5f)
+				close()
+				moveTo(6f, 11.5f)
+				arcTo(6f, 6f, 0f, isMoreThanHalf = false, isPositiveArc = false, 18f, 11.5f)
+				moveTo(12f, 17.5f); lineTo(12f, 20.5f)
+				moveTo(9f, 20.5f); lineTo(15f, 20.5f)
+			}
+		}
+	}
+
+	val Music: ImageVector by lazy {
+		icon("Music") {
+			stroke {
+				moveTo(9f, 17f); lineTo(9f, 6.5f); lineTo(19f, 4.5f); lineTo(19f, 15f)
+			}
+			stroke { circle(6.8f, 17.2f, 2.2f) }
+			stroke { circle(16.8f, 15.2f, 2.2f) }
+		}
+	}
+
+	val VideoClip: ImageVector by lazy {
+		icon("VideoClip") {
+			stroke {
+				moveTo(4f, 6f); lineTo(20f, 6f); lineTo(20f, 18f); lineTo(4f, 18f); close()
+			}
+			fill {
+				moveTo(10.2f, 9.2f); lineTo(15.6f, 12f); lineTo(10.2f, 14.8f); close()
+			}
+		}
+	}
+
+	val Play: ImageVector by lazy {
+		icon("Play") {
+			fill {
+				moveTo(7.5f, 5.5f); lineTo(18.5f, 12f); lineTo(7.5f, 18.5f); close()
+			}
+		}
+	}
+
+	val Pause: ImageVector by lazy {
+		icon("Pause") {
+			stroke(width = 2.4f) {
+				moveTo(8.5f, 6f); lineTo(8.5f, 18f)
+				moveTo(15.5f, 6f); lineTo(15.5f, 18f)
+			}
+		}
+	}
+
+	val Replay: ImageVector by lazy {
+		icon("Replay") {
+			stroke {
+				moveTo(6f, 11.5f)
+				arcTo(6.5f, 6.5f, 0f, isMoreThanHalf = true, isPositiveArc = false, 8.2f, 6.8f)
+				moveTo(6f, 5f); lineTo(6f, 9.2f); lineTo(10.2f, 9.2f)
+			}
+		}
+	}
+
 	private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
 		ImageVector.Builder(
 			name = name,
