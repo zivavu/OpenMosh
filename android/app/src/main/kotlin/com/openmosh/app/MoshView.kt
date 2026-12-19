@@ -77,17 +77,19 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1e9).coerceAtMost(0.1)
 			lastNanos = now
 
-			checks.poll()?.let { (links, done) -> done(judge(links)) }
-
 			val pages = pages
 			val at = position.coerceAtLeast(0f)
 			val top = floor(at).toInt()
 			val offset = ((at - top) * viewH).roundToInt()
+			val settled = offset == 0
+			// Compiling and reading back stall the GPU, so they wait out a swipe.
+			if (settled) {
+				checks.poll()?.let { (links, done) -> done(judge(links)) }
+				pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
+			}
 			chains.clearScreen()
 			draw(pages, top, -offset, dt)
-			if (offset > 0) draw(pages, top + 1, viewH - offset, dt)
-			// Compile what's coming next now, so the swipe to it doesn't stall.
-			pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
+			if (!settled) draw(pages, top + 1, viewH - offset, dt)
 			running.keys.retainAll(top - 1..top + 2)
 		}
 
