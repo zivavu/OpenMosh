@@ -8,11 +8,11 @@ import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.FrameCheck
+import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
 import com.openmosh.engine.gl.Frame
 import com.openmosh.engine.gl.RunningChain
-import com.openmosh.engine.gl.fitSize
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
@@ -41,6 +41,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	init {
 		setEGLContextClientVersion(3)
+		setEGLConfigChooser(8, 8, 8, 0, 0, 0)
 		setRenderer(renderer)
 		renderMode = RENDERMODE_CONTINUOUSLY
 	}
@@ -101,7 +102,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				checks.poll()?.let { (links, done) -> done(judge(links)) }
 				pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
 			}
-			val (fitW, fitH) = fitSize(sourceW, sourceH, viewW, viewH)
+			val (fitW, fitH) = RenderSizing.fitSize(sourceW, sourceH, viewW, viewH)
+			val (workW, workH) = RenderSizing.workSize(sourceW, sourceH, viewW, viewH)
 			val onScreen = if (settled) listOf(top to 0) else listOf(top to -offset, top + 1 to viewH - offset)
 			// Mid-swipe the two pages take turns running their chains, so the scroll
 			// keeps the display's full rate while each mosh animates at half of it.
@@ -109,9 +111,9 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			for ((i, placed) in onScreen.withIndex()) {
 				val page = page(pages, placed.first) ?: continue
 				page.behind += dt
-				val frame = page.frame?.takeIf { it.width == fitW && it.height == fitH }
+				val frame = page.frame?.takeIf { it.width == workW && it.height == workH }
 				if (frame != null && i != turn && !page.redraw) continue
-				val into = frame ?: chains.frame(fitW, fitH).also { fresh ->
+				val into = frame ?: chains.frame(workW, workH).also { fresh ->
 					page.frame?.let(chains::release)
 					page.frame = fresh
 				}
@@ -120,7 +122,9 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				page.redraw = false
 			}
 			chains.clearScreen()
-			for ((index, offsetY) in onScreen) shown[index]?.frame?.let { chains.present(it, viewW, viewH, offsetY) }
+			for ((index, offsetY) in onScreen) {
+				shown[index]?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, offsetY) }
+			}
 			val keep = top - 1..top + 2
 			shown.entries.removeAll { (index, page) ->
 				(index !in keep).also { gone -> if (gone) page.frame?.let(chains::release) }
