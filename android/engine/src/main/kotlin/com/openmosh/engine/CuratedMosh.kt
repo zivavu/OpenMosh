@@ -28,6 +28,7 @@ object CuratedMosh {
 	val LEFT_OUT = setOf(
 		"strobe", "rgb-strobe", "shake", "zoom", "tile", "jitter", "resize-glitch",
 		"emboss", "relief", "posterize", "pixelate", "ink-fade",
+		"edges", "sobel-neon", "pixel-shifter", "fiber-displace", "swirl", "kaleido",
 	)
 
 	/** Effects a roll for a still photo may pick, and the engine can run. */
