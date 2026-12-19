@@ -55,11 +55,14 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	/** Whether [links] turn the picture black, white, flat or to noise. Waits for a frame. */
 	suspend fun looksDead(links: List<ChainLink>): Boolean =
-		suspendCancellableCoroutine { done -> checks += links to { dead -> done.resume(dead) } }
+		suspendCancellableCoroutine { done ->
+			checks += links to { dead -> if (done.isActive) done.resume(dead) }
+		}
 
 	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
 		private val shown = HashMap<Int, Page>()
+		private var pendingCheck: Pair<List<ChainLink>, (Boolean) -> Unit>? = null
 		private var frameCount = 0L
 		private var bitmap: Bitmap = TestCard.draw(720, 1280)
 		private var stale = true
@@ -72,7 +75,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 		override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
 			chains.onSurfaceCreated()
-			// A new context lost every texture, so upload the picture again.
+			// A new context lost every texture and sync, so re-queue any check in flight.
+			pendingCheck?.let { checks.add(it); pendingCheck = null }
 			source = 0
 			stale = true
 			for (page in shown.values) {
@@ -101,9 +105,9 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			val top = floor(at).toInt()
 			val offset = ((at - top) * viewH).roundToInt()
 			val settled = offset == 0
-			// Compiling and reading back stall the GPU, so they wait out a swipe.
+			stepDeadCheck(settled)
+			// Compiling stalls the GPU, so it waits out a swipe.
 			if (settled) {
-				checks.poll()?.let { (links, done) -> done(judge(links)) }
 				pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
 			}
 			val (fitW, fitH) = RenderSizing.fitSize(sourceW, sourceH, viewW, viewH)
@@ -189,10 +193,26 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			return Page(RunningChain(links)).also { shown[index] = it }
 		}
 
-		private fun judge(links: List<ChainLink>): Boolean {
+		private fun stepDeadCheck(settled: Boolean) {
+			pendingCheck?.let { (_, done) ->
+				val sample = chains.pollSample() ?: return
+				pendingCheck = null
+				done(sample.width > 0 && FrameCheck.looksDead(sample.rgba, sample.width, sample.height))
+				return
+			}
+			val next = checks.peek() ?: return
+			val unwarmed = next.first.firstOrNull { !chains.isWarmed(it.effect) }
+			if (unwarmed != null) {
+				if (settled) chains.warm(unwarmed.effect)
+				return
+			}
+			val item = checks.poll() ?: return
 			// A second in, so animated effects are underway.
-			val sample = chains.sample(RunningChain(links), source, sourceW, sourceH, dt = 1.0) ?: return false
-			return FrameCheck.looksDead(sample.rgba, sample.width, sample.height)
+			if (chains.startSample(RunningChain(item.first), source, sourceW, sourceH, dt = 1.0)) {
+				pendingCheck = item
+			} else {
+				item.second(false)
+			}
 		}
 
 		fun setSource(picked: Bitmap) {

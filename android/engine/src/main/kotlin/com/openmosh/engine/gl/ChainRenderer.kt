@@ -66,6 +66,8 @@ class ChainRenderer(private val pack: EffectPack) {
 	private var sampleTarget = 0
 	private var samplePingFbos = IntArray(0)
 	private var samplePingTargets = IntArray(0)
+	private var sampleBuffer: ByteBuffer? = null
+	private var sampleFence = 0L
 	private var sampleW = 0
 	private var sampleH = 0
 
@@ -83,6 +85,8 @@ class ChainRenderer(private val pack: EffectPack) {
 		sampleTarget = 0
 		samplePingFbos = IntArray(0)
 		samplePingTargets = IntArray(0)
+		sampleBuffer = null
+		sampleFence = 0L
 		sampleW = 0
 		sampleH = 0
 		GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -184,26 +188,46 @@ class ChainRenderer(private val pack: EffectPack) {
 	}
 
 	/**
-	 * The chain's output shrunk to at most [maxSide] px, as RGBA rows, or null when no
-	 * effect in it runs. Blocks on the GPU: for judging a roll, not for every frame.
+	 * Renders [chain] at most [maxSide] px and places a GPU fence so [pollSample] only reads
+	 * back once the thumbnail pass has actually finished on the GPU. False when no effect ran.
 	 */
-	fun sample(
+	fun startSample(
 		chain: RunningChain,
 		source: Int,
 		sourceW: Int,
 		sourceH: Int,
 		dt: Double,
 		maxSide: Int = 96,
-	): Sample? {
+	): Boolean {
+		check(sampleFence == 0L) { "a sample readback is already in flight" }
 		val k = minOf(1f, maxSide.toFloat() / maxOf(sourceW, sourceH))
 		val w = maxOf(1, (sourceW * k).roundToInt())
 		val h = maxOf(1, (sourceH * k).roundToInt())
 		ensureSampleTarget(w, h)
 		val drew = runRange(chain, 0, chain.links.size, source, sourceW, sourceH, dt, w, h, sampleFbo, useSamplePing = true)
-		if (!drew) return null
-		val pixels = ByteBuffer.allocateDirect(w * h * 4)
-		GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
-		return Sample(ByteArray(w * h * 4).also { pixels.get(it) }, w, h)
+		if (!drew) return false
+		sampleFence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+		return sampleFence != 0L
+	}
+
+	/** Reads back the finished thumbnail without stalling the GPU, or null if still in flight. */
+	fun pollSample(): Sample? {
+		val fence = sampleFence
+		if (fence == 0L) return null
+		val status = GLES30.glClientWaitSync(fence, 0, 0L)
+		if (status == GLES30.GL_TIMEOUT_EXPIRED) return null
+		GLES30.glDeleteSync(fence)
+		sampleFence = 0L
+		if (status == GLES30.GL_WAIT_FAILED) return Sample(ByteArray(0), 0, 0)
+		val buf = sampleBuffer ?: return Sample(ByteArray(0), 0, 0)
+		buf.clear()
+		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sampleFbo)
+		GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+		GLES30.glReadPixels(0, 0, sampleW, sampleH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+		val rgba = ByteArray(sampleW * sampleH * 4)
+		buf.rewind()
+		buf.get(rgba)
+		return Sample(rgba, sampleW, sampleH)
 	}
 
 	/** Every pass in [fromIndex]..<[toIndex] runs at [passW]x[passH], landing in [intoFbo]. */
@@ -325,6 +349,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		sampleFbo = Gl.framebuffer(sampleTarget)
 		samplePingTargets = intArrayOf(Gl.texture(w, h), Gl.texture(w, h))
 		samplePingFbos = intArrayOf(Gl.framebuffer(samplePingTargets[0]), Gl.framebuffer(samplePingTargets[1]))
+		sampleBuffer = ByteBuffer.allocateDirect(w * h * 4)
 		sampleW = w
 		sampleH = h
 	}
