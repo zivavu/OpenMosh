@@ -4,11 +4,13 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import kotlin.math.roundToInt
 
 /** Something to mosh before a photo is picked. */
@@ -38,8 +40,26 @@ object TestCard {
 		return bitmap
 	}
 
-	/** A picked photo, decoded at most [maxSide] on its long side. */
+	/** A picked photo, decoded upright and at most [maxSide] on its long side. */
 	fun load(resolver: ContentResolver, uri: Uri, maxSide: Int = 1280): Bitmap? {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+			return runCatching {
+				val src = ImageDecoder.createSource(resolver, uri)
+				ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+					decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+					val w = info.size.width
+					val h = info.size.height
+					val long = maxOf(w, h)
+					if (long > maxSide) {
+						val scale = maxSide.toFloat() / long
+						decoder.setTargetSize(
+							maxOf(1, (w * scale).roundToInt()),
+							maxOf(1, (h * scale).roundToInt()),
+						)
+					}
+				}
+			}.getOrNull()
+		}
 		val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
 		resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
 		if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
