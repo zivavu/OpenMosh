@@ -75,7 +75,11 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			// A new context lost every texture, so upload the picture again.
 			source = 0
 			stale = true
-			for (page in shown.values) page.frame = null
+			for (page in shown.values) {
+				page.frame = null
+				page.prefix = null
+				page.redraw = true
+			}
 		}
 
 		override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -104,37 +108,84 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			}
 			val (fitW, fitH) = RenderSizing.fitSize(sourceW, sourceH, viewW, viewH)
 			val (workW, workH) = RenderSizing.workSize(sourceW, sourceH, viewW, viewH)
-			val onScreen = if (settled) listOf(top to 0) else listOf(top to -offset, top + 1 to viewH - offset)
-			// Mid-swipe the two pages take turns running their chains, so the scroll
-			// keeps the display's full rate while each mosh animates at half of it.
-			val turn = (frameCount++ % onScreen.size).toInt()
-			for ((i, placed) in onScreen.withIndex()) {
-				val page = page(pages, placed.first) ?: continue
-				page.behind += dt
-				val frame = page.frame?.takeIf { it.width == workW && it.height == workH }
-				if (frame != null && i != turn && !page.redraw) continue
-				val into = frame ?: chains.frame(workW, workH).also { fresh ->
-					page.frame?.let(chains::release)
-					page.frame = fresh
-				}
-				chains.render(page.chain, source, sourceW, sourceH, page.behind, into)
-				page.behind = 0.0
-				page.redraw = false
+			val topPage = page(pages, top)
+			val nextPage = if (settled) null else page(pages, top + 1)
+			val bothAnimated = topPage?.chain?.isAnimated == true && nextPage?.chain?.isAnimated == true
+			// Mid-swipe two animated pages take turns running their chains so scroll stays at full rate.
+			val turn = if (bothAnimated) (frameCount++ % 2).toInt() else -1
+			if (topPage != null) {
+				topPage.behind += dt
+				val hasValidFrame = topPage.frame?.let { it.width == workW && it.height == workH } == true
+				val needsRender = !hasValidFrame || topPage.redraw || (topPage.chain.isAnimated && turn != 1)
+				if (needsRender) renderPage(topPage, workW, workH)
+			}
+			if (nextPage != null) {
+				nextPage.behind += dt
+				val hasValidFrame = nextPage.frame?.let { it.width == workW && it.height == workH } == true
+				val needsRender = !hasValidFrame || nextPage.redraw || (nextPage.chain.isAnimated && turn != 0)
+				if (needsRender) renderPage(nextPage, workW, workH)
 			}
 			chains.clearScreen()
-			for ((index, offsetY) in onScreen) {
-				shown[index]?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, offsetY) }
-			}
+			topPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, if (settled) 0 else -offset) }
+			nextPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, viewH - offset) }
 			val keep = top - 1..top + 2
 			shown.entries.removeAll { (index, page) ->
-				(index !in keep).also { gone -> if (gone) page.frame?.let(chains::release) }
+				(index !in keep).also { gone -> if (gone) recycle(page) }
 			}
 			stats?.frame(now, moving = !settled)
 		}
 
+		private fun renderPage(page: Page, workW: Int, workH: Int) {
+			val chain = page.chain
+			val firstAnim = chain.firstAnimated
+			val into = reuseOrAcquire(page.frame, workW, workH).also { page.frame = it }
+			if (firstAnim <= 0) {
+				page.prefix?.let {
+					chains.recycleFrame(it)
+					page.prefix = null
+				}
+				chains.render(chain, source, sourceW, sourceH, if (firstAnim < 0) 0.0 else page.behind, into)
+			} else {
+				val prefixValid = page.prefix?.let { it.width == workW && it.height == workH && !page.redraw } == true
+				val prefix = if (prefixValid) {
+					page.prefix!!
+				} else {
+					reuseOrAcquire(page.prefix, workW, workH).also { fresh ->
+						page.prefix = fresh
+						chains.render(chain, source, sourceW, sourceH, 0.0, fresh, fromIndex = 0, toIndex = firstAnim)
+					}
+				}
+				chains.render(
+					chain,
+					source = prefix.texture,
+					sourceW = sourceW,
+					sourceH = sourceH,
+					dt = page.behind,
+					into = into,
+					fromIndex = firstAnim,
+					toIndex = chain.links.size,
+				)
+			}
+			page.behind = 0.0
+			page.redraw = false
+		}
+
+		private fun reuseOrAcquire(existing: Frame?, w: Int, h: Int): Frame {
+			if (existing != null && existing.width == w && existing.height == h) return existing
+			existing?.let(chains::recycleFrame)
+			return chains.acquireFrame(w, h)
+		}
+
+		private fun recycle(page: Page) {
+			page.frame?.let(chains::recycleFrame)
+			page.prefix?.let(chains::recycleFrame)
+			page.frame = null
+			page.prefix = null
+		}
+
 		private fun page(pages: List<List<ChainLink>>, index: Int): Page? {
 			val links = pages.getOrNull(index) ?: return null
-			shown[index]?.let { if (it.chain.links === links) return it else it.frame?.let(chains::release) }
+			shown[index]?.let { if (it.chain.links === links) return it else recycle(it) }
 			return Page(RunningChain(links)).also { shown[index] = it }
 		}
 
@@ -164,9 +215,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	}
 }
 
-/** A page on or near the screen: its chain, its last output, and how far its clocks are behind. */
+/** A page on or near the screen: its chain, cached static prefix/output, and clock lag. */
 private class Page(val chain: RunningChain) {
 	var frame: Frame? = null
+	var prefix: Frame? = null
 	var behind = 0.0
 	var redraw = true
 }

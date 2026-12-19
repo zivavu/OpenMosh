@@ -53,6 +53,9 @@ class ChainRenderer(private val pack: EffectPack) {
 	private val broken = HashSet<String>()
 	private val colorAttachment = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
 	private val tmpId = IntArray(1)
+	private val framePool = ArrayList<Frame>()
+	private var poolW = 0
+	private var poolH = 0
 	private var quad = 0
 	private var copy: CompiledProgram? = null
 	private var fbos = IntArray(0)
@@ -69,6 +72,9 @@ class ChainRenderer(private val pack: EffectPack) {
 	fun onSurfaceCreated() {
 		programs.clear()
 		broken.clear()
+		framePool.clear()
+		poolW = 0
+		poolH = 0
 		fbos = IntArray(0)
 		targets = IntArray(0)
 		targetW = 0
@@ -111,6 +117,26 @@ class ChainRenderer(private val pack: EffectPack) {
 	fun frame(width: Int, height: Int): Frame {
 		val texture = Gl.texture(width, height)
 		return Frame(Gl.framebuffer(texture), texture, width, height)
+	}
+
+	/** Reuses a pooled [Frame] of [width]x[height] or creates one, discarding any stale-sized pool entries. */
+	fun acquireFrame(width: Int, height: Int): Frame {
+		if (width != poolW || height != poolH) {
+			for (i in framePool.indices) release(framePool[i])
+			framePool.clear()
+			poolW = width
+			poolH = height
+		}
+		return if (framePool.isNotEmpty()) framePool.removeAt(framePool.lastIndex) else frame(width, height)
+	}
+
+	/** Returns [frame] to the pool if it matches the active size and there's room, otherwise frees it. */
+	fun recycleFrame(frame: Frame) {
+		if (frame.width == poolW && frame.height == poolH && framePool.size < MAX_POOLED_FRAMES) {
+			framePool.add(frame)
+		} else {
+			release(frame)
+		}
 	}
 
 	fun release(frame: Frame) {
@@ -321,6 +347,7 @@ fun fitSize(srcW: Int, srcH: Int, viewW: Int, viewH: Int): Pair<Int, Int> =
 	RenderSizing.fitSize(srcW, srcH, viewW, viewH)
 
 private const val TAG = "ChainRenderer"
+private const val MAX_POOLED_FRAMES = 8
 
 private const val COPY_FRAGMENT = """#version 300 es
 precision highp float;
