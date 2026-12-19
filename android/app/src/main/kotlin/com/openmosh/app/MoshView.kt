@@ -3,11 +3,14 @@ package com.openmosh.app
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.hardware.display.DisplayManager
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
+import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.FrameCheck
+import com.openmosh.engine.FramePacer
 import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
@@ -38,6 +41,14 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		FrameStats { refreshNanos }.takeIf { context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
 	private val checks = ConcurrentLinkedQueue<Pair<List<ChainLink>, (Boolean) -> Unit>>()
 	private val renderer = Renderer(pack)
+	private val displayManager = context.getSystemService(DisplayManager::class.java)
+	private val displayListener = object : DisplayManager.DisplayListener {
+		override fun onDisplayAdded(displayId: Int) = Unit
+		override fun onDisplayRemoved(displayId: Int) = Unit
+		override fun onDisplayChanged(displayId: Int) {
+			if (display?.displayId == displayId) updateRefreshRate()
+		}
+	}
 
 	init {
 		setEGLContextClientVersion(3)
@@ -46,9 +57,19 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		renderMode = RENDERMODE_CONTINUOUSLY
 	}
 
+	private fun updateRefreshRate() {
+		display?.refreshRate?.takeIf { it > 0f }?.let { refreshNanos = (1e9 / it).toLong() }
+	}
+
 	override fun onAttachedToWindow() {
 		super.onAttachedToWindow()
-		display?.refreshRate?.let { refreshNanos = (1e9 / it).toLong() }
+		updateRefreshRate()
+		displayManager?.registerDisplayListener(displayListener, handler)
+	}
+
+	override fun onDetachedFromWindow() {
+		displayManager?.unregisterDisplayListener(displayListener)
+		super.onDetachedFromWindow()
 	}
 
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
@@ -61,9 +82,11 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
+		private val catalogPool = CuratedMosh.pool(pack)
+		private val pacer = FramePacer()
 		private val shown = HashMap<Int, Page>()
 		private var pendingCheck: Pair<List<ChainLink>, (Boolean) -> Unit>? = null
-		private var frameCount = 0L
+		private var warmCursor = 0
 		private var bitmap: Bitmap = TestCard.draw(720, 1280)
 		private var stale = true
 		private var source = 0
@@ -72,17 +95,22 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		private var viewW = 1
 		private var viewH = 1
 		private var lastNanos = 0L
+		private var settledPage = -1
+		private var skippedTopForBg = false
 
 		override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
 			chains.onSurfaceCreated()
 			// A new context lost every texture and sync, so re-queue any check in flight.
 			pendingCheck?.let { checks.add(it); pendingCheck = null }
+			warmCursor = 0
+			pacer.ignoreNextFrames(4)
 			source = 0
 			stale = true
 			for (page in shown.values) {
 				page.frame = null
 				page.prefix = null
 				page.redraw = true
+				page.prefixRedraw = true
 			}
 		}
 
@@ -95,9 +123,11 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			if (stale) {
 				upload(bitmap)
 				stale = false
+				pacer.ignoreNextFrames(3)
 			}
 			val now = System.nanoTime()
-			val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1e9).coerceAtMost(0.1)
+			val frameNanos = if (lastNanos == 0L) 0L else now - lastNanos
+			val dt = if (frameNanos == 0L) 0.0 else (frameNanos / 1e9).coerceAtMost(0.1)
 			lastNanos = now
 
 			val pages = pages
@@ -105,29 +135,49 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			val top = floor(at).toInt()
 			val offset = ((at - top) * viewH).roundToInt()
 			val settled = offset == 0
-			stepDeadCheck(settled)
-			// Compiling stalls the GPU, so it waits out a swipe.
-			if (settled) {
-				pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
+			if (settled && top != settledPage) {
+				settledPage = top
+				pacer.onPageChanged()
 			}
+
+			// Only run dead-frame readbacks mid-swipe if the feed is about to run out of rolled pages.
+			if (!settled && pages.size <= top + 2) stepDeadCheck()
 			val (fitW, fitH) = RenderSizing.fitSize(sourceW, sourceH, viewW, viewH)
-			val (workW, workH) = RenderSizing.workSize(sourceW, sourceH, viewW, viewH)
+			val (workW, workH) = RenderSizing.workSize(sourceW, sourceH, viewW, viewH, pacer.maxShortSide)
 			val topPage = page(pages, top)
 			val nextPage = if (settled) null else page(pages, top + 1)
-			val bothAnimated = topPage?.chain?.isAnimated == true && nextPage?.chain?.isAnimated == true
-			// Mid-swipe two animated pages take turns running their chains so scroll stays at full rate.
-			val turn = if (bothAnimated) (frameCount++ % 2).toInt() else -1
-			if (topPage != null) {
+			var renderedAnimated = false
+			var didBackgroundWork = false
+			if (!settled) {
+				skippedTopForBg = false
+				// Pause animated chains whenever off-center; only render a missing or stale frame.
+				if (topPage != null && (topPage.frame == null || topPage.redraw)) renderPage(topPage, workW, workH)
+				if (nextPage != null && (nextPage.frame == null || nextPage.redraw)) renderPage(nextPage, workW, workH)
+			} else if (topPage != null) {
 				topPage.behind += dt
 				val hasValidFrame = topPage.frame?.let { it.width == workW && it.height == workH } == true
-				val needsRender = !hasValidFrame || topPage.redraw || (topPage.chain.isAnimated && turn != 1)
-				if (needsRender) renderPage(topPage, workW, workH)
+				val topMustDraw = !hasValidFrame || topPage.redraw
+				// Donate at most every other settled frame to pre-warm or pre-render ahead so
+				// we never run two chains in one 90 Hz budget.
+				val canDonate = !topMustDraw && (!topPage.chain.isAnimated || !skippedTopForBg)
+				if (canDonate && prepareAhead(pages, top, workW, workH)) {
+					didBackgroundWork = true
+					skippedTopForBg = topPage.chain.isAnimated
+				} else {
+					skippedTopForBg = false
+					if (topMustDraw || topPage.chain.isAnimated) {
+						renderPage(topPage, workW, workH)
+						if (topPage.chain.isAnimated) renderedAnimated = true
+					}
+				}
+			} else {
+				skippedTopForBg = false
+				didBackgroundWork = prepareAhead(pages, top, workW, workH)
 			}
-			if (nextPage != null) {
-				nextPage.behind += dt
-				val hasValidFrame = nextPage.frame?.let { it.width == workW && it.height == workH } == true
-				val needsRender = !hasValidFrame || nextPage.redraw || (nextPage.chain.isAnimated && turn != 0)
-				if (needsRender) renderPage(nextPage, workW, workH)
+			if (didBackgroundWork) {
+				pacer.ignoreNextFrames(2)
+			} else if (settled && renderedAnimated) {
+				pacer.record(frameNanos, refreshNanos)
 			}
 			chains.clearScreen()
 			topPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, if (settled) 0 else -offset) }
@@ -137,6 +187,48 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				(index !in keep).also { gone -> if (gone) recycle(page) }
 			}
 			stats?.frame(now, moving = !settled)
+		}
+
+		/** Does at most one background warm, dead-frame check, or pre-render step per settled frame. */
+		private fun prepareAhead(pages: List<List<ChainLink>>, top: Int, workW: Int, workH: Int): Boolean {
+			for (index in top + 1..top + 2) {
+				val links = pages.getOrNull(index) ?: continue
+				val unwarmed = links.firstOrNull { !chains.isWarmed(it.effect) }
+				if (unwarmed != null) {
+					chains.warm(unwarmed.effect)
+					return true
+				}
+				val ahead = page(pages, index) ?: continue
+				val firstAnim = ahead.chain.firstAnimated
+				if (firstAnim > 0) {
+					val prefixReady = ahead.prefix?.let { it.width == workW && it.height == workH } == true && !ahead.prefixRedraw
+					if (!prefixReady) {
+						val fresh = reuseOrAcquire(ahead.prefix, workW, workH)
+						ahead.prefix = fresh
+						chains.render(ahead.chain, source, sourceW, sourceH, 0.0, fresh, fromIndex = 0, toIndex = firstAnim)
+						ahead.prefixRedraw = false
+						return true
+					}
+				}
+				val ready = ahead.frame?.let { it.width == workW && it.height == workH } == true && !ahead.redraw
+				if (!ready) {
+					renderPage(ahead, workW, workH)
+					return true
+				}
+			}
+			if (stepDeadCheck()) return true
+			checks.peek()?.first?.firstOrNull { !chains.isWarmed(it.effect) }?.let {
+				chains.warm(it.effect)
+				return true
+			}
+			while (warmCursor < catalogPool.size) {
+				val effect = catalogPool[warmCursor++]
+				if (!chains.isWarmed(effect)) {
+					chains.warm(effect)
+					return true
+				}
+			}
+			return false
 		}
 
 		private fun renderPage(page: Page, workW: Int, workH: Int) {
@@ -150,13 +242,14 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				}
 				chains.render(chain, source, sourceW, sourceH, if (firstAnim < 0) 0.0 else page.behind, into)
 			} else {
-				val prefixValid = page.prefix?.let { it.width == workW && it.height == workH && !page.redraw } == true
+				val prefixValid = page.prefix?.let { it.width == workW && it.height == workH } == true && !page.prefixRedraw
 				val prefix = if (prefixValid) {
 					page.prefix!!
 				} else {
 					reuseOrAcquire(page.prefix, workW, workH).also { fresh ->
 						page.prefix = fresh
 						chains.render(chain, source, sourceW, sourceH, 0.0, fresh, fromIndex = 0, toIndex = firstAnim)
+						page.prefixRedraw = false
 					}
 				}
 				chains.render(
@@ -193,32 +286,33 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			return Page(RunningChain(links)).also { shown[index] = it }
 		}
 
-		private fun stepDeadCheck(settled: Boolean) {
+		private fun stepDeadCheck(): Boolean {
 			pendingCheck?.let { (_, done) ->
-				val sample = chains.pollSample() ?: return
+				val sample = chains.pollSample() ?: return false
 				pendingCheck = null
 				done(sample.width > 0 && FrameCheck.looksDead(sample.rgba, sample.width, sample.height))
-				return
+				return true
 			}
-			val next = checks.peek() ?: return
-			val unwarmed = next.first.firstOrNull { !chains.isWarmed(it.effect) }
-			if (unwarmed != null) {
-				if (settled) chains.warm(unwarmed.effect)
-				return
-			}
-			val item = checks.poll() ?: return
+			val next = checks.peek() ?: return false
+			// Only start once every shader in this roll is already compiled (prepareAhead warms them).
+			if (next.first.any { !chains.isWarmed(it.effect) }) return false
+			val item = checks.poll() ?: return false
 			// A second in, so animated effects are underway.
 			if (chains.startSample(RunningChain(item.first), source, sourceW, sourceH, dt = 1.0)) {
 				pendingCheck = item
-			} else {
-				item.second(false)
+				return true
 			}
+			item.second(false)
+			return false
 		}
 
 		fun setSource(picked: Bitmap) {
 			bitmap = picked
 			stale = true
-			for (page in shown.values) page.redraw = true
+			for (page in shown.values) {
+				page.redraw = true
+				page.prefixRedraw = true
+			}
 		}
 
 		private fun upload(bitmap: Bitmap) {
@@ -241,4 +335,5 @@ private class Page(val chain: RunningChain) {
 	var prefix: Frame? = null
 	var behind = 0.0
 	var redraw = true
+	var prefixRedraw = true
 }
