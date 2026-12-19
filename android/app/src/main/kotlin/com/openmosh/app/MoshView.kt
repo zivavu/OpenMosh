@@ -3,10 +3,12 @@ package com.openmosh.app
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
+import com.openmosh.engine.CameraTransform
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.FrameCheck
@@ -15,6 +17,7 @@ import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
 import com.openmosh.engine.gl.Frame
+import com.openmosh.engine.gl.OesBlitter
 import com.openmosh.engine.gl.RunningChain
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
@@ -36,10 +39,14 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	var position = 0f
 
 	@Volatile
+	var showOriginal = false
+
+	@Volatile
 	private var refreshNanos = 16_666_667L
 	private val stats =
 		FrameStats { refreshNanos }.takeIf { context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
 	private val checks = ConcurrentLinkedQueue<Pair<List<ChainLink>, (Boolean) -> Unit>>()
+	private val captures = ConcurrentLinkedQueue<Pair<Int, (Bitmap?) -> Unit>>()
 	private val renderer = Renderer(pack)
 	private val displayManager = context.getSystemService(DisplayManager::class.java)
 	private val displayListener = object : DisplayManager.DisplayListener {
@@ -49,6 +56,13 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			if (display?.displayId == displayId) updateRefreshRate()
 		}
 	}
+
+	@Volatile
+	var cameraSurfaceTexture: SurfaceTexture? = null
+		private set
+
+	@Volatile
+	var onCameraSurfaceReady: ((SurfaceTexture) -> Unit)? = null
 
 	init {
 		setEGLContextClientVersion(3)
@@ -74,21 +88,44 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
 
+	fun setCameraActive(active: Boolean) = queueEvent { renderer.setCameraActive(active) }
+
+	fun setCameraConfig(
+		width: Int,
+		height: Int,
+		sensorOrientation: Int,
+		displayRotation: Int,
+		frontFacing: Boolean,
+	) = queueEvent {
+		renderer.setCameraConfig(width, height, sensorOrientation, displayRotation, frontFacing)
+	}
+
 	/** Whether [links] turn the picture black, white, flat or to noise. Waits for a frame. */
 	suspend fun looksDead(links: List<ChainLink>): Boolean =
 		suspendCancellableCoroutine { done ->
 			checks += links to { dead -> if (done.isActive) done.resume(dead) }
 		}
 
+	/** Renders [index] at the active source's full resolution and returns the resulting [Bitmap]. */
+	suspend fun capturePage(index: Int): Bitmap? =
+		suspendCancellableCoroutine { done ->
+			captures += index to { bmp -> if (done.isActive) done.resume(bmp) }
+		}
+
 	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
+		private val oes = OesBlitter(pack)
 		private val catalogPool = CuratedMosh.pool(pack)
 		private val pacer = FramePacer()
 		private val shown = HashMap<Int, Page>()
+		private val stMatrix = FloatArray(16)
 		private var pendingCheck: Pair<List<ChainLink>, (Boolean) -> Unit>? = null
 		private var warmCursor = 0
 		private var bitmap: Bitmap = TestCard.draw(720, 1280)
 		private var stale = true
+		private var photoTex = 0
+		private var photoW = 1
+		private var photoH = 1
 		private var source = 0
 		private var sourceW = 1
 		private var sourceH = 1
@@ -98,14 +135,39 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		private var settledPage = -1
 		private var skippedTopForBg = false
 
+		private var cameraActive = false
+		private var cameraHasFrame = false
+		private var cameraBufW = 1280
+		private var cameraBufH = 720
+		private var cameraSensorOrientation = 90
+		private var cameraDisplayRotation = 0
+		private var cameraFrontFacing = false
+		private var cameraFrame: Frame? = null
+		private var surfaceTexture: SurfaceTexture? = null
+
+		@Volatile
+		private var cameraFrameDirty = false
+
 		override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
 			chains.onSurfaceCreated()
+			val oesTex = oes.onSurfaceCreated()
 			// A new context lost every texture and sync, so re-queue any check in flight.
 			pendingCheck?.let { checks.add(it); pendingCheck = null }
 			warmCursor = 0
 			pacer.ignoreNextFrames(4)
+			photoTex = 0
 			source = 0
 			stale = true
+			cameraFrame = null
+			cameraHasFrame = false
+			cameraFrameDirty = false
+			surfaceTexture?.release()
+			val st = SurfaceTexture(oesTex).apply {
+				setOnFrameAvailableListener { cameraFrameDirty = true }
+			}
+			surfaceTexture = st
+			cameraSurfaceTexture = st
+			post { onCameraSurfaceReady?.invoke(st) }
 			for (page in shown.values) {
 				page.frame = null
 				page.prefix = null
@@ -123,7 +185,15 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			if (stale) {
 				upload(bitmap)
 				stale = false
+				if (!cameraActive || !cameraHasFrame) {
+					source = photoTex
+					sourceW = photoW
+					sourceH = photoH
+				}
 				pacer.ignoreNextFrames(3)
+			}
+			if (cameraActive && cameraFrameDirty) {
+				updateCameraFrame()
 			}
 			val now = System.nanoTime()
 			val frameNanos = if (lastNanos == 0L) 0L else now - lastNanos
@@ -131,6 +201,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			lastNanos = now
 
 			val pages = pages
+			drainCaptures(pages)
+
 			val at = position.coerceAtLeast(0f)
 			val top = floor(at).toInt()
 			val offset = ((at - top) * viewH).roundToInt()
@@ -148,7 +220,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			val nextPage = if (settled) null else page(pages, top + 1)
 			var renderedAnimated = false
 			var didBackgroundWork = false
-			if (!settled) {
+			val peekingOriginal = showOriginal && settled && source != 0
+			if (peekingOriginal) {
+				skippedTopForBg = false
+			} else if (!settled) {
 				skippedTopForBg = false
 				// Pause animated chains whenever off-center; only render a missing or stale frame.
 				if (topPage != null && (topPage.frame == null || topPage.redraw)) renderPage(topPage, workW, workH)
@@ -180,13 +255,66 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				pacer.record(frameNanos, refreshNanos)
 			}
 			chains.clearScreen()
-			topPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, if (settled) 0 else -offset) }
-			nextPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, viewH - offset) }
+			if (peekingOriginal) {
+				chains.presentTexture(source, sourceW, sourceH, fitW, fitH, viewW, viewH, 0)
+			} else {
+				topPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, if (settled) 0 else -offset) }
+				nextPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, viewH - offset) }
+			}
 			val keep = top - 1..top + 2
 			shown.entries.removeAll { (index, page) ->
 				(index !in keep).also { gone -> if (gone) recycle(page) }
 			}
 			stats?.frame(now, moving = !settled)
+		}
+
+		private fun updateCameraFrame() {
+			val st = surfaceTexture ?: return
+			cameraFrameDirty = false
+			runCatching {
+				st.updateTexImage()
+				st.getTransformMatrix(stMatrix)
+			}.onFailure { return }
+			val (outW, outH) = CameraTransform.uprightSize(
+				cameraBufW,
+				cameraBufH,
+				cameraSensorOrientation,
+				cameraDisplayRotation,
+			)
+			val target = cameraFrame?.takeIf { it.width == outW && it.height == outH } ?: run {
+				cameraFrame?.let(chains::release)
+				chains.frame(outW, outH).also { cameraFrame = it }
+			}
+			oes.blit(stMatrix, cameraSensorOrientation, cameraDisplayRotation, cameraFrontFacing, target)
+			source = target.texture
+			sourceW = outW
+			sourceH = outH
+			cameraHasFrame = true
+			for (page in shown.values) {
+				page.redraw = true
+				page.prefixRedraw = true
+			}
+		}
+
+		private fun drainCaptures(pages: List<List<ChainLink>>) {
+			while (true) {
+				val (index, done) = captures.poll() ?: return
+				if (source == 0) {
+					done(null)
+					continue
+				}
+				val links = pages.getOrNull(index)
+				if (links == null) {
+					done(null)
+					continue
+				}
+				val running = shown[index]?.takeIf { it.chain.links === links }?.chain ?: RunningChain(links)
+				val captured = runCatching {
+					chains.renderToBitmap(running, source, sourceW, sourceH, sourceW, sourceH, dt = 0.0)
+				}.getOrNull()
+				pacer.ignoreNextFrames(3)
+				done(captured)
+			}
 		}
 
 		/** Does at most one background warm, dead-frame check, or pre-render step per settled frame. */
@@ -309,22 +437,60 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		fun setSource(picked: Bitmap) {
 			bitmap = picked
 			stale = true
-			for (page in shown.values) {
-				page.redraw = true
-				page.prefixRedraw = true
+			if (!cameraActive) {
+				for (page in shown.values) {
+					page.redraw = true
+					page.prefixRedraw = true
+				}
 			}
 		}
 
+		fun setCameraActive(active: Boolean) {
+			if (cameraActive == active) return
+			cameraActive = active
+			if (!active) {
+				cameraHasFrame = false
+				cameraFrameDirty = false
+				cameraFrame?.let(chains::release)
+				cameraFrame = null
+				if (photoTex != 0) {
+					source = photoTex
+					sourceW = photoW
+					sourceH = photoH
+				} else {
+					stale = true
+				}
+				for (page in shown.values) {
+					page.redraw = true
+					page.prefixRedraw = true
+				}
+			}
+		}
+
+		fun setCameraConfig(
+			width: Int,
+			height: Int,
+			sensorOrientation: Int,
+			displayRotation: Int,
+			frontFacing: Boolean,
+		) {
+			cameraBufW = width
+			cameraBufH = height
+			cameraSensorOrientation = sensorOrientation
+			cameraDisplayRotation = displayRotation
+			cameraFrontFacing = frontFacing
+		}
+
 		private fun upload(bitmap: Bitmap) {
-			if (source != 0) GLES30.glDeleteTextures(1, intArrayOf(source), 0)
+			if (photoTex != 0) GLES30.glDeleteTextures(1, intArrayOf(photoTex), 0)
 			val tex = IntArray(1)
 			GLES30.glGenTextures(1, tex, 0)
 			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
 			// Row 0 is the picture's top, as on the web.
 			GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-			source = tex[0]
-			sourceW = bitmap.width
-			sourceH = bitmap.height
+			photoTex = tex[0]
+			photoW = bitmap.width
+			photoH = bitmap.height
 		}
 	}
 }
