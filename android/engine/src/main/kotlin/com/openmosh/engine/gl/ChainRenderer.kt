@@ -5,6 +5,7 @@ import android.util.Log
 import com.openmosh.engine.Effect
 import com.openmosh.engine.EffectClock
 import com.openmosh.engine.EffectPack
+import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.UniformValue
 import com.openmosh.engine.Uniforms
 import java.nio.ByteBuffer
@@ -16,52 +17,79 @@ data class ChainLink(val effect: Effect, val values: Map<String, Any>)
 /** A small read-back of a chain's output, RGBA rows. */
 class Sample(val rgba: ByteArray, val width: Int, val height: Int)
 
-/** A texture holding a chain's output at the size it shows on screen. */
+/** A texture holding a chain's output at its working size. */
 class Frame internal constructor(val fbo: Int, val texture: Int, val width: Int, val height: Int)
 
-/** A chain with the clocks it runs on, kept for as long as it stays on screen. */
+/** A chain with pre-resolved uniforms and the clocks it runs on, kept while near the screen. */
 class RunningChain(val links: List<ChainLink>) {
 	val clocks = links.map { EffectClock(it.effect.rate) }
+	val uniforms: List<List<UniformValue>> = links.map { link ->
+		if (link.effect.isSinglePass) Uniforms.resolve(link.effect, link.values) else emptyList()
+	}
+	val firstAnimated: Int = links.indexOfFirst { it.effect.animated }
+	val isAnimated: Boolean get() = firstAnimated >= 0
+}
+
+private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
+	val uTexture = GLES30.glGetUniformLocation(handle, "u_texture")
+	val uFlipY = GLES30.glGetUniformLocation(handle, "u_flipY")
+	val uResolution = GLES30.glGetUniformLocation(handle, "u_resolution")
+	val uTime = GLES30.glGetUniformLocation(handle, "u_time")
+	val uDelta = GLES30.glGetUniformLocation(handle, "u_delta")
+	val paramLocations = IntArray(uniformNames.size) { i ->
+		GLES30.glGetUniformLocation(handle, uniformNames[i])
+	}
 }
 
 /**
  * Runs chains of single-pass effects over a source texture, ping-ponging through two
- * framebuffers at the source's size, with each chain's last pass landing in a [Frame]
- * at its on-screen size; [present] puts a frame on screen.
+ * framebuffers at the target [Frame]'s size; [present] scales a frame onto the screen.
  * Textures keep the web's orientation: row 0 is the picture's top, so the screen draw
  * flips (u_flipY = -1) and every framebuffer draw doesn't.
  * Call everything on the GL thread.
  */
 class ChainRenderer(private val pack: EffectPack) {
-	private val programs = HashMap<String, Int>()
+	private val programs = HashMap<String, CompiledProgram>()
 	private val broken = HashSet<String>()
-	private val locations = HashMap<Int, HashMap<String, Int>>()
+	private val colorAttachment = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
+	private val tmpId = IntArray(1)
 	private var quad = 0
-	private var copy = 0
+	private var copy: CompiledProgram? = null
 	private var fbos = IntArray(0)
 	private var targets = IntArray(0)
 	private var targetW = 0
 	private var targetH = 0
 	private var sampleFbo = 0
 	private var sampleTarget = 0
+	private var samplePingFbos = IntArray(0)
+	private var samplePingTargets = IntArray(0)
 	private var sampleW = 0
 	private var sampleH = 0
 
 	fun onSurfaceCreated() {
 		programs.clear()
 		broken.clear()
-		locations.clear()
 		fbos = IntArray(0)
 		targets = IntArray(0)
 		targetW = 0
 		targetH = 0
 		sampleFbo = 0
 		sampleTarget = 0
+		samplePingFbos = IntArray(0)
+		samplePingTargets = IntArray(0)
 		sampleW = 0
 		sampleH = 0
+		GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+		GLES30.glDisable(GLES30.GL_STENCIL_TEST)
+		GLES30.glDisable(GLES30.GL_CULL_FACE)
+		GLES30.glDisable(GLES30.GL_BLEND)
+		GLES30.glDisable(GLES30.GL_DITHER)
 		quad = Gl.quad()
-		copy = Gl.program(pack.vertex, COPY_FRAGMENT)
+		copy = CompiledProgram(Gl.program(pack.vertex, COPY_FRAGMENT), emptyList())
 	}
+
+	/** Whether the effect's program is already compiled (or known broken). */
+	fun isWarmed(effect: Effect): Boolean = effect.id in programs || effect.id in broken
 
 	/** Compiles the effect's program if it isn't yet. False, logged once, if it doesn't compile. */
 	fun warm(effect: Effect): Boolean {
@@ -86,36 +114,46 @@ class ChainRenderer(private val pack: EffectPack) {
 	}
 
 	fun release(frame: Frame) {
-		GLES30.glDeleteFramebuffers(1, intArrayOf(frame.fbo), 0)
-		GLES30.glDeleteTextures(1, intArrayOf(frame.texture), 0)
+		tmpId[0] = frame.fbo
+		GLES30.glDeleteFramebuffers(1, tmpId, 0)
+		tmpId[0] = frame.texture
+		GLES30.glDeleteTextures(1, tmpId, 0)
 	}
 
 	/** Runs the chain [dt] seconds on into [into]; with no effect that runs, the source as it is. */
-	fun render(chain: RunningChain, source: Int, sourceW: Int, sourceH: Int, dt: Double, into: Frame) {
-		val bindLast = {
-			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, into.fbo)
-			GLES30.glViewport(0, 0, into.width, into.height)
+	fun render(
+		chain: RunningChain,
+		source: Int,
+		sourceW: Int,
+		sourceH: Int,
+		dt: Double,
+		into: Frame,
+		fromIndex: Int = 0,
+		toIndex: Int = chain.links.size,
+	) {
+		if (runRange(chain, fromIndex, toIndex, source, sourceW, sourceH, dt, into.width, into.height, into.fbo, useSamplePing = false)) {
+			return
 		}
-		if (run(chain, source, sourceW, sourceH, dt, lastFlipY = 1f, bindLast)) return
-		bindLast()
-		blit(source, flipY = 1f)
+		bindOffscreen(into.fbo, into.width, into.height)
+		blit(source, flipY = 1f, linear = sourceW != into.width || sourceH != into.height)
 	}
 
-	/** Puts [frame] in the middle of the view, [offsetY] pixels down from there. GL's y runs up. */
-	fun present(frame: Frame, viewW: Int, viewH: Int, offsetY: Int) {
+	/** Puts [frame] centered in the view at [drawW]x[drawH], [offsetY] pixels down from there. GL's y runs up. */
+	fun present(frame: Frame, drawW: Int, drawH: Int, viewW: Int, viewH: Int, offsetY: Int) {
 		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-		GLES30.glViewport((viewW - frame.width) / 2, (viewH - frame.height) / 2 - offsetY, frame.width, frame.height)
-		blit(frame.texture, flipY = -1f)
+		GLES30.glViewport((viewW - drawW) / 2, (viewH - drawH) / 2 - offsetY, drawW, drawH)
+		blit(frame.texture, flipY = -1f, linear = frame.width != drawW || frame.height != drawH)
 	}
 
-	private fun blit(texture: Int, flipY: Float) {
+	private fun blit(texture: Int, flipY: Float, linear: Boolean) {
+		val prog = copy ?: return
 		GLES30.glBindVertexArray(quad)
-		GLES30.glUseProgram(copy)
+		GLES30.glUseProgram(prog.handle)
 		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
-		Gl.clampAndFilter(linear = false)
-		GLES30.glUniform1i(loc(copy, "u_texture"), 0)
-		GLES30.glUniform1f(loc(copy, "u_flipY"), flipY)
+		Gl.clampAndFilter(linear = linear)
+		GLES30.glUniform1i(prog.uTexture, 0)
+		GLES30.glUniform1f(prog.uFlipY, flipY)
 		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
 	}
 
@@ -135,62 +173,102 @@ class ChainRenderer(private val pack: EffectPack) {
 		val w = maxOf(1, (sourceW * k).roundToInt())
 		val h = maxOf(1, (sourceH * k).roundToInt())
 		ensureSampleTarget(w, h)
-		val drew = run(chain, source, sourceW, sourceH, dt, lastFlipY = 1f) {
-			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sampleFbo)
-			GLES30.glViewport(0, 0, w, h)
-		}
+		val drew = runRange(chain, 0, chain.links.size, source, sourceW, sourceH, dt, w, h, sampleFbo, useSamplePing = true)
 		if (!drew) return null
 		val pixels = ByteBuffer.allocateDirect(w * h * 4)
 		GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
 		return Sample(ByteArray(w * h * 4).also { pixels.get(it) }, w, h)
 	}
 
-	/** Every pass but the last ping-pongs at the source's size; [bindLast] says where the last one lands. */
-	private inline fun run(
+	/** Every pass in [fromIndex]..<[toIndex] runs at [passW]x[passH], landing in [intoFbo]. */
+	private fun runRange(
 		chain: RunningChain,
+		fromIndex: Int,
+		toIndex: Int,
 		source: Int,
 		sourceW: Int,
 		sourceH: Int,
 		dt: Double,
-		lastFlipY: Float,
-		bindLast: () -> Unit,
+		passW: Int,
+		passH: Int,
+		intoFbo: Int,
+		useSamplePing: Boolean,
 	): Boolean {
-		ensureTargets(sourceW, sourceH)
-		GLES30.glBindVertexArray(quad)
-		val steps = chain.links.zip(chain.clocks).filter { (link, _) -> warm(link.effect) }
-		var input = source
-		for ((i, step) in steps.withIndex()) {
-			val (link, clock) = step
-			clock.advance(dt, link.values)
-			val last = i == steps.lastIndex
-			if (last) {
-				bindLast()
-			} else {
-				GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbos[i % 2])
-				GLES30.glViewport(0, 0, sourceW, sourceH)
-			}
-			draw(link, clock, input, sourceW, sourceH, flipY = if (last) lastFlipY else 1f)
-			if (!last) input = targets[i % 2]
+		var lastRunnable = -1
+		for (i in fromIndex until toIndex) {
+			if (warm(chain.links[i].effect)) lastRunnable = i
 		}
-		return steps.isNotEmpty()
+		if (lastRunnable < 0) return false
+		val (frameW, frameH) = Uniforms.effectFrame(pack, sourceW, sourceH)
+		var pingNeeded = false
+		for (i in fromIndex until lastRunnable) {
+			if (chain.links[i].effect.id !in broken) {
+				pingNeeded = true
+				break
+			}
+		}
+		val pingFbos: IntArray
+		val pingTargets: IntArray
+		if (useSamplePing) {
+			pingFbos = samplePingFbos
+			pingTargets = samplePingTargets
+		} else {
+			if (pingNeeded) ensureTargets(passW, passH)
+			pingFbos = fbos
+			pingTargets = targets
+		}
+		GLES30.glBindVertexArray(quad)
+		var input = source
+		var ping = 0
+		for (i in fromIndex..lastRunnable) {
+			val link = chain.links[i]
+			val prog = programs[link.effect.id] ?: continue
+			val clock = chain.clocks[i]
+			clock.advance(dt, link.values)
+			val last = i == lastRunnable
+			if (last) {
+				bindOffscreen(intoFbo, passW, passH)
+			} else {
+				bindOffscreen(pingFbos[ping], passW, passH)
+			}
+			draw(prog, link, clock, chain.uniforms[i], input, frameW, frameH)
+			if (!last) {
+				input = pingTargets[ping]
+				ping = ping xor 1
+			}
+		}
+		return true
 	}
 
-	private fun draw(link: ChainLink, clock: EffectClock, input: Int, w: Int, h: Int, flipY: Float) {
-		val program = program(link.effect)
-		GLES30.glUseProgram(program)
+	private fun bindOffscreen(fbo: Int, w: Int, h: Int) {
+		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
+		GLES30.glInvalidateFramebuffer(GLES30.GL_FRAMEBUFFER, 1, colorAttachment, 0)
+		GLES30.glViewport(0, 0, w, h)
+	}
+
+	private fun draw(
+		prog: CompiledProgram,
+		link: ChainLink,
+		clock: EffectClock,
+		uniforms: List<UniformValue>,
+		input: Int,
+		frameW: Float,
+		frameH: Float,
+	) {
+		GLES30.glUseProgram(prog.handle)
 		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
 		Gl.clampAndFilter(linear = link.effect.main.linearFilter)
-		val (frameW, frameH) = Uniforms.effectFrame(pack, w, h)
-		loc(program, "u_texture").let { if (it >= 0) GLES30.glUniform1i(it, 0) }
-		loc(program, "u_flipY").let { if (it >= 0) GLES30.glUniform1f(it, flipY) }
-		loc(program, "u_resolution").let { if (it >= 0) GLES30.glUniform2f(it, frameW, frameH) }
-		loc(program, "u_time").let { if (it >= 0) GLES30.glUniform1f(it, clock.time.toFloat()) }
-		loc(program, "u_delta").let { if (it >= 0) GLES30.glUniform1f(it, clock.delta.toFloat()) }
-		for (u in Uniforms.resolve(link.effect, link.values)) {
-			val at = loc(program, u.name)
+		if (prog.uTexture >= 0) GLES30.glUniform1i(prog.uTexture, 0)
+		if (prog.uFlipY >= 0) GLES30.glUniform1f(prog.uFlipY, 1f)
+		if (prog.uResolution >= 0) GLES30.glUniform2f(prog.uResolution, frameW, frameH)
+		if (prog.uTime >= 0) GLES30.glUniform1f(prog.uTime, clock.time.toFloat())
+		if (prog.uDelta >= 0) GLES30.glUniform1f(prog.uDelta, clock.delta.toFloat())
+		val locs = prog.paramLocations
+		for (k in uniforms.indices) {
+			val at = locs[k]
 			if (at < 0) continue
-			when (u) {
+			when (val u = uniforms[k]) {
 				is UniformValue.F1 -> GLES30.glUniform1f(at, u.value)
 				is UniformValue.I1 -> GLES30.glUniform1i(at, u.value)
 				is UniformValue.F3 -> GLES30.glUniform3f(at, u.x, u.y, u.z)
@@ -199,23 +277,28 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
 	}
 
-	private fun program(effect: Effect): Int {
+	private fun program(effect: Effect): CompiledProgram {
 		require(effect.isSinglePass) { "${effect.id} needs more than one plain pass" }
-		return programs.getOrPut(effect.id) { Gl.program(pack.vertex, effect.main.fragment) }
+		return programs.getOrPut(effect.id) {
+			val handle = Gl.program(pack.vertex, effect.main.fragment)
+			CompiledProgram(handle, effect.uniforms!!.map { it.uniform })
+		}
 	}
-
-	private fun loc(program: Int, name: String): Int =
-		locations.getOrPut(program) { HashMap() }
-			.getOrPut(name) { GLES30.glGetUniformLocation(program, name) }
 
 	private fun ensureSampleTarget(w: Int, h: Int) {
 		if (w == sampleW && h == sampleH) return
 		if (sampleFbo != 0) {
-			GLES30.glDeleteFramebuffers(1, intArrayOf(sampleFbo), 0)
-			GLES30.glDeleteTextures(1, intArrayOf(sampleTarget), 0)
+			tmpId[0] = sampleFbo
+			GLES30.glDeleteFramebuffers(1, tmpId, 0)
+			tmpId[0] = sampleTarget
+			GLES30.glDeleteTextures(1, tmpId, 0)
+			GLES30.glDeleteFramebuffers(2, samplePingFbos, 0)
+			GLES30.glDeleteTextures(2, samplePingTargets, 0)
 		}
 		sampleTarget = Gl.texture(w, h)
 		sampleFbo = Gl.framebuffer(sampleTarget)
+		samplePingTargets = intArrayOf(Gl.texture(w, h), Gl.texture(w, h))
+		samplePingFbos = intArrayOf(Gl.framebuffer(samplePingTargets[0]), Gl.framebuffer(samplePingTargets[1]))
 		sampleW = w
 		sampleH = h
 	}
@@ -234,10 +317,8 @@ class ChainRenderer(private val pack: EffectPack) {
 }
 
 /** The picture's size letterboxed into the view at its own aspect. */
-fun fitSize(srcW: Int, srcH: Int, viewW: Int, viewH: Int): Pair<Int, Int> {
-	val scale = minOf(viewW.toFloat() / srcW, viewH.toFloat() / srcH)
-	return maxOf(1, (srcW * scale).toInt()) to maxOf(1, (srcH * scale).toInt())
-}
+fun fitSize(srcW: Int, srcH: Int, viewW: Int, viewH: Int): Pair<Int, Int> =
+	RenderSizing.fitSize(srcW, srcH, viewW, viewH)
 
 private const val TAG = "ChainRenderer"
 

@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import kotlin.math.roundToInt
 
 /** Something to mosh before a photo is picked. */
 object TestCard {
@@ -48,6 +49,17 @@ object TestCard {
 			inSampleSize = sample
 			inPreferredConfig = Bitmap.Config.ARGB_8888
 		}
-		return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+		val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+		val long = maxOf(decoded.width, decoded.height)
+		if (long <= maxSide) return decoded
+		val scale = maxSide.toFloat() / long
+		val scaled = Bitmap.createScaledBitmap(
+			decoded,
+			maxOf(1, (decoded.width * scale).roundToInt()),
+			maxOf(1, (decoded.height * scale).roundToInt()),
+			true,
+		)
+		if (scaled !== decoded) decoded.recycle()
+		return scaled
 	}
 }
