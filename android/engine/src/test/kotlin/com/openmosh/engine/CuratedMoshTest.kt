@@ -19,7 +19,10 @@ class CuratedMoshTest {
 		for (e in pool) {
 			assertTrue(e.id, e.isSinglePass && e.moshable && !e.neverRolled)
 			assertFalse(e.id, e.needsPlayback)
+			assertFalse(e.id, e.id in CuratedMosh.LEFT_OUT)
 		}
+		val ids = pack.effects.map { it.id }.toSet()
+		for (id in CuratedMosh.LEFT_OUT) assertTrue("$id isn't in the pack", id in ids)
 	}
 
 	@Test
