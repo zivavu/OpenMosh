@@ -4,6 +4,8 @@ import com.openmosh.engine.gl.ChainLink
 
 enum class FeedTab { RANDOM, PRESETS }
 
+enum class CaptureMode { PHOTO, VIDEO }
+
 /** One page in either feed: its rendered chain and optional preset metadata. */
 data class FeedItem(
 	val id: String,

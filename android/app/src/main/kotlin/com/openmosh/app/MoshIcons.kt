@@ -72,6 +72,16 @@ object MoshIcons {
 		}
 	}
 
+	val ExternalLink: ImageVector by lazy {
+		icon("ExternalLink") {
+			stroke {
+				moveTo(14f, 5f); lineTo(19f, 5f); lineTo(19f, 10f)
+				moveTo(11f, 13f); lineTo(19f, 5f)
+				moveTo(18f, 14f); lineTo(18f, 19f); lineTo(5f, 19f); lineTo(5f, 6f); lineTo(10f, 6f)
+			}
+		}
+	}
+
 	val Photo: ImageVector by lazy {
 		icon("Photo") {
 			stroke {
