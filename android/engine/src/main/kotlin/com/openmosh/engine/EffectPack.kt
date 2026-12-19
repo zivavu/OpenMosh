@@ -78,6 +78,14 @@ data class Effect(
 	val isSinglePass: Boolean
 		get() = prePasses.isEmpty() && !main.feedback && uniforms != null && !needsAudio
 
+	/** Hand-ported single-pass audio spectrum visualizer. */
+	val isAudioBars: Boolean
+		get() = id == "audio-bars" && prePasses.isEmpty()
+
+	/** Every effect the Android renderer can run. */
+	val isSupported: Boolean
+		get() = isSinglePass || isAudioBars
+
 	fun defaults(): Map<String, Any> = params.associate { it.key to it.defaultValue }
 }
 
