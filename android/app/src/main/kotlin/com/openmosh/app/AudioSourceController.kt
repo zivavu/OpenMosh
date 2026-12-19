@@ -1,0 +1,578 @@
+package com.openmosh.app
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Process
+import android.provider.OpenableColumns
+import android.util.Log
+import com.openmosh.engine.AudioAnalyzer
+import com.openmosh.engine.gl.AudioRecordConfig
+import java.io.File
+import java.nio.ByteOrder
+import java.util.ArrayDeque
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+sealed interface AudioSourceState {
+	data object Off : AudioSourceState
+	data object Mic : AudioSourceState
+	data class Track(
+		val title: String,
+		val fromVideo: Boolean,
+		val sampleRate: Int,
+		val channels: Int,
+		val playing: Boolean,
+	) : AudioSourceState
+}
+
+/**
+ * Unified live audio source for Android: drives [AudioAnalyzer] (real-time FFT & band levels)
+ * and an optional PCM recording sink from either the microphone, a gallery video's audio track,
+ * or a local audio file.
+ */
+class AudioSourceController(private val context: Context) {
+	val analyzer = AudioAnalyzer()
+
+	@Volatile
+	var state: AudioSourceState = AudioSourceState.Off
+		private set
+
+	@Volatile
+	var onStateChanged: ((AudioSourceState) -> Unit)? = null
+
+	@Volatile
+	private var pcmSink: ((samples: ShortArray, sampleCount: Int, channels: Int) -> Unit)? = null
+
+	@Volatile
+	private var suppressed = false
+
+	private val workerRunning = AtomicBoolean(false)
+	private val trackPaused = AtomicBoolean(false)
+	private val trackRestartRequested = AtomicBoolean(false)
+	private var workerThread: Thread? = null
+	private var activeTrackFile: File? = null
+	private var micSampleRate = DEFAULT_MIC_SAMPLE_RATE
+
+	val isProducingAudio: Boolean
+		get() = !suppressed && when (val s = state) {
+			AudioSourceState.Off -> false
+			AudioSourceState.Mic -> true
+			is AudioSourceState.Track -> s.playing
+		}
+
+	fun setPcmSink(sink: ((samples: ShortArray, sampleCount: Int, channels: Int) -> Unit)?) {
+		pcmSink = sink
+	}
+
+	/** Audio track settings for [com.openmosh.engine.gl.VideoRecorder], or null when silent. */
+	fun activeRecordConfig(): AudioRecordConfig? = when (val s = state) {
+		AudioSourceState.Off -> null
+		AudioSourceState.Mic -> AudioRecordConfig(sampleRate = micSampleRate, channelCount = 1)
+		is AudioSourceState.Track -> if (s.playing) {
+			AudioRecordConfig(sampleRate = s.sampleRate, channelCount = s.channels)
+		} else {
+			null
+		}
+	}
+
+	/** Temporarily suspends capture/playback (e.g. during capture preview or onPause). */
+	fun setSuppressed(value: Boolean) {
+		if (suppressed == value) return
+		suppressed = value
+		if (value) analyzer.reset()
+	}
+
+	/** Starts live microphone capture (caller must hold RECORD_AUDIO permission). */
+	@SuppressLint("MissingPermission")
+	fun startMic(): Boolean {
+		stopWorker()
+		analyzer.reset()
+		val sr = preferredNativeSampleRate()
+		val minBuf = AudioRecord.getMinBufferSize(
+			sr,
+			AudioFormat.CHANNEL_IN_MONO,
+			AudioFormat.ENCODING_PCM_16BIT,
+		)
+		if (minBuf <= 0) return false
+		val bufferBytes = maxOf(minBuf, MIC_CHUNK_FRAMES * 4)
+		// VOICE_RECOGNITION bypasses OEM AEC/NS/AGC DSP pipelines that add 150-300ms of capture lag.
+		val record = createMicRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, sr, bufferBytes)
+			?: createMicRecord(MediaRecorder.AudioSource.MIC, sr, bufferBytes)
+			?: return false
+		micSampleRate = sr
+
+		workerRunning.set(true)
+		updateState(AudioSourceState.Mic)
+		val thread = Thread({
+			quietly { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+			val buf = ShortArray(MIC_CHUNK_FRAMES)
+			var recording = false
+			try {
+				while (workerRunning.get()) {
+					if (suppressed) {
+						if (recording) {
+							quietly { record.stop() }
+							recording = false
+						}
+						Thread.sleep(25)
+						continue
+					}
+					if (!recording) {
+						record.startRecording()
+						recording = true
+					}
+					val read = record.read(buf, 0, buf.size, AudioRecord.READ_BLOCKING)
+					if (read > 0) {
+						analyzer.pushPcm(buf, read, sr, channels = 1)
+						pcmSink?.invoke(buf, read, 1)
+					} else if (read < 0) {
+						Thread.sleep(10)
+					}
+				}
+			} catch (t: Throwable) {
+				Log.e(TAG, "mic capture loop failed", t)
+			} finally {
+				quietly { if (recording) record.stop() }
+				quietly { record.release() }
+			}
+		}, "OpenMosh-Mic")
+		workerThread = thread
+		thread.start()
+		return true
+	}
+
+	@SuppressLint("MissingPermission")
+	private fun createMicRecord(source: Int, sampleRate: Int, bufferBytes: Int): AudioRecord? {
+		val rec = runCatching {
+			AudioRecord(
+				source,
+				sampleRate,
+				AudioFormat.CHANNEL_IN_MONO,
+				AudioFormat.ENCODING_PCM_16BIT,
+				bufferBytes,
+			)
+		}.getOrNull() ?: return null
+		if (rec.state != AudioRecord.STATE_INITIALIZED) {
+			rec.release()
+			return null
+		}
+		return rec
+	}
+
+	private fun preferredNativeSampleRate(): Int {
+		val am = context.getSystemService(AudioManager::class.java)
+		val prop = am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull()
+		return prop?.takeIf { it in 16000..96000 } ?: DEFAULT_MIC_SAMPLE_RATE
+	}
+
+	/**
+	 * Copies [uri] (an audio file or gallery video) into app cache, verifies it contains an
+	 * audio track, and begins looping playback + real-time analysis.
+	 */
+	suspend fun loadTrack(uri: Uri, fromVideo: Boolean): Result<AudioSourceState.Track> = withContext(Dispatchers.IO) {
+		val title = resolveTitle(uri, fromVideo)
+		val dir = File(context.cacheDir, "audio").apply { mkdirs() }
+		val staged = File(dir, "track_${System.currentTimeMillis()}")
+		val copied = runCatching {
+			context.contentResolver.openInputStream(uri)?.use { input ->
+				staged.outputStream().use { out -> input.copyTo(out) }
+			} ?: error("Cannot open selected file")
+		}
+		if (copied.isFailure || !staged.exists() || staged.length() == 0L) {
+			staged.delete()
+			return@withContext Result.failure(IllegalStateException("Could not read selected file"))
+		}
+
+		val probe = probeAudioTrack(staged)
+		if (probe == null) {
+			staged.delete()
+			val msg = if (fromVideo) "That video has no audio track" else "No readable audio found in that file"
+			return@withContext Result.failure(IllegalStateException(msg))
+		}
+
+		stopWorker()
+		activeTrackFile?.delete()
+		activeTrackFile = staged
+		// Clean up any leftover files from earlier sessions.
+		dir.listFiles()?.filter { it != staged }?.forEach { it.delete() }
+		analyzer.reset()
+		trackPaused.set(false)
+		trackRestartRequested.set(false)
+
+		val trackState = AudioSourceState.Track(
+			title = title,
+			fromVideo = fromVideo,
+			sampleRate = probe.sampleRate,
+			channels = probe.outputChannels,
+			playing = true,
+		)
+		workerRunning.set(true)
+		updateState(trackState)
+		val thread = Thread({
+			runTrackLoop(staged, probe)
+		}, "OpenMosh-Track")
+		workerThread = thread
+		thread.start()
+		Result.success(trackState)
+	}
+
+	fun togglePlayPause() {
+		val cur = state as? AudioSourceState.Track ?: return
+		val nextPlaying = !cur.playing
+		trackPaused.set(!nextPlaying)
+		if (!nextPlaying) analyzer.reset()
+		updateState(cur.copy(playing = nextPlaying))
+	}
+
+	fun restartTrack() {
+		if (state !is AudioSourceState.Track) return
+		trackRestartRequested.set(true)
+		analyzer.reset()
+	}
+
+	fun stop() {
+		stopWorker()
+		activeTrackFile?.delete()
+		activeTrackFile = null
+		analyzer.reset()
+		updateState(AudioSourceState.Off)
+	}
+
+	fun release() {
+		stop()
+	}
+
+	private fun stopWorker() {
+		workerRunning.set(false)
+		val t = workerThread
+		workerThread = null
+		if (t != null && t !== Thread.currentThread()) {
+			t.interrupt()
+			quietly { t.join(500) }
+		}
+	}
+
+	private fun updateState(next: AudioSourceState) {
+		state = next
+		onStateChanged?.invoke(next)
+	}
+
+	private data class TrackProbe(
+		val trackIndex: Int,
+		val mime: String,
+		val sampleRate: Int,
+		val sourceChannels: Int,
+	) {
+		val outputChannels: Int get() = if (sourceChannels <= 1) 1 else 2
+	}
+
+	private fun probeAudioTrack(file: File): TrackProbe? {
+		val extractor = MediaExtractor()
+		return try {
+			extractor.setDataSource(file.absolutePath)
+			for (i in 0 until extractor.trackCount) {
+				val fmt = extractor.getTrackFormat(i)
+				val mime = fmt.getString(MediaFormat.KEY_MIME) ?: continue
+				if (!mime.startsWith("audio/")) continue
+				val sr = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
+				val ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
+				return TrackProbe(i, mime, sr.coerceIn(8000, 96000), ch.coerceAtLeast(1))
+			}
+			null
+		} catch (t: Throwable) {
+			Log.e(TAG, "probeAudioTrack failed", t)
+			null
+		} finally {
+			quietly { extractor.release() }
+		}
+	}
+
+	private class QueuedPcm(
+		val startFrame: Long,
+		val samples: ShortArray,
+		val sampleCount: Int,
+		val sampleRate: Int,
+		val channels: Int,
+	)
+
+	private fun runTrackLoop(file: File, probe: TrackProbe) {
+		quietly { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
+		val extractor = MediaExtractor()
+		var decoder: MediaCodec? = null
+		var audioTrack: AudioTrack? = null
+		try {
+			extractor.setDataSource(file.absolutePath)
+			extractor.selectTrack(probe.trackIndex)
+			val format = extractor.getTrackFormat(probe.trackIndex)
+			val dec = MediaCodec.createDecoderByType(probe.mime)
+			dec.configure(format, null, null, 0)
+			dec.start()
+			decoder = dec
+
+			var sampleRate = probe.sampleRate
+			var srcChannels = probe.sourceChannels
+			var outChannels = probe.outputChannels
+			audioTrack = buildAudioTrack(sampleRate, outChannels)
+			audioTrack.play()
+
+			val info = MediaCodec.BufferInfo()
+			var inputEos = false
+			var trackWasPaused = false
+			val sliceBuf = ShortArray(TRACK_CHUNK_FRAMES * 2)
+			val syncQueue = ArrayDeque<QueuedPcm>()
+			var framesWritten = 0L
+			var lastHeadRaw = 0L
+			var headWrapOffset = 0L
+
+			fun currentPlayHead(track: AudioTrack?): Long {
+				if (track == null) return framesWritten
+				val raw = track.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
+				if (raw < lastHeadRaw) headWrapOffset += 1L shl 32
+				lastHeadRaw = raw
+				return headWrapOffset + raw
+			}
+
+			fun drainSyncedToSpeaker(track: AudioTrack?) {
+				val head = currentPlayHead(track)
+				while (syncQueue.isNotEmpty() && (syncQueue.peekFirst()!!.startFrame <= head || syncQueue.size > MAX_SYNC_QUEUE)) {
+					val item = syncQueue.removeFirst()
+					analyzer.pushPcm(item.samples, item.sampleCount, item.sampleRate, item.channels)
+					pcmSink?.invoke(item.samples, item.sampleCount, item.channels)
+				}
+			}
+
+			while (workerRunning.get()) {
+				val shouldPause = suppressed || trackPaused.get()
+				if (shouldPause) {
+					if (!trackWasPaused) {
+						quietly { audioTrack?.pause() }
+						trackWasPaused = true
+					}
+					Thread.sleep(20)
+					continue
+				}
+				if (trackWasPaused) {
+					quietly { audioTrack?.play() }
+					trackWasPaused = false
+				}
+
+				if (trackRestartRequested.getAndSet(false)) {
+					extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+					dec.flush()
+					quietly {
+						audioTrack?.pause()
+						audioTrack?.flush()
+						audioTrack?.play()
+					}
+					syncQueue.clear()
+					framesWritten = 0L
+					lastHeadRaw = 0L
+					headWrapOffset = 0L
+					inputEos = false
+				}
+
+				if (!inputEos) {
+					val inIdx = dec.dequeueInputBuffer(5_000L)
+					if (inIdx >= 0) {
+						val inBuf = dec.getInputBuffer(inIdx)
+						if (inBuf != null) {
+							inBuf.clear()
+							val read = extractor.readSampleData(inBuf, 0)
+							if (read < 0) {
+								dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+								inputEos = true
+							} else {
+								val pts = extractor.sampleTime.coerceAtLeast(0L)
+								dec.queueInputBuffer(inIdx, 0, read, pts, 0)
+								extractor.advance()
+							}
+						}
+					}
+				}
+
+				val outIdx = dec.dequeueOutputBuffer(info, 5_000L)
+				when {
+					outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+						val outFmt = dec.outputFormat
+						val newSr = if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+							outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 96000)
+						} else {
+							sampleRate
+						}
+						val newSrcCh = if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+							outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+						} else {
+							srcChannels
+						}
+						val newOutCh = if (newSrcCh <= 1) 1 else 2
+						srcChannels = newSrcCh
+						if (newSr != sampleRate || newOutCh != outChannels) {
+							sampleRate = newSr
+							outChannels = newOutCh
+							quietly {
+								audioTrack?.stop()
+								audioTrack?.release()
+							}
+							audioTrack = buildAudioTrack(sampleRate, outChannels).also { it.play() }
+							syncQueue.clear()
+							framesWritten = 0L
+							lastHeadRaw = 0L
+							headWrapOffset = 0L
+							val cur = state
+							if (cur is AudioSourceState.Track) {
+								updateState(cur.copy(sampleRate = sampleRate, channels = outChannels))
+							}
+						}
+					}
+					outIdx >= 0 -> {
+						val outBuf = dec.getOutputBuffer(outIdx)
+						if (outBuf != null && info.size > 0) {
+							outBuf.position(info.offset)
+							outBuf.limit(info.offset + info.size)
+							val shortBuf = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+							val totalSrcSamples = shortBuf.remaining()
+							val totalFrames = totalSrcSamples / srcChannels
+							val raw = ShortArray(totalSrcSamples)
+							shortBuf.get(raw)
+
+							// Slice into ~11ms chunks and align analyzer/recorder with the speaker's playback head.
+							var framePos = 0
+							while (framePos < totalFrames && workerRunning.get() && !suppressed && !trackPaused.get()) {
+								val takeFrames = minOf(TRACK_CHUNK_FRAMES, totalFrames - framePos)
+								val outSamples = takeFrames * outChannels
+								convertChannels(raw, framePos, takeFrames, srcChannels, outChannels, sliceBuf)
+								val chunkStart = framesWritten
+								val writtenSamples = audioTrack?.write(sliceBuf, 0, outSamples, AudioTrack.WRITE_BLOCKING) ?: outSamples
+								if (writtenSamples > 0) {
+									framesWritten += writtenSamples / outChannels
+									syncQueue.addLast(
+										QueuedPcm(
+											startFrame = chunkStart,
+											samples = sliceBuf.copyOf(writtenSamples),
+											sampleCount = writtenSamples,
+											sampleRate = sampleRate,
+											channels = outChannels,
+										),
+									)
+								}
+								drainSyncedToSpeaker(audioTrack)
+								framePos += takeFrames
+							}
+						}
+						val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+						dec.releaseOutputBuffer(outIdx, false)
+						if (eos) {
+							// Loop seamlessly from the start.
+							extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+							dec.flush()
+							inputEos = false
+						}
+					}
+					else -> drainSyncedToSpeaker(audioTrack)
+				}
+			}
+		} catch (_: InterruptedException) {
+			// Normal stop
+		} catch (t: Throwable) {
+			Log.e(TAG, "track playback loop failed", t)
+		} finally {
+			quietly { audioTrack?.stop() }
+			quietly { audioTrack?.release() }
+			quietly { decoder?.stop() }
+			quietly { decoder?.release() }
+			quietly { extractor.release() }
+		}
+	}
+
+	private fun convertChannels(
+		src: ShortArray,
+		startFrame: Int,
+		frames: Int,
+		srcCh: Int,
+		dstCh: Int,
+		dst: ShortArray,
+	) {
+		if (srcCh == dstCh) {
+			System.arraycopy(src, startFrame * srcCh, dst, 0, frames * dstCh)
+			return
+		}
+		if (dstCh == 2 && srcCh > 2) {
+			// Fold surround/multi-channel audio cleanly into stereo (L + center, R + center).
+			var outIdx = 0
+			for (f in 0 until frames) {
+				val base = (startFrame + f) * srcCh
+				val c = if (srcCh >= 3) src[base + 2] / 2 else 0
+				val l = (src[base] + c).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+				val r = (src[base + 1] + c).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+				dst[outIdx++] = l
+				dst[outIdx++] = r
+			}
+			return
+		}
+		var outIdx = 0
+		for (f in 0 until frames) {
+			val s = src[(startFrame + f) * srcCh]
+			for (c in 0 until dstCh) dst[outIdx++] = s
+		}
+	}
+
+	private fun buildAudioTrack(sampleRate: Int, channels: Int): AudioTrack {
+		val chMask = if (channels <= 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
+		val minBuf = AudioTrack.getMinBufferSize(sampleRate, chMask, AudioFormat.ENCODING_PCM_16BIT)
+		val bufBytes = maxOf(minBuf, TRACK_CHUNK_FRAMES * channels * 4)
+		return AudioTrack.Builder()
+			.setAudioAttributes(
+				AudioAttributes.Builder()
+					.setUsage(AudioAttributes.USAGE_MEDIA)
+					.setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+					.build(),
+			)
+			.setAudioFormat(
+				AudioFormat.Builder()
+					.setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+					.setSampleRate(sampleRate)
+					.setChannelMask(chMask)
+					.build(),
+			)
+			.setBufferSizeInBytes(bufBytes)
+			.setTransferMode(AudioTrack.MODE_STREAM)
+			.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+			.build()
+	}
+
+	private fun resolveTitle(uri: Uri, fromVideo: Boolean): String {
+		val queried = runCatching {
+			context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+				if (c.moveToFirst()) c.getString(0) else null
+			}
+		}.getOrNull()
+		val cleaned = queried?.substringBeforeLast('.')?.trim()?.takeIf { it.isNotEmpty() }
+		return cleaned ?: if (fromVideo) "Video audio" else "Audio track"
+	}
+
+	private inline fun quietly(block: () -> Unit) {
+		try {
+			block()
+		} catch (_: Throwable) {
+		}
+	}
+
+	private companion object {
+		const val TAG = "AudioSourceController"
+		const val DEFAULT_MIC_SAMPLE_RATE = 48000
+		const val MIC_CHUNK_FRAMES = 256
+		const val TRACK_CHUNK_FRAMES = 512
+		const val MAX_SYNC_QUEUE = 48
+	}
+}
