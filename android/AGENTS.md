@@ -13,14 +13,12 @@ platform 37.2:
 ./gradlew lintDebug
 ```
 
-Repo in WSL, phone on Windows: build in WSL and install with Windows' `adb.exe`, the
-one that sees the phone (`installDebug` uses the WSL SDK's adb, which doesn't):
-`./gradlew :app:assembleDebug && adb.exe install -r app/build/outputs/apk/debug/app-debug.apk`.
-Android Studio 2026.2 on Windows can't sync a project in WSL: it rejects a JDK inside WSL,
-and Gradle on its Windows JDK can't lock files on `\\wsl.localhost`. Open a Windows-side
-clone in Studio instead. If Studio has put a Windows `sdk.dir` in `local.properties`,
-Gradle in WSL falls back to `ANDROID_HOME` or `systemProp.android.home` in WSL's
-`~/.gradle/gradle.properties`.
+Repo in WSL: run the Linux Android Studio inside WSL (it opens through WSLg), with
+the SDK and JDK in WSL too. Windows' Studio can't sync a project in WSL: it rejects a
+JDK there, and Gradle on its Windows JDK can't lock files on `\\wsl.localhost`. Reach
+the phone from WSL's `adb` over Wireless debugging (`adb connect <ip>:<port>` each
+session; run `adb.exe kill-server` first if Windows' adb holds it). Studio's Live Edit
+covers Compose code; a change under `gl/` or in `MoshView` needs a rerun.
 
 ## Layout
 
