@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.0.14](https://github.com/zivavu/OpenMosh/compare/v1.0.13...v1.0.14) (2026-12-19)
+
+
+### Added
+
+* Give Erase the same brush ring and controls as Cutout ([71e984d](https://github.com/zivavu/OpenMosh/commit/71e984d6fb12ecf061c80c43d0d4c6e804a230c8))
+* Pick colors from the picture with a pipette ([853bcc2](https://github.com/zivavu/OpenMosh/commit/853bcc2b5051b78f7cf1ab71ad3933da552842ff))
+* Scroll the lane list while dragging a lane past its edge ([2046853](https://github.com/zivavu/OpenMosh/commit/204685351ebcc216968ab0be67dfd1db81a28762))
+
+
+### Fixed
+
+* Fit a cropped layer's selection box to its crop ([6d27998](https://github.com/zivavu/OpenMosh/commit/6d2799868f22abe1a8e44049cd77f8e74c462370))
+
 ## [1.0.13](https://github.com/zivavu/OpenMosh/compare/v1.0.12...v1.0.13) (2026-12-17)
 
 Ctrl+V onto selected clips gives them the copied clip's effects, fades and volume, on any kind of lane and across kinds, and each clip keeps its own media, words or sound. Slideshows have a Style setting, Curated or Random, that every roll follows. Shift-click picks a range of clips even when it lands on a clip's edge. Exports can be cancelled from the first moment. A slideshow export retries a slide that fails to load, where before that slide stayed blank for the rest of the video. The upload screen recovers when the browser drops its graphics context, which used to show a shader error.
