@@ -97,15 +97,27 @@ object Uniforms {
 	}
 }
 
-/** An effect's u_time and u_delta: phase integrated at its rate param, as the web
- * renderer's getEffectTime does. Beat sync isn't ported yet. */
+/** The song's beat grid on the current frame (`renderer.ts:setBeat`). */
+data class BeatState(
+	val beatPhase: Double,
+	val beatsPerSecond: Double,
+)
+
+/** An effect's u_time and u_delta: beat-synced when `sync == "beat"` and a beat grid is
+ * active, otherwise integrated at its rate param, mirroring `renderer.ts:getEffectTime`. */
 class EffectClock(private val rate: Rate?) {
 	var time = 0.0
 		private set
 	var delta = 0.0
 		private set
 
-	fun advance(dt: Double, values: Map<String, Any>) {
+	fun advance(dt: Double, values: Map<String, Any>, beat: BeatState? = null) {
+		if (values["sync"]?.toString() == "beat" && beat != null && beat.beatsPerSecond > 0.0) {
+			val perBeat = values["division"]?.toString()?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 1.0
+			time = beat.beatPhase * perBeat
+			delta = dt * perBeat * beat.beatsPerSecond
+			return
+		}
 		val speed = rate?.let { ((values[it.param] as? Number)?.toDouble() ?: 1.0).pow(it.exponent) } ?: 1.0
 		val prev = if (speed == 0.0 && rate?.restsAtZero == true) 0.0 else time
 		delta = dt * speed
