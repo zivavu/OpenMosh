@@ -12,6 +12,7 @@ import android.opengl.GLUtils
 import com.openmosh.engine.AudioLevels
 import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.AudioSnapshot
+import com.openmosh.engine.BeatState
 import com.openmosh.engine.CameraTransform
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
@@ -262,6 +263,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				latestAudioLevels = AudioLevels.SILENT
 				AudioSnapshot.INACTIVE
 			}
+			val beat = ctrl?.currentBeatState()
 			currentAudio = audioSnap
 			val mode = audioReactiveMode
 			val intensity = audioReactiveIntensity
@@ -275,7 +277,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			}
 
 			val pages = pages
-			drainCaptures(pages, audioSnap, mode, intensity)
+			drainCaptures(pages, audioSnap, mode, intensity, beat)
 
 			val at = position.coerceAtLeast(0f)
 			val top = floor(at).toInt()
@@ -301,10 +303,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				skippedTopForBg = false
 				// Pause animated chains whenever off-center; only render a missing or stale frame.
 				if (topPage != null && (topPage.frame == null || topPage.redraw)) {
-					renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving)
+					renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
 				}
 				if (nextPage != null && (nextPage.frame == null || nextPage.redraw)) {
-					renderPage(nextPage, workW, workH, audioSnap, mode, intensity, audioDriving)
+					renderPage(nextPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
 				}
 			} else if (topPage != null) {
 				topPage.behind += dt
@@ -314,19 +316,19 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				// Donate at most every other settled frame to pre-warm or pre-render ahead so
 				// we never run two chains in one 90 Hz budget.
 				val canDonate = !topMustDraw && (!topDynamic || !skippedTopForBg)
-				if (canDonate && prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving)) {
+				if (canDonate && prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving, beat)) {
 					didBackgroundWork = true
 					skippedTopForBg = topDynamic
 				} else {
 					skippedTopForBg = false
 					if (topMustDraw || topDynamic) {
-						renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving)
+						renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
 						if (topDynamic) renderedAnimated = true
 					}
 				}
 			} else {
 				skippedTopForBg = false
-				didBackgroundWork = prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving)
+				didBackgroundWork = prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
 			}
 			if (didBackgroundWork) {
 				pacer.ignoreNextFrames(2)
@@ -397,6 +399,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			audioSnap: AudioSnapshot,
 			reactiveMode: AudioReactiveMode,
 			reactiveIntensity: Float,
+			beat: BeatState?,
 		) {
 			while (true) {
 				val (index, done) = captures.poll() ?: return
@@ -422,6 +425,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 						audio = audioSnap,
 						reactiveMode = reactiveMode,
 						reactiveIntensity = reactiveIntensity,
+						beat = beat,
 					)
 				}.getOrNull()
 				pacer.ignoreNextFrames(3)
@@ -450,6 +454,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			reactiveMode: AudioReactiveMode,
 			reactiveIntensity: Float,
 			audioDriving: Boolean,
+			beat: BeatState?,
 		): Boolean {
 			for (index in top + 1..top + 2) {
 				val links = pages.getOrNull(index) ?: continue
@@ -474,7 +479,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				}
 				val ready = ahead.frame?.let { it.width == workW && it.height == workH } == true && !ahead.redraw
 				if (!ready) {
-					renderPage(ahead, workW, workH, audioSnap, reactiveMode, reactiveIntensity, audioDriving)
+					renderPage(ahead, workW, workH, audioSnap, reactiveMode, reactiveIntensity, audioDriving, beat)
 					return true
 				}
 			}
@@ -501,6 +506,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			reactiveMode: AudioReactiveMode,
 			reactiveIntensity: Float,
 			audioDriving: Boolean,
+			beat: BeatState?,
 		) {
 			val chain = page.chain
 			val firstDyn = dynamicStart(chain, audioDriving)
@@ -521,6 +527,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					audio = audioSnap,
 					reactiveMode = reactiveMode,
 					reactiveIntensity = reactiveIntensity,
+					beat = beat,
 				)
 			} else {
 				val prefixValid = page.prefix?.let { it.width == workW && it.height == workH } == true &&
@@ -547,6 +554,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					audio = audioSnap,
 					reactiveMode = reactiveMode,
 					reactiveIntensity = reactiveIntensity,
+					beat = beat,
 				)
 			}
 			page.behind = 0.0

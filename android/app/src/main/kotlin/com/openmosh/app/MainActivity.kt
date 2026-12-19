@@ -670,12 +670,12 @@ class MainActivity : ComponentActivity() {
 							val audioActive = audioState != AudioSourceState.Off
 							RailAction(
 								icon = when (audioState) {
-									AudioSourceState.Mic -> MoshIcons.Mic
+									is AudioSourceState.Mic -> MoshIcons.Mic
 									is AudioSourceState.Track -> MoshIcons.Music
 									AudioSourceState.Off -> MoshIcons.AudioBars
 								},
 								label = when (audioState) {
-									AudioSourceState.Mic -> "Mic"
+									is AudioSourceState.Mic -> "Mic"
 									is AudioSourceState.Track -> "Sound"
 									AudioSourceState.Off -> "Audio"
 								},
@@ -809,6 +809,7 @@ class MainActivity : ComponentActivity() {
 							reactiveIntensity = audioReactiveIntensity,
 							hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,
 							readLevels = { view.latestAudioLevels },
+							readBeatPhase = { audioController.currentBeatState()?.beatPhase },
 							onToggleMic = ::toggleMic,
 							onPickVideoAudio = {
 								pickVideoAudio.launch(
@@ -820,6 +821,8 @@ class MainActivity : ComponentActivity() {
 							},
 							onTogglePlayPause = { audioController.togglePlayPause() },
 							onRestartTrack = { audioController.restartTrack() },
+							onTapTempo = { audioController.tapTempo() },
+							onScaleBpm = { audioController.scaleBpm(it) },
 							onStopAudio = { audioController.stop() },
 							onReactiveModeChange = { audioReactiveMode = it },
 							onReactiveIntensityChange = { audioReactiveIntensity = it },

@@ -16,23 +16,30 @@ import android.os.Process
 import android.provider.OpenableColumns
 import android.util.Log
 import com.openmosh.engine.AudioAnalyzer
+import com.openmosh.engine.BeatState
+import com.openmosh.engine.TapTempo
+import com.openmosh.engine.TempoEstimator
 import com.openmosh.engine.gl.AudioRecordConfig
 import java.io.File
 import java.nio.ByteOrder
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 sealed interface AudioSourceState {
 	data object Off : AudioSourceState
-	data object Mic : AudioSourceState
+	data class Mic(val bpm: Double? = null) : AudioSourceState
 	data class Track(
 		val title: String,
 		val fromVideo: Boolean,
 		val sampleRate: Int,
 		val channels: Int,
 		val playing: Boolean,
+		val bpm: Double? = null,
+		val beatOffsetSec: Double = 0.0,
+		val detectingBpm: Boolean = false,
 	) : AudioSourceState
 }
 
@@ -60,14 +67,39 @@ class AudioSourceController(private val context: Context) {
 	private val workerRunning = AtomicBoolean(false)
 	private val trackPaused = AtomicBoolean(false)
 	private val trackRestartRequested = AtomicBoolean(false)
+	private val bpmGeneration = AtomicInteger(0)
+	private val tapLock = Any()
+	private val tapWallMs = ArrayDeque<Double>()
+	private val tapSongSec = ArrayDeque<Double>()
 	private var workerThread: Thread? = null
 	private var activeTrackFile: File? = null
 	private var micSampleRate = DEFAULT_MIC_SAMPLE_RATE
 
+	@Volatile
+	private var syncedTrackTimeSec = 0.0
+
+	@Volatile
+	private var syncedAtNanos = 0L
+
+	@Volatile
+	private var trackBpm: Double? = null
+
+	@Volatile
+	private var trackBeatOffsetSec = 0.0
+
+	@Volatile
+	private var micBpm: Double? = null
+
+	@Volatile
+	private var micBeatOriginNanos = 0L
+
+	@Volatile
+	private var bpmOverriddenByUser = false
+
 	val isProducingAudio: Boolean
 		get() = !suppressed && when (val s = state) {
 			AudioSourceState.Off -> false
-			AudioSourceState.Mic -> true
+			is AudioSourceState.Mic -> true
 			is AudioSourceState.Track -> s.playing
 		}
 
@@ -78,11 +110,108 @@ class AudioSourceController(private val context: Context) {
 	/** Audio track settings for [com.openmosh.engine.gl.VideoRecorder], or null when silent. */
 	fun activeRecordConfig(): AudioRecordConfig? = when (val s = state) {
 		AudioSourceState.Off -> null
-		AudioSourceState.Mic -> AudioRecordConfig(sampleRate = micSampleRate, channelCount = 1)
+		is AudioSourceState.Mic -> AudioRecordConfig(sampleRate = micSampleRate, channelCount = 1)
 		is AudioSourceState.Track -> if (s.playing) {
 			AudioRecordConfig(sampleRate = s.sampleRate, channelCount = s.channels)
 		} else {
 			null
+		}
+	}
+
+	/** Current beat phase and tempo for beat-synced effects, or null if no BPM is set. */
+	fun currentBeatState(): BeatState? = when (val s = state) {
+		AudioSourceState.Off -> null
+		is AudioSourceState.Mic -> {
+			val bpm = micBpm ?: return null
+			val elapsed = ((System.nanoTime() - micBeatOriginNanos) / 1e9).coerceAtLeast(0.0)
+			BeatState(beatPhase = elapsed * bpm / 60.0, beatsPerSecond = bpm / 60.0)
+		}
+		is AudioSourceState.Track -> {
+			val bpm = trackBpm ?: return null
+			val tSec = currentTrackTimeSec()
+			BeatState(beatPhase = (tSec - trackBeatOffsetSec) * bpm / 60.0, beatsPerSecond = bpm / 60.0)
+		}
+	}
+
+	/** Records a user beat tap to set/align BPM and beat phase for the active source. */
+	fun tapTempo() {
+		val nowNanos = System.nanoTime()
+		val nowMs = nowNanos / 1e6
+		val songNow = currentTrackTimeSec()
+		synchronized(tapLock) {
+			val last = tapWallMs.peekLast()
+			if (last != null && nowMs - last > TAP_RESET_MS) {
+				tapWallMs.clear()
+				tapSongSec.clear()
+			}
+			tapWallMs.addLast(nowMs)
+			tapSongSec.addLast(songNow)
+			while (tapWallMs.size > TapTempo.TAPS_KEPT) {
+				tapWallMs.removeFirst()
+				tapSongSec.removeFirst()
+			}
+			val measured = TapTempo.tappedBpm(tapWallMs.toList())
+			when (val cur = state) {
+				is AudioSourceState.Track -> {
+					bpmOverriddenByUser = true
+					val bpm = measured ?: trackBpm
+					if (bpm != null) {
+						val offset = TapTempo.tappedBeatOffset(tapSongSec.toList(), bpm) ?: trackBeatOffsetSec
+						trackBpm = bpm
+						trackBeatOffsetSec = offset
+						updateState(cur.copy(bpm = bpm, beatOffsetSec = offset, detectingBpm = false))
+					}
+				}
+				is AudioSourceState.Mic -> {
+					micBeatOriginNanos = nowNanos
+					val bpm = measured ?: micBpm
+					if (bpm != null) {
+						micBpm = bpm
+						updateState(cur.copy(bpm = bpm))
+					}
+				}
+				AudioSourceState.Off -> Unit
+			}
+		}
+	}
+
+	/** Halves (0.5) or doubles (2.0) the active BPM. */
+	fun scaleBpm(factor: Double) {
+		synchronized(tapLock) {
+			when (val cur = state) {
+				is AudioSourceState.Track -> {
+					val bpm = trackBpm ?: return
+					bpmOverriddenByUser = true
+					val next = TapTempo.scaledBpm(bpm, factor)
+					val beat = 60.0 / next
+					val offset = ((trackBeatOffsetSec % beat) + beat) % beat
+					trackBpm = next
+					trackBeatOffsetSec = offset
+					updateState(cur.copy(bpm = next, beatOffsetSec = offset, detectingBpm = false))
+				}
+				is AudioSourceState.Mic -> {
+					val bpm = micBpm ?: return
+					val next = TapTempo.scaledBpm(bpm, factor)
+					micBpm = next
+					updateState(cur.copy(bpm = next))
+				}
+				AudioSourceState.Off -> Unit
+			}
+		}
+	}
+
+	private fun currentTrackTimeSec(): Double {
+		val base = syncedTrackTimeSec
+		val s = state as? AudioSourceState.Track ?: return base
+		if (!s.playing || suppressed || syncedAtNanos == 0L) return base
+		val dt = ((System.nanoTime() - syncedAtNanos) / 1e9).coerceIn(0.0, 0.2)
+		return base + dt
+	}
+
+	private fun resetTapState() {
+		synchronized(tapLock) {
+			tapWallMs.clear()
+			tapSongSec.clear()
 		}
 	}
 
@@ -111,9 +240,15 @@ class AudioSourceController(private val context: Context) {
 			?: createMicRecord(MediaRecorder.AudioSource.MIC, sr, bufferBytes)
 			?: return false
 		micSampleRate = sr
+		bpmGeneration.incrementAndGet()
+		resetTapState()
+		trackBpm = null
+		trackBeatOffsetSec = 0.0
+		micBpm = null
+		micBeatOriginNanos = System.nanoTime()
 
 		workerRunning.set(true)
-		updateState(AudioSourceState.Mic)
+		updateState(AudioSourceState.Mic(bpm = null))
 		val thread = Thread({
 			quietly { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
 			val buf = ShortArray(MIC_CHUNK_FRAMES)
@@ -207,8 +342,15 @@ class AudioSourceController(private val context: Context) {
 		// Clean up any leftover files from earlier sessions.
 		dir.listFiles()?.filter { it != staged }?.forEach { it.delete() }
 		analyzer.reset()
+		resetTapState()
 		trackPaused.set(false)
 		trackRestartRequested.set(false)
+		syncedTrackTimeSec = 0.0
+		syncedAtNanos = 0L
+		trackBpm = null
+		trackBeatOffsetSec = 0.0
+		bpmOverriddenByUser = false
+		val gen = bpmGeneration.incrementAndGet()
 
 		val trackState = AudioSourceState.Track(
 			title = title,
@@ -216,6 +358,9 @@ class AudioSourceController(private val context: Context) {
 			sampleRate = probe.sampleRate,
 			channels = probe.outputChannels,
 			playing = true,
+			bpm = null,
+			beatOffsetSec = 0.0,
+			detectingBpm = true,
 		)
 		workerRunning.set(true)
 		updateState(trackState)
@@ -224,7 +369,129 @@ class AudioSourceController(private val context: Context) {
 		}, "OpenMosh-Track")
 		workerThread = thread
 		thread.start()
+		startBpmDetection(staged, probe, gen)
 		Result.success(trackState)
+	}
+
+	private fun startBpmDetection(file: File, probe: TrackProbe, gen: Int) {
+		Thread({
+			val estimate = runCatching {
+				val decoded = decodeExcerptForTempo(file, probe) ?: return@runCatching null
+				if (bpmGeneration.get() != gen) return@runCatching null
+				TempoEstimator.estimate(decoded.first, decoded.second)
+			}.getOrNull()
+			synchronized(tapLock) {
+				if (bpmGeneration.get() != gen || bpmOverriddenByUser) return@synchronized
+				val cur = state as? AudioSourceState.Track ?: return@synchronized
+				if (estimate != null) {
+					trackBpm = estimate.bpm
+					trackBeatOffsetSec = estimate.offsetSeconds
+					updateState(
+						cur.copy(
+							bpm = estimate.bpm,
+							beatOffsetSec = estimate.offsetSeconds,
+							detectingBpm = false,
+						),
+					)
+				} else {
+					updateState(cur.copy(detectingBpm = false))
+				}
+			}
+		}, "OpenMosh-BPM").start()
+	}
+
+	/** Decodes up to 45s of mono float PCM (decimated toward ~22 kHz) for fast BPM estimation. */
+	private fun decodeExcerptForTempo(file: File, probe: TrackProbe): Pair<FloatArray, Int>? {
+		val extractor = MediaExtractor()
+		var decoder: MediaCodec? = null
+		return try {
+			extractor.setDataSource(file.absolutePath)
+			extractor.selectTrack(probe.trackIndex)
+			val format = extractor.getTrackFormat(probe.trackIndex)
+			val dec = MediaCodec.createDecoderByType(probe.mime)
+			dec.configure(format, null, null, 0)
+			dec.start()
+			decoder = dec
+
+			var sampleRate = probe.sampleRate
+			var srcChannels = probe.sourceChannels
+			var decimate = (sampleRate / TEMPO_TARGET_RATE).coerceAtLeast(1)
+			var outRate = sampleRate / decimate
+			val maxOutSamples = outRate * TEMPO_MAX_SECONDS
+			val out = FloatArray(maxOutSamples)
+			var outCount = 0
+			var frameCounter = 0
+
+			val info = MediaCodec.BufferInfo()
+			var inputEos = false
+			while (outCount < out.size) {
+				if (!inputEos) {
+					val inIdx = dec.dequeueInputBuffer(10_000L)
+					if (inIdx >= 0) {
+						val inBuf = dec.getInputBuffer(inIdx)
+						if (inBuf != null) {
+							inBuf.clear()
+							val read = extractor.readSampleData(inBuf, 0)
+							if (read < 0) {
+								dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+								inputEos = true
+							} else {
+								val pts = extractor.sampleTime.coerceAtLeast(0L)
+								dec.queueInputBuffer(inIdx, 0, read, pts, 0)
+								extractor.advance()
+							}
+						}
+					}
+				}
+				val outIdx = dec.dequeueOutputBuffer(info, 10_000L)
+				when {
+					outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+						val outFmt = dec.outputFormat
+						if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+							sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 96000)
+							decimate = (sampleRate / TEMPO_TARGET_RATE).coerceAtLeast(1)
+							outRate = sampleRate / decimate
+						}
+						if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+							srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+						}
+					}
+					outIdx >= 0 -> {
+						val outBuf = dec.getOutputBuffer(outIdx)
+						if (outBuf != null && info.size > 0) {
+							outBuf.position(info.offset)
+							outBuf.limit(info.offset + info.size)
+							val sb = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+							val total = sb.remaining()
+							val frames = total / srcChannels
+							val invScale = 1f / (32768f * srcChannels)
+							var f = 0
+							while (f < frames && outCount < out.size) {
+								var sum = 0f
+								for (c in 0 until srcChannels) sum += sb.get()
+								if (frameCounter % decimate == 0) {
+									out[outCount++] = sum * invScale
+								}
+								frameCounter++
+								f++
+							}
+						}
+						val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+						dec.releaseOutputBuffer(outIdx, false)
+						if (eos) break
+					}
+					outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputEos -> break
+				}
+			}
+			if (outCount < outRate) null else out.copyOf(outCount) to outRate
+		} catch (t: Throwable) {
+			Log.e(TAG, "tempo decode failed", t)
+			null
+		} finally {
+			quietly { decoder?.stop() }
+			quietly { decoder?.release() }
+			quietly { extractor.release() }
+		}
 	}
 
 	fun togglePlayPause() {
@@ -242,9 +509,16 @@ class AudioSourceController(private val context: Context) {
 	}
 
 	fun stop() {
+		bpmGeneration.incrementAndGet()
 		stopWorker()
 		activeTrackFile?.delete()
 		activeTrackFile = null
+		resetTapState()
+		trackBpm = null
+		trackBeatOffsetSec = 0.0
+		micBpm = null
+		syncedTrackTimeSec = 0.0
+		syncedAtNanos = 0L
 		analyzer.reset()
 		updateState(AudioSourceState.Off)
 	}
@@ -300,6 +574,7 @@ class AudioSourceController(private val context: Context) {
 
 	private class QueuedPcm(
 		val startFrame: Long,
+		val trackTimeSec: Double,
 		val samples: ShortArray,
 		val sampleCount: Int,
 		val sampleRate: Int,
@@ -332,6 +607,7 @@ class AudioSourceController(private val context: Context) {
 			val sliceBuf = ShortArray(TRACK_CHUNK_FRAMES * 2)
 			val syncQueue = ArrayDeque<QueuedPcm>()
 			var framesWritten = 0L
+			var songFramesWritten = 0L
 			var lastHeadRaw = 0L
 			var headWrapOffset = 0L
 
@@ -347,6 +623,8 @@ class AudioSourceController(private val context: Context) {
 				val head = currentPlayHead(track)
 				while (syncQueue.isNotEmpty() && (syncQueue.peekFirst()!!.startFrame <= head || syncQueue.size > MAX_SYNC_QUEUE)) {
 					val item = syncQueue.removeFirst()
+					syncedTrackTimeSec = item.trackTimeSec
+					syncedAtNanos = System.nanoTime()
 					analyzer.pushPcm(item.samples, item.sampleCount, item.sampleRate, item.channels)
 					pcmSink?.invoke(item.samples, item.sampleCount, item.channels)
 				}
@@ -377,6 +655,9 @@ class AudioSourceController(private val context: Context) {
 					}
 					syncQueue.clear()
 					framesWritten = 0L
+					songFramesWritten = 0L
+					syncedTrackTimeSec = 0.0
+					syncedAtNanos = 0L
 					lastHeadRaw = 0L
 					headWrapOffset = 0L
 					inputEos = false
@@ -427,6 +708,9 @@ class AudioSourceController(private val context: Context) {
 							audioTrack = buildAudioTrack(sampleRate, outChannels).also { it.play() }
 							syncQueue.clear()
 							framesWritten = 0L
+							songFramesWritten = 0L
+							syncedTrackTimeSec = 0.0
+							syncedAtNanos = 0L
 							lastHeadRaw = 0L
 							headWrapOffset = 0L
 							val cur = state
@@ -453,12 +737,16 @@ class AudioSourceController(private val context: Context) {
 								val outSamples = takeFrames * outChannels
 								convertChannels(raw, framePos, takeFrames, srcChannels, outChannels, sliceBuf)
 								val chunkStart = framesWritten
+								val chunkTrackSec = songFramesWritten.toDouble() / sampleRate
 								val writtenSamples = audioTrack?.write(sliceBuf, 0, outSamples, AudioTrack.WRITE_BLOCKING) ?: outSamples
 								if (writtenSamples > 0) {
-									framesWritten += writtenSamples / outChannels
+									val writtenFrames = writtenSamples / outChannels
+									framesWritten += writtenFrames
+									songFramesWritten += writtenFrames
 									syncQueue.addLast(
 										QueuedPcm(
 											startFrame = chunkStart,
+											trackTimeSec = chunkTrackSec,
 											samples = sliceBuf.copyOf(writtenSamples),
 											sampleCount = writtenSamples,
 											sampleRate = sampleRate,
@@ -476,6 +764,7 @@ class AudioSourceController(private val context: Context) {
 							// Loop seamlessly from the start.
 							extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
 							dec.flush()
+							songFramesWritten = 0L
 							inputEos = false
 						}
 					}
@@ -574,5 +863,8 @@ class AudioSourceController(private val context: Context) {
 		const val MIC_CHUNK_FRAMES = 256
 		const val TRACK_CHUNK_FRAMES = 512
 		const val MAX_SYNC_QUEUE = 48
+		const val TEMPO_TARGET_RATE = 22050
+		const val TEMPO_MAX_SECONDS = 45
+		const val TAP_RESET_MS = 2000.0
 	}
 }

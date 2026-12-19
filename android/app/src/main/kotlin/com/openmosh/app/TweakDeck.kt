@@ -635,7 +635,15 @@ fun TweakDeck(
 					},
 				)
 			} else if (activeLink != null) {
-				val params = activeLink.effect.params
+				val hasSync = activeLink.effect.params.any { it.key == "sync" }
+				val beatSynced = hasSync && activeLink.values["sync"]?.toString() == "beat"
+				val params = activeLink.effect.params.filter { p ->
+					when {
+						beatSynced && p.key == "speed" -> false
+						hasSync && !beatSynced && p.key == "division" -> false
+						else -> true
+					}
+				}
 				val hasXy = xyPair?.second != null
 
 				// Sub-row 2a: Parameter selector strip

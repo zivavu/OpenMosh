@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openmosh.engine.AudioLevels
 import com.openmosh.engine.AudioReactiveMode
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
@@ -61,11 +63,14 @@ fun AudioSheet(
 	reactiveIntensity: Float,
 	hasAudioBarsInChain: Boolean,
 	readLevels: () -> AudioLevels,
+	readBeatPhase: () -> Double?,
 	onToggleMic: () -> Unit,
 	onPickVideoAudio: () -> Unit,
 	onPickAudioFile: () -> Unit,
 	onTogglePlayPause: () -> Unit,
 	onRestartTrack: () -> Unit,
+	onTapTempo: () -> Unit,
+	onScaleBpm: (Double) -> Unit,
 	onStopAudio: () -> Unit,
 	onReactiveModeChange: (AudioReactiveMode) -> Unit,
 	onReactiveIntensityChange: (Float) -> Unit,
@@ -74,13 +79,22 @@ fun AudioSheet(
 ) {
 	val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 	var levels by remember { mutableStateOf(AudioLevels.SILENT) }
+	var beatFlash by remember { mutableStateOf(false) }
 
 	LaunchedEffect(sourceState) {
 		while (sourceState != AudioSourceState.Off) {
 			levels = readLevels()
+			val phase = readBeatPhase()
+			beatFlash = if (phase != null) {
+				val frac = ((phase % 1.0) + 1.0) % 1.0
+				frac < 0.22
+			} else {
+				false
+			}
 			delay(33)
 		}
 		levels = AudioLevels.SILENT
+		beatFlash = false
 	}
 
 	ModalBottomSheet(
@@ -140,8 +154,11 @@ fun AudioSheet(
 				ActiveAudioCard(
 					sourceState = sourceState,
 					levels = levels,
+					beatFlash = beatFlash,
 					onTogglePlayPause = onTogglePlayPause,
 					onRestartTrack = onRestartTrack,
+					onTapTempo = onTapTempo,
+					onScaleBpm = onScaleBpm,
 				)
 				Spacer(Modifier.height(12.dp))
 			}
@@ -311,9 +328,18 @@ fun AudioSheet(
 private fun ActiveAudioCard(
 	sourceState: AudioSourceState,
 	levels: AudioLevels,
+	beatFlash: Boolean,
 	onTogglePlayPause: () -> Unit,
 	onRestartTrack: () -> Unit,
+	onTapTempo: () -> Unit,
+	onScaleBpm: (Double) -> Unit,
 ) {
+	val bpm = when (sourceState) {
+		is AudioSourceState.Track -> sourceState.bpm
+		is AudioSourceState.Mic -> sourceState.bpm
+		AudioSourceState.Off -> null
+	}
+	val detectingBpm = sourceState is AudioSourceState.Track && sourceState.detectingBpm
 	Column(
 		modifier = Modifier
 			.fillMaxWidth()
@@ -342,7 +368,7 @@ private fun ActiveAudioCard(
 			Column(Modifier.weight(1f)) {
 				Text(
 					text = when (sourceState) {
-						AudioSourceState.Mic -> "Microphone"
+						is AudioSourceState.Mic -> "Microphone"
 						is AudioSourceState.Track -> sourceState.title
 						AudioSourceState.Off -> ""
 					},
@@ -354,7 +380,7 @@ private fun ActiveAudioCard(
 				)
 				Text(
 					text = when (sourceState) {
-						AudioSourceState.Mic -> "Live input"
+						is AudioSourceState.Mic -> "Live input"
 						is AudioSourceState.Track -> if (sourceState.fromVideo) "From video · Looping" else "Audio file · Looping"
 						AudioSourceState.Off -> ""
 					},
@@ -388,6 +414,70 @@ private fun ActiveAudioCard(
 			BandMeter("Mid", levels.mid, Modifier.weight(1f))
 			BandMeter("High", levels.high, Modifier.weight(1f))
 		}
+
+		Spacer(Modifier.height(12.dp))
+		HorizontalDivider(color = OpenMoshColors.Line)
+		Spacer(Modifier.height(10.dp))
+
+		Row(
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(8.dp),
+			modifier = Modifier.fillMaxWidth(),
+		) {
+			Box(
+				modifier = Modifier
+					.size(8.dp)
+					.clip(CircleShape)
+					.background(
+						when {
+							beatFlash -> OpenMoshColors.Live
+							bpm != null -> OpenMoshColors.LiveDim
+							else -> OpenMoshColors.TextMuted.copy(alpha = 0.4f)
+						},
+					),
+			)
+			Text(
+				text = when {
+					detectingBpm -> "Measuring BPM..."
+					bpm != null -> "${formatBpm(bpm)} BPM"
+					else -> "Tap to set BPM"
+				},
+				color = if (bpm != null) OpenMoshColors.TextPrimary else OpenMoshColors.TextSecondary,
+				fontSize = 13.sp,
+				fontWeight = FontWeight.Medium,
+				modifier = Modifier.weight(1f),
+			)
+			if (bpm != null) {
+				TempoChip("÷2", onClick = { onScaleBpm(0.5) })
+				TempoChip("×2", onClick = { onScaleBpm(2.0) })
+			}
+			TempoChip("Tap", highlighted = bpm == null && !detectingBpm, onClick = onTapTempo)
+		}
+	}
+}
+
+@Composable
+private fun TempoChip(label: String, highlighted: Boolean = false, onClick: () -> Unit) {
+	Text(
+		text = label,
+		color = if (highlighted) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
+		fontSize = 12.sp,
+		fontWeight = FontWeight.SemiBold,
+		modifier = Modifier
+			.clip(RoundedCornerShape(999.dp))
+			.background(if (highlighted) OpenMoshColors.Live else OpenMoshColors.Surface)
+			.border(1.dp, if (highlighted) OpenMoshColors.Live else OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+			.clickable(onClick = onClick)
+			.padding(horizontal = 11.dp, vertical = 5.dp),
+	)
+}
+
+private fun formatBpm(bpm: Double): String {
+	val rounded = (bpm * 10.0).roundToInt() / 10.0
+	return if (abs(rounded - rounded.roundToInt()) < 0.05) {
+		rounded.roundToInt().toString()
+	} else {
+		String.format(Locale.US, "%.1f", rounded)
 	}
 }
 
