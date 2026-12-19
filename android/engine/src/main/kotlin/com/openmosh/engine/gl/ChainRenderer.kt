@@ -37,6 +37,7 @@ private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
 	val uResolution = GLES30.glGetUniformLocation(handle, "u_resolution")
 	val uTime = GLES30.glGetUniformLocation(handle, "u_time")
 	val uDelta = GLES30.glGetUniformLocation(handle, "u_delta")
+	val uMediaFill = GLES30.glGetUniformLocation(handle, "u_mediaFill")
 	val paramLocations = IntArray(uniformNames.size) { i ->
 		GLES30.glGetUniformLocation(handle, uniformNames[i])
 	}
@@ -355,6 +356,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		if (prog.uResolution >= 0) GLES30.glUniform2f(prog.uResolution, frameW, frameH)
 		if (prog.uTime >= 0) GLES30.glUniform1f(prog.uTime, clock.time.toFloat())
 		if (prog.uDelta >= 0) GLES30.glUniform1f(prog.uDelta, clock.delta.toFloat())
+		if (prog.uMediaFill >= 0) GLES30.glUniform1f(prog.uMediaFill, 1f)
 		val locs = prog.paramLocations
 		for (k in uniforms.indices) {
 			val at = locs[k]
