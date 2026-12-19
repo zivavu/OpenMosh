@@ -1,7 +1,6 @@
 package com.openmosh.engine
 
 import java.io.File
-import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -60,21 +59,5 @@ class EffectPackTest {
 		assertEquals(2.0, clock.time, 1e-9)
 		clock.advance(0.5, mapOf("speed" to 0.0))
 		assertEquals(0.0, clock.time, 1e-9)
-	}
-
-	@Test
-	fun quickRollStaysInStageOrderAndMoshRanges() {
-		repeat(200) { seed ->
-			val chain = QuickRoll.roll(pack, Random(seed))
-			assertTrue(chain.size in 1..3)
-			val stages = chain.map { pack.stages.indexOf(it.effect.curation!!.stage) }
-			assertEquals(stages.sorted(), stages)
-			assertEquals(chain.size, chain.map { it.effect.curation!!.family }.toSet().size)
-			for (link in chain)
-				for (p in link.effect.params.filterIsInstance<Param.Range>()) {
-					val v = link.values[p.key] as Double
-					assertTrue("${link.effect.id}.${p.key}=$v", v >= p.min && v <= p.max)
-				}
-		}
 	}
 }

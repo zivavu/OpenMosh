@@ -45,8 +45,8 @@ may run an older catalog than the web.
 - An effect whose `uniforms` is null, or whose `handPort` lists something, needs Kotlin
   ported from its web file before it runs. The engine only runs `isSinglePass` effects
   so far: no pre-passes, feedback, audio, beat sync or hand-ported rules yet.
-- `QuickRoll` is a stand-in for the web's curated mosh (`editor/curated-mosh.ts`), not a
-  port of it.
+- `CuratedMosh` ports the web's curated mosh (`editor/curated-mosh.ts`, `rollCurated`)
+  and `FrameCheck` its dead frame check (`editor/frame-check.ts`). Change them together.
 
 ## Conventions
 
