@@ -13,6 +13,9 @@ platform 37.2:
 ./gradlew lintDebug
 ```
 
+When finishing Android work, install the debug build onto the connected phone with
+`./gradlew :app:installDebug` (or `:app:assembleDebug` if no device is attached).
+
 Repo in WSL: run the Linux Android Studio inside WSL (it opens through WSLg), with
 the SDK and JDK in WSL too. Windows' Studio can't sync a project in WSL: it rejects a
 JDK there, and Gradle on its Windows JDK can't lock files on `\\wsl.localhost`. Reach
