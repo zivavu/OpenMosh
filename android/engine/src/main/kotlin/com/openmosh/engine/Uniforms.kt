@@ -12,8 +12,19 @@ sealed interface UniformValue {
 }
 
 object Uniforms {
+	private val AUDIO_BARS_UNIFORMS = listOf(
+		"u_bars", "u_height", "u_gain", "u_punch", "u_opacity",
+		"u_anchor", "u_style", "u_peaks", "u_color",
+	)
+
+	/** Ordered uniform names matching [resolve] for this effect. */
+	fun uniformNames(effect: Effect): List<String> =
+		if (effect.isAudioBars) AUDIO_BARS_UNIFORMS
+		else requireNotNull(effect.uniforms) { "${effect.id} needs hand-ported uniforms" }.map { it.uniform }
+
 	/** What an effect's bindings set for these values, the way its web setUniforms would. */
 	fun resolve(effect: Effect, values: Map<String, Any>): List<UniformValue> {
+		if (effect.isAudioBars) return resolveAudioBars(effect, values)
 		val bindings = requireNotNull(effect.uniforms) { "${effect.id} needs hand-ported uniforms" }
 		return bindings.map { b ->
 			val v = values[b.param] ?: effect.params.first { it.key == b.param }.defaultValue
@@ -34,6 +45,30 @@ object Uniforms {
 				}
 			}
 		}
+	}
+
+	private fun resolveAudioBars(effect: Effect, values: Map<String, Any>): List<UniformValue> {
+		fun param(key: String): Any = values[key] ?: effect.params.first { it.key == key }.defaultValue
+		val punch = number(param("punch"))
+		val anchor = when (param("anchor").toString()) {
+			"top" -> 1
+			"center" -> 2
+			else -> 0
+		}
+		val style = if (param("style").toString() == "segmented") 1 else 0
+		val peaks = if (number(param("peaks")) == 0.0) 0 else 1
+		val (r, g, b) = hexToVec3(param("color").toString())
+		return listOf(
+			UniformValue.F1("u_bars", number(param("bars")).toFloat()),
+			UniformValue.F1("u_height", number(param("height")).toFloat()),
+			UniformValue.F1("u_gain", number(param("gain")).toFloat()),
+			UniformValue.F1("u_punch", AudioAnalyzer.punchExponent(punch).toFloat()),
+			UniformValue.F1("u_opacity", number(param("opacity")).toFloat()),
+			UniformValue.I1("u_anchor", anchor),
+			UniformValue.I1("u_style", style),
+			UniformValue.I1("u_peaks", peaks),
+			UniformValue.F3("u_color", r, g, b),
+		)
 	}
 
 	/** The size effects measure their pixels in: the render's aspect at a fixed short side. */
