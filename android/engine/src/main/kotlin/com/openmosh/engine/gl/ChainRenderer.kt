@@ -3,10 +3,15 @@ package com.openmosh.engine.gl
 import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.util.Log
+import com.openmosh.engine.AudioAnalyzer
+import com.openmosh.engine.AudioReactiveMode
+import com.openmosh.engine.AudioReactivity
+import com.openmosh.engine.AudioSnapshot
 import com.openmosh.engine.Effect
 import com.openmosh.engine.EffectClock
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.RenderSizing
+import com.openmosh.engine.SpectrumBars
 import com.openmosh.engine.UniformValue
 import com.openmosh.engine.Uniforms
 import java.nio.ByteBuffer
@@ -24,15 +29,19 @@ class Frame internal constructor(val fbo: Int, val texture: Int, val width: Int,
 /** A chain with pre-resolved uniforms and the clocks it runs on, kept while near the screen. */
 class RunningChain(val links: List<ChainLink>) {
 	val clocks = links.map { EffectClock(it.effect.rate) }
+	val spectrumBars: List<SpectrumBars?> = links.map { if (it.effect.isAudioBars) SpectrumBars() else null }
 	val uniforms: List<List<UniformValue>> = links.map { link ->
-		if (link.effect.isSinglePass) Uniforms.resolve(link.effect, link.values) else emptyList()
+		if (link.effect.isSupported) Uniforms.resolve(link.effect, link.values) else emptyList()
 	}
 	val firstAnimated: Int = links.indexOfFirst { it.effect.animated }
+	val firstAudioReactive: Int = links.indexOfFirst { it.effect.isAudioBars || it.effect.curation?.amount != null }
 	val isAnimated: Boolean get() = firstAnimated >= 0
+	val hasAudioBars: Boolean = links.any { it.effect.isAudioBars }
 }
 
 private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
 	val uTexture = GLES30.glGetUniformLocation(handle, "u_texture")
+	val uSpectrum = GLES30.glGetUniformLocation(handle, "u_spectrum")
 	val uFlipY = GLES30.glGetUniformLocation(handle, "u_flipY")
 	val uResolution = GLES30.glGetUniformLocation(handle, "u_resolution")
 	val uTime = GLES30.glGetUniformLocation(handle, "u_time")
@@ -72,6 +81,9 @@ class ChainRenderer(private val pack: EffectPack) {
 	private var sampleFence = 0L
 	private var sampleW = 0
 	private var sampleH = 0
+	private var spectrumTex = 0
+	private var spectrumW = 0
+	private val spectrumBuf: ByteBuffer = ByteBuffer.allocateDirect(MAX_SPECTRUM_BARS * 2)
 
 	fun onSurfaceCreated() {
 		programs.clear()
@@ -91,6 +103,8 @@ class ChainRenderer(private val pack: EffectPack) {
 		sampleFence = 0L
 		sampleW = 0
 		sampleH = 0
+		spectrumTex = 0
+		spectrumW = 0
 		GLES30.glDisable(GLES30.GL_DEPTH_TEST)
 		GLES30.glDisable(GLES30.GL_STENCIL_TEST)
 		GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -162,8 +176,28 @@ class ChainRenderer(private val pack: EffectPack) {
 		into: Frame,
 		fromIndex: Int = 0,
 		toIndex: Int = chain.links.size,
+		audio: AudioSnapshot? = null,
+		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
+		reactiveIntensity: Float = 0.8f,
 	) {
-		if (runRange(chain, fromIndex, toIndex, source, sourceW, sourceH, dt, into.width, into.height, into.fbo, useSamplePing = false)) {
+		if (
+			runRange(
+				chain,
+				fromIndex,
+				toIndex,
+				source,
+				sourceW,
+				sourceH,
+				dt,
+				into.width,
+				into.height,
+				into.fbo,
+				useSamplePing = false,
+				audio = audio,
+				reactiveMode = reactiveMode,
+				reactiveIntensity = reactiveIntensity,
+			)
+		) {
 			return
 		}
 		bindOffscreen(into.fbo, into.width, into.height)
@@ -200,10 +234,23 @@ class ChainRenderer(private val pack: EffectPack) {
 		outW: Int,
 		outH: Int,
 		dt: Double = 0.0,
+		audio: AudioSnapshot? = null,
+		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
+		reactiveIntensity: Float = 0.8f,
 	): Bitmap {
 		val target = frame(outW, outH)
 		try {
-			render(chain, source, sourceW, sourceH, dt, target)
+			render(
+				chain,
+				source,
+				sourceW,
+				sourceH,
+				dt,
+				target,
+				audio = audio,
+				reactiveMode = reactiveMode,
+				reactiveIntensity = reactiveIntensity,
+			)
 			val buf = ByteBuffer.allocateDirect(outW * outH * 4)
 			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fbo)
 			GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
@@ -285,6 +332,9 @@ class ChainRenderer(private val pack: EffectPack) {
 		passH: Int,
 		intoFbo: Int,
 		useSamplePing: Boolean,
+		audio: AudioSnapshot? = null,
+		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
+		reactiveIntensity: Float = 0.8f,
 	): Boolean {
 		var lastRunnable = -1
 		for (i in fromIndex until toIndex) {
@@ -312,6 +362,8 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glBindVertexArray(quad)
 		var input = source
 		var ping = 0
+		val modulate = audio != null && audio.active &&
+			reactiveMode != AudioReactiveMode.OFF && reactiveIntensity > 0.001f
 		for (i in fromIndex..lastRunnable) {
 			val link = chain.links[i]
 			val prog = programs[link.effect.id] ?: continue
@@ -323,13 +375,87 @@ class ChainRenderer(private val pack: EffectPack) {
 			} else {
 				bindOffscreen(pingFbos[ping], passW, passH)
 			}
-			draw(prog, link, clock, chain.uniforms[i], input, frameW, frameH)
+			var boundSpectrum = 0
+			if (link.effect.isAudioBars) {
+				val barsState = chain.spectrumBars[i]
+				if (barsState != null) {
+					val barCount = ((link.values["bars"] as? Number)?.toInt() ?: 48).coerceIn(1, MAX_SPECTRUM_BARS)
+					val smoothing = (link.values["smoothing"] as? Number)?.toDouble() ?: AudioAnalyzer.DEFAULT_SMOOTHING
+					val bytes = barsState.step(
+						bins = if (audio?.active == true) audio.bins else null,
+						sampleRate = audio?.sampleRate ?: 44100,
+						dt = dt,
+						barCount = barCount,
+						smoothing = smoothing,
+					)
+					boundSpectrum = uploadSpectrum(bytes, barCount)
+				}
+			}
+			val uniforms = if (modulate && !link.effect.isAudioBars && link.effect.curation?.amount != null) {
+				val modulated = AudioReactivity.modulateValues(
+					link.effect,
+					link.values,
+					audio.levels,
+					reactiveMode,
+					reactiveIntensity,
+				)
+				Uniforms.resolve(link.effect, modulated)
+			} else {
+				chain.uniforms[i]
+			}
+			draw(prog, link, clock, uniforms, input, boundSpectrum, frameW, frameH)
 			if (!last) {
 				input = pingTargets[ping]
 				ping = ping xor 1
 			}
 		}
 		return true
+	}
+
+	private fun uploadSpectrum(rgBytes: ByteArray, barCount: Int): Int {
+		if (spectrumTex == 0) {
+			GLES30.glGenTextures(1, tmpId, 0)
+			spectrumTex = tmpId[0]
+			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, spectrumTex)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_NEAREST)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_NEAREST)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+			spectrumW = 0
+		} else {
+			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, spectrumTex)
+		}
+		spectrumBuf.clear()
+		spectrumBuf.put(rgBytes, 0, barCount * 2)
+		spectrumBuf.flip()
+		GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+		if (spectrumW != barCount) {
+			GLES30.glTexImage2D(
+				GLES30.GL_TEXTURE_2D,
+				0,
+				GLES30.GL_RG8,
+				barCount,
+				1,
+				0,
+				GLES30.GL_RG,
+				GLES30.GL_UNSIGNED_BYTE,
+				spectrumBuf,
+			)
+			spectrumW = barCount
+		} else {
+			GLES30.glTexSubImage2D(
+				GLES30.GL_TEXTURE_2D,
+				0,
+				0,
+				0,
+				barCount,
+				1,
+				GLES30.GL_RG,
+				GLES30.GL_UNSIGNED_BYTE,
+				spectrumBuf,
+			)
+		}
+		return spectrumTex
 	}
 
 	private fun bindOffscreen(fbo: Int, w: Int, h: Int) {
@@ -344,6 +470,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		clock: EffectClock,
 		uniforms: List<UniformValue>,
 		input: Int,
+		spectrumTexture: Int,
 		frameW: Float,
 		frameH: Float,
 	) {
@@ -352,6 +479,12 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
 		Gl.clampAndFilter(linear = link.effect.main.linearFilter)
 		if (prog.uTexture >= 0) GLES30.glUniform1i(prog.uTexture, 0)
+		if (prog.uSpectrum >= 0 && spectrumTexture != 0) {
+			GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, spectrumTexture)
+			GLES30.glUniform1i(prog.uSpectrum, 1)
+			GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+		}
 		if (prog.uFlipY >= 0) GLES30.glUniform1f(prog.uFlipY, 1f)
 		if (prog.uResolution >= 0) GLES30.glUniform2f(prog.uResolution, frameW, frameH)
 		if (prog.uTime >= 0) GLES30.glUniform1f(prog.uTime, clock.time.toFloat())
@@ -371,10 +504,10 @@ class ChainRenderer(private val pack: EffectPack) {
 	}
 
 	private fun program(effect: Effect): CompiledProgram {
-		require(effect.isSinglePass) { "${effect.id} needs more than one plain pass" }
+		require(effect.isSupported) { "${effect.id} needs more than one plain pass" }
 		return programs.getOrPut(effect.id) {
 			val handle = Gl.program(pack.vertex, effect.main.fragment)
-			CompiledProgram(handle, effect.uniforms!!.map { it.uniform })
+			CompiledProgram(handle, Uniforms.uniformNames(effect))
 		}
 	}
 
@@ -416,6 +549,7 @@ fun fitSize(srcW: Int, srcH: Int, viewW: Int, viewH: Int): Pair<Int, Int> =
 
 private const val TAG = "ChainRenderer"
 private const val MAX_POOLED_FRAMES = 8
+private const val MAX_SPECTRUM_BARS = 128
 
 private const val COPY_FRAGMENT = """#version 300 es
 precision highp float;
