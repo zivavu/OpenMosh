@@ -156,6 +156,20 @@ fun TweakDeck(
 	val singlePassEffects = remember(pack) {
 		pack.effects.filter { it.isSinglePass }.sortedBy { it.name }
 	}
+	val curatedPool = remember(pack) { CuratedMosh.pool(pack) }
+
+	fun addRandomEffect() {
+		val existing = links.map { it.effect.id }.toSet()
+		val candidates = curatedPool.filter { it.id !in existing }.ifEmpty { curatedPool }
+		if (candidates.isEmpty()) return
+		val picked = candidates[random.nextInt(candidates.size)]
+		val added = ChainLink(picked, CuratedMosh.values(picked, random))
+		val next = links + added
+		onChangeLinks(next)
+		selectedIndex = next.lastIndex
+		addingEffect = false
+		searchState.setTextAndPlaceCursorAtEnd("")
+	}
 
 	val chromeAlpha by animateFloatAsState(
 		targetValue = if (scrubbing) 0.18f else 1f,
@@ -549,6 +563,32 @@ fun TweakDeck(
 								contentDescription = if (addingEffect) "Close picker" else "Add effect",
 								tint = if (addingEffect) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
 								modifier = Modifier.size(16.dp),
+							)
+						}
+					}
+					item(key = "add-random-btn") {
+						Row(
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(4.dp),
+							modifier = Modifier
+								.height(32.dp)
+								.clip(RoundedCornerShape(999.dp))
+								.background(OpenMoshColors.PillGlass)
+								.border(1.dp, OpenMoshColors.Mosh.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
+								.clickable { addRandomEffect() }
+								.padding(horizontal = 10.dp),
+						) {
+							Icon(
+								imageVector = MoshIcons.Dice,
+								contentDescription = "Add random effect",
+								tint = OpenMoshColors.Mosh,
+								modifier = Modifier.size(14.dp),
+							)
+							Text(
+								text = "Random",
+								color = OpenMoshColors.Mosh,
+								fontSize = 12.sp,
+								fontWeight = FontWeight.Medium,
 							)
 						}
 					}
