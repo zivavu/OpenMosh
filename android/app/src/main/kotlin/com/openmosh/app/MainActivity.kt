@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,9 +29,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,9 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.openmosh.engine.AudioReactiveMode
@@ -112,14 +119,14 @@ class MainActivity : ComponentActivity() {
 
 		setContent {
 			val scope = rememberCoroutineScope()
-			var loadingAudioTrack by remember { mutableStateOf(false) }
+			var loadingAudioKind by remember { mutableStateOf<LoadingAudioKind?>(null) }
 
 			fun loadAudioTrack(uri: Uri, fromVideo: Boolean) {
-				if (loadingAudioTrack) return
-				loadingAudioTrack = true
+				if (loadingAudioKind != null) return
+				loadingAudioKind = if (fromVideo) LoadingAudioKind.VIDEO else LoadingAudioKind.FILE
 				scope.launch {
 					val result = audioController.loadTrack(uri, fromVideo)
-					loadingAudioTrack = false
+					loadingAudioKind = null
 					result.onSuccess { track ->
 						toastMessage = "Loaded \"${track.title}\""
 					}.onFailure { err ->
@@ -762,10 +769,42 @@ class MainActivity : ComponentActivity() {
 						)
 					}
 
+					AnimatedVisibility(
+						visible = loadingAudioKind != null && !showingAudio && !previewOpen,
+						enter = fadeIn(),
+						exit = fadeOut(),
+						modifier = Modifier
+							.align(Alignment.TopCenter)
+							.safeDrawingPadding()
+							.padding(top = 64.dp),
+					) {
+						Row(
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+							modifier = Modifier
+								.clip(RoundedCornerShape(999.dp))
+								.background(OpenMoshColors.ScrimGlass)
+								.border(1.dp, OpenMoshColors.Live.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+								.padding(horizontal = 14.dp, vertical = 7.dp),
+						) {
+							CircularProgressIndicator(
+								color = OpenMoshColors.Live,
+								strokeWidth = 2.dp,
+								modifier = Modifier.size(14.dp),
+							)
+							Text(
+								text = if (loadingAudioKind == LoadingAudioKind.VIDEO) "Extracting audio..." else "Loading audio...",
+								color = OpenMoshColors.TextPrimary,
+								fontSize = 13.sp,
+								fontWeight = FontWeight.Medium,
+							)
+						}
+					}
+
 					if (showingAudio) {
 						AudioSheet(
 							sourceState = audioState,
-							loadingTrack = loadingAudioTrack,
+							loadingKind = loadingAudioKind,
 							reactiveMode = audioReactiveMode,
 							reactiveIntensity = audioReactiveIntensity,
 							hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,

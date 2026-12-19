@@ -17,9 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -44,12 +46,17 @@ import com.openmosh.engine.AudioReactiveMode
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
+enum class LoadingAudioKind {
+	VIDEO,
+	FILE,
+}
+
 /** Bottom sheet for choosing live mic or track audio and tuning audio reactivity. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioSheet(
 	sourceState: AudioSourceState,
-	loadingTrack: Boolean,
+	loadingKind: LoadingAudioKind?,
 	reactiveMode: AudioReactiveMode,
 	reactiveIntensity: Float,
 	hasAudioBarsInChain: Boolean,
@@ -117,6 +124,18 @@ fun AudioSheet(
 
 			Spacer(Modifier.height(12.dp))
 
+			if (loadingKind != null) {
+				LinearProgressIndicator(
+					color = OpenMoshColors.Live,
+					trackColor = OpenMoshColors.Sunken,
+					modifier = Modifier
+						.fillMaxWidth()
+						.height(3.dp)
+						.clip(RoundedCornerShape(999.dp)),
+				)
+				Spacer(Modifier.height(12.dp))
+			}
+
 			if (sourceState != AudioSourceState.Off) {
 				ActiveAudioCard(
 					sourceState = sourceState,
@@ -127,29 +146,32 @@ fun AudioSheet(
 				Spacer(Modifier.height(12.dp))
 			}
 
+			val loading = loadingKind != null
 			Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 				AudioSourceRow(
 					icon = MoshIcons.Mic,
 					title = if (sourceState is AudioSourceState.Mic) "Microphone is live" else "Live microphone",
 					subtitle = "React to room sound and record it into videos",
 					active = sourceState is AudioSourceState.Mic,
-					enabled = !loadingTrack,
+					enabled = !loading,
 					onClick = onToggleMic,
 				)
 				AudioSourceRow(
 					icon = MoshIcons.VideoClip,
-					title = if (loadingTrack) "Loading audio..." else "Sound from a video",
+					title = if (loadingKind == LoadingAudioKind.VIDEO) "Extracting audio..." else "Sound from a video",
 					subtitle = "Pull the audio track from any video in your gallery",
 					active = sourceState is AudioSourceState.Track && sourceState.fromVideo,
-					enabled = !loadingTrack,
+					loading = loadingKind == LoadingAudioKind.VIDEO,
+					enabled = !loading,
 					onClick = onPickVideoAudio,
 				)
 				AudioSourceRow(
 					icon = MoshIcons.Music,
-					title = "Audio file",
+					title = if (loadingKind == LoadingAudioKind.FILE) "Loading audio..." else "Audio file",
 					subtitle = "Pick an MP3, WAV, or M4A from your phone",
 					active = sourceState is AudioSourceState.Track && !sourceState.fromVideo,
-					enabled = !loadingTrack,
+					loading = loadingKind == LoadingAudioKind.FILE,
+					enabled = !loading,
 					onClick = onPickAudioFile,
 				)
 			}
@@ -426,6 +448,7 @@ private fun AudioSourceRow(
 	title: String,
 	subtitle: String,
 	active: Boolean,
+	loading: Boolean = false,
 	enabled: Boolean,
 	onClick: () -> Unit,
 ) {
@@ -434,10 +457,10 @@ private fun AudioSourceRow(
 		modifier = Modifier
 			.fillMaxWidth()
 			.clip(RoundedCornerShape(14.dp))
-			.background(if (active) OpenMoshColors.LiveDim.copy(alpha = 0.35f) else OpenMoshColors.Raised)
+			.background(if (active || loading) OpenMoshColors.LiveDim.copy(alpha = 0.35f) else OpenMoshColors.Raised)
 			.border(
 				width = 1.dp,
-				color = if (active) OpenMoshColors.Live else OpenMoshColors.Line,
+				color = if (active || loading) OpenMoshColors.Live else OpenMoshColors.Line,
 				shape = RoundedCornerShape(14.dp),
 			)
 			.clickable(enabled = enabled, onClick = onClick)
@@ -448,14 +471,22 @@ private fun AudioSourceRow(
 			modifier = Modifier
 				.size(38.dp)
 				.clip(CircleShape)
-				.background(if (active) OpenMoshColors.Live else OpenMoshColors.Surface),
+				.background(if (active && !loading) OpenMoshColors.Live else OpenMoshColors.Surface),
 		) {
-			Icon(
-				imageVector = icon,
-				contentDescription = null,
-				tint = if (active) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
-				modifier = Modifier.size(19.dp),
-			)
+			if (loading) {
+				CircularProgressIndicator(
+					color = OpenMoshColors.Live,
+					strokeWidth = 2.2.dp,
+					modifier = Modifier.size(19.dp),
+				)
+			} else {
+				Icon(
+					imageVector = icon,
+					contentDescription = null,
+					tint = if (active) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
+					modifier = Modifier.size(19.dp),
+				)
+			}
 		}
 		Spacer(Modifier.width(12.dp))
 		Column(Modifier.weight(1f)) {
