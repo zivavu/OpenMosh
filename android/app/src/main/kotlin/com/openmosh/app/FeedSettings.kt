@@ -16,8 +16,18 @@ class FeedSettings(context: Context) {
 			putInt(MAX, value.last)
 		}
 
+	var cameraEnabled: Boolean
+		get() = prefs.getBoolean(CAMERA_ENABLED, false)
+		set(value) = prefs.edit { putBoolean(CAMERA_ENABLED, value) }
+
+	var cameraFrontFacing: Boolean
+		get() = prefs.getBoolean(CAMERA_FRONT, false)
+		set(value) = prefs.edit { putBoolean(CAMERA_FRONT, value) }
+
 	private companion object {
 		const val MIN = "minEffects"
 		const val MAX = "maxEffects"
+		const val CAMERA_ENABLED = "cameraEnabled"
+		const val CAMERA_FRONT = "cameraFront"
 	}
 }
