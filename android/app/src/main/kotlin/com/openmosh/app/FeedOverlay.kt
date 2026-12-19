@@ -1,8 +1,10 @@
 package com.openmosh.app
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,17 +28,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 
 /** Full-screen TikTok-style overlay over the active feed page. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -46,8 +52,15 @@ fun FeedOverlay(
 	item: FeedItem?,
 	chromeVisible: Boolean,
 	peekingOriginal: Boolean,
+	captureMode: CaptureMode,
+	isRecording: Boolean,
+	recordingSeconds: Float,
+	maxRecordingSeconds: Float,
+	captureBusy: Boolean,
 	toast: String?,
 	onSelectTab: (FeedTab) -> Unit,
+	onSelectCaptureMode: (CaptureMode) -> Unit,
+	onShutterClick: () -> Unit,
 	onEffectChipClick: ((Int) -> Unit)? = null,
 	topLeftAction: (@Composable () -> Unit)? = null,
 	topRightAction: (@Composable () -> Unit)? = null,
@@ -55,7 +68,7 @@ fun FeedOverlay(
 ) {
 	Box(Modifier.fillMaxSize()) {
 		AnimatedVisibility(
-			visible = chromeVisible && !peekingOriginal,
+			visible = chromeVisible && !peekingOriginal && !isRecording,
 			enter = fadeIn(),
 			exit = fadeOut(),
 			modifier = Modifier.fillMaxSize(),
@@ -77,11 +90,11 @@ fun FeedOverlay(
 				Box(
 					Modifier
 						.fillMaxWidth()
-						.height(210.dp)
+						.height(250.dp)
 						.align(Alignment.BottomCenter)
 						.background(
 							Brush.verticalGradient(
-								listOf(Color.Transparent, Color(0xBF000000)),
+								listOf(Color.Transparent, Color(0xCC000000)),
 							),
 						),
 				)
@@ -113,14 +126,14 @@ fun FeedOverlay(
 					}
 				}
 
-				// Bottom-left metadata (preset title/author + effect pills)
+				// Bottom-left metadata (sits above the shutter bar with clearance from the right rail)
 				if (item != null) {
 					Column(
 						verticalArrangement = Arrangement.spacedBy(8.dp),
 						modifier = Modifier
 							.align(Alignment.BottomStart)
 							.safeDrawingPadding()
-							.padding(start = 16.dp, end = 84.dp, bottom = 20.dp),
+							.padding(start = 16.dp, end = 84.dp, bottom = 112.dp),
 					) {
 						if (item.author != null) {
 							Text(
@@ -180,11 +193,67 @@ fun FeedOverlay(
 						modifier = Modifier
 							.align(Alignment.BottomEnd)
 							.safeDrawingPadding()
-							.padding(end = 14.dp, bottom = 22.dp),
+							.padding(end = 14.dp, bottom = 104.dp),
 					) {
 						railContent()
 					}
 				}
+			}
+		}
+
+		// Bottom-center shutter + Photo/Video switcher (stays visible while recording so user can stop)
+		AnimatedVisibility(
+			visible = (chromeVisible || isRecording) && !peekingOriginal,
+			enter = fadeIn(),
+			exit = fadeOut(),
+			modifier = Modifier
+				.align(Alignment.BottomCenter)
+				.safeDrawingPadding()
+				.padding(bottom = 12.dp),
+		) {
+			CaptureShutterBar(
+				mode = captureMode,
+				isRecording = isRecording,
+				progress = (recordingSeconds / maxRecordingSeconds).coerceIn(0f, 1f),
+				enabled = item != null && !captureBusy,
+				onSelectMode = onSelectCaptureMode,
+				onShutterClick = onShutterClick,
+			)
+		}
+
+		// Live recording timer pill at top-center while recording
+		AnimatedVisibility(
+			visible = isRecording && !peekingOriginal,
+			enter = fadeIn(),
+			exit = fadeOut(),
+			modifier = Modifier
+				.align(Alignment.TopCenter)
+				.safeDrawingPadding()
+				.padding(top = 14.dp),
+		) {
+			val secs = recordingSeconds.toInt()
+			val label = String.format(Locale.US, "%d:%02d", secs / 60, secs % 60)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(8.dp),
+				modifier = Modifier
+					.clip(RoundedCornerShape(999.dp))
+					.background(OpenMoshColors.Ink.copy(alpha = 0.82f))
+					.border(1.dp, OpenMoshColors.Rec.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+					.padding(horizontal = 14.dp, vertical = 7.dp),
+			) {
+				Box(
+					Modifier
+						.size(8.dp)
+						.clip(CircleShape)
+						.background(OpenMoshColors.Rec),
+				)
+				Text(
+					text = label,
+					color = OpenMoshColors.TextPrimary,
+					fontSize = 14.sp,
+					fontWeight = FontWeight.SemiBold,
+				)
 			}
 		}
 
@@ -247,6 +316,116 @@ fun FeedOverlay(
 			}
 		}
 	}
+}
+
+@Composable
+private fun CaptureShutterBar(
+	mode: CaptureMode,
+	isRecording: Boolean,
+	progress: Float,
+	enabled: Boolean,
+	onSelectMode: (CaptureMode) -> Unit,
+	onShutterClick: () -> Unit,
+) {
+	val innerSize by animateDpAsState(
+		targetValue = when {
+			isRecording -> 24.dp
+			mode == CaptureMode.VIDEO -> 46.dp
+			else -> 50.dp
+		},
+		label = "shutterInnerSize",
+	)
+	val innerCorner by animateDpAsState(
+		targetValue = if (isRecording) 6.dp else 25.dp,
+		label = "shutterInnerCorner",
+	)
+
+	Column(
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		Box(
+			contentAlignment = Alignment.Center,
+			modifier = Modifier
+				.size(64.dp)
+				.clip(CircleShape)
+				.clickable(
+					enabled = enabled || isRecording,
+					interactionSource = remember { MutableInteractionSource() },
+					indication = null,
+					onClick = onShutterClick,
+				),
+		) {
+			Canvas(Modifier.fillMaxSize()) {
+				val stroke = 3.dp.toPx()
+				drawCircle(
+					color = Color.White.copy(alpha = if (isRecording) 0.35f else 0.88f),
+					style = Stroke(width = stroke),
+				)
+				if (isRecording && progress > 0f) {
+					drawArc(
+						color = OpenMoshColors.Rec,
+						startAngle = -90f,
+						sweepAngle = 360f * progress,
+						useCenter = false,
+						style = Stroke(width = stroke, cap = StrokeCap.Round),
+					)
+				}
+			}
+			Box(
+				Modifier
+					.size(innerSize)
+					.clip(RoundedCornerShape(innerCorner))
+					.background(
+						when {
+							isRecording || mode == CaptureMode.VIDEO -> OpenMoshColors.Rec
+							else -> Color.White
+						},
+					),
+			)
+		}
+
+		if (!isRecording) {
+			Row(
+				horizontalArrangement = Arrangement.spacedBy(16.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				CaptureModeLabel(
+					label = "Photo",
+					selected = mode == CaptureMode.PHOTO,
+					onClick = { onSelectMode(CaptureMode.PHOTO) },
+				)
+				CaptureModeLabel(
+					label = "Video",
+					selected = mode == CaptureMode.VIDEO,
+					onClick = { onSelectMode(CaptureMode.VIDEO) },
+				)
+			}
+		} else {
+			Spacer(Modifier.height(18.dp))
+		}
+	}
+}
+
+@Composable
+private fun CaptureModeLabel(
+	label: String,
+	selected: Boolean,
+	onClick: () -> Unit,
+) {
+	Text(
+		text = label,
+		color = if (selected) Color.White else Color.White.copy(alpha = 0.55f),
+		fontSize = 12.sp,
+		fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+		modifier = Modifier
+			.clickable(
+				interactionSource = remember { MutableInteractionSource() },
+				indication = null,
+				onClick = onClick,
+			)
+			.padding(horizontal = 4.dp, vertical = 2.dp),
+	)
 }
 
 @Composable

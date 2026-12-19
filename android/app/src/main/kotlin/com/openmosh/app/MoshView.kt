@@ -136,6 +136,11 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			}
 		}
 
+	/** Stops recording immediately on the GL thread (for lifecycle teardown). */
+	fun stopRecordingNow() {
+		renderer.stopRecording()?.delete()
+	}
+
 	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
 		private val oes = OesBlitter(pack)

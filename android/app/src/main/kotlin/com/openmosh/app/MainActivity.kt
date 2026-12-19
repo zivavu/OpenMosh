@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Surface
@@ -40,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -72,6 +74,7 @@ class MainActivity : ComponentActivity() {
 
 	private var cameraEnabled by mutableStateOf(false)
 	private var cameraFrontFacing by mutableStateOf(false)
+	private var isRecording by mutableStateOf(false)
 	private var toastMessage by mutableStateOf<String?>(null)
 	private var resumed = false
 
@@ -112,6 +115,7 @@ class MainActivity : ComponentActivity() {
 			}
 
 			var activeTab by remember { mutableStateOf(FeedTab.RANDOM) }
+			var captureMode by remember { mutableStateOf(CaptureMode.PHOTO) }
 			var count by remember { mutableStateOf(settings.count) }
 			var choosingCount by remember { mutableStateOf(false) }
 			var tweakingAt by remember { mutableStateOf<Int?>(null) }
@@ -120,7 +124,12 @@ class MainActivity : ComponentActivity() {
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var bookmarkBurst by remember { mutableStateOf(false) }
-			var exporting by remember { mutableStateOf(false) }
+			var shutterFlash by remember { mutableStateOf(false) }
+			var captureBusy by remember { mutableStateOf(false) }
+			var recordingSeconds by remember { mutableFloatStateOf(0f) }
+			var capturedMedia by remember { mutableStateOf<CapturedMedia?>(null) }
+			var previewSaving by remember { mutableStateOf(false) }
+			var previewSavedUri by remember { mutableStateOf<Uri?>(null) }
 
 			LaunchedEffect(toastMessage) {
 				if (toastMessage != null) {
@@ -133,6 +142,13 @@ class MainActivity : ComponentActivity() {
 				if (bookmarkBurst) {
 					delay(550)
 					bookmarkBurst = false
+				}
+			}
+
+			LaunchedEffect(shutterFlash) {
+				if (shutterFlash) {
+					delay(130)
+					shutterFlash = false
 				}
 			}
 
@@ -194,6 +210,41 @@ class MainActivity : ComponentActivity() {
 
 			LaunchedEffect(peekingOriginal) {
 				view.showOriginal = peekingOriginal
+			}
+
+			fun stopAndPreviewVideo() {
+				if (!isRecording || captureBusy) return
+				captureBusy = true
+				isRecording = false
+				scope.launch {
+					val file = view.stopRecording()
+					captureBusy = false
+					recordingSeconds = 0f
+					if (file != null) {
+						previewSavedUri = null
+						previewSaving = false
+						capturedMedia = CapturedMedia.Video(file)
+					} else {
+						toastMessage = "Clip was too short to save"
+					}
+				}
+			}
+
+			LaunchedEffect(isRecording) {
+				if (!isRecording) {
+					recordingSeconds = 0f
+					return@LaunchedEffect
+				}
+				val startedAt = System.nanoTime()
+				while (isRecording) {
+					val elapsed = (System.nanoTime() - startedAt) / 1e9f
+					recordingSeconds = elapsed
+					if (elapsed >= MAX_RECORDING_SECONDS) {
+						stopAndPreviewVideo()
+						break
+					}
+					delay(50)
+				}
 			}
 
 			val activePageIndex = if (activeTab == FeedTab.RANDOM) randomPager.currentPage else presetsPager.currentPage
@@ -283,32 +334,90 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			fun exportCurrent(share: Boolean) {
-				if (exporting) return
-				exporting = true
-				val pageIdx = activePageIndex
-				scope.launch {
-					val bmp = view.capturePage(pageIdx)
-					if (bmp == null) {
-						toastMessage = "Nothing ready to export yet"
-						exporting = false
-						return@launch
-					}
-					try {
-						if (share) {
-							val intent = ImageExporter.createShareIntent(this@MainActivity, bmp)
-							if (intent != null) {
-								startActivity(Intent.createChooser(intent, "Share mosh"))
+			fun handleShutterClick() {
+				if (isRecording) {
+					stopAndPreviewVideo()
+					return
+				}
+				if (captureBusy) return
+				when (captureMode) {
+					CaptureMode.PHOTO -> {
+						captureBusy = true
+						shutterFlash = true
+						val pageIdx = activePageIndex
+						scope.launch {
+							val bmp = view.capturePage(pageIdx)
+							captureBusy = false
+							if (bmp != null) {
+								previewSavedUri = null
+								previewSaving = false
+								capturedMedia = CapturedMedia.Photo(bmp)
 							} else {
-								toastMessage = "Could not prepare image to share"
+								toastMessage = "Nothing ready to capture yet"
 							}
-						} else {
-							val uri = ImageExporter.saveToGallery(this@MainActivity, bmp)
-							toastMessage = if (uri != null) "Saved to Photos" else "Could not save photo"
 						}
-					} finally {
-						bmp.recycle()
-						exporting = false
+					}
+
+					CaptureMode.VIDEO -> {
+						captureBusy = true
+						val outFile = ImageExporter.newRecordingFile(this@MainActivity)
+						scope.launch {
+							val started = view.startRecording(outFile)
+							captureBusy = false
+							if (started) {
+								isRecording = true
+							} else {
+								toastMessage = "Could not start recording"
+							}
+						}
+					}
+				}
+			}
+
+			fun dismissPreview() {
+				val media = capturedMedia
+				capturedMedia = null
+				if (media is CapturedMedia.Photo) media.bitmap.recycle()
+			}
+
+			fun saveCapturedMedia() {
+				val media = capturedMedia ?: return
+				if (previewSaving || previewSavedUri != null) return
+				previewSaving = true
+				scope.launch {
+					val uri = when (media) {
+						is CapturedMedia.Photo -> ImageExporter.saveToGallery(this@MainActivity, media.bitmap)
+						is CapturedMedia.Video -> ImageExporter.saveVideoToGallery(this@MainActivity, media.file)
+					}
+					previewSaving = false
+					if (uri != null) {
+						previewSavedUri = uri
+					} else {
+						toastMessage = "Could not save to gallery"
+					}
+				}
+			}
+
+			fun openSavedMedia() {
+				val uri = previewSavedUri ?: return
+				val isVideo = capturedMedia is CapturedMedia.Video
+				val intent = ImageExporter.createViewIntent(uri, isVideo)
+				runCatching { startActivity(intent) }.onFailure {
+					toastMessage = "No gallery app found"
+				}
+			}
+
+			fun shareCapturedMedia() {
+				val media = capturedMedia ?: return
+				scope.launch {
+					val intent = when (media) {
+						is CapturedMedia.Photo -> ImageExporter.createShareIntent(this@MainActivity, media.bitmap)
+						is CapturedMedia.Video -> ImageExporter.createVideoShareIntent(this@MainActivity, media.file)
+					}
+					if (intent != null) {
+						startActivity(Intent.createChooser(intent, "Share mosh"))
+					} else {
+						toastMessage = "Could not prepare file to share"
 					}
 				}
 			}
@@ -328,6 +437,7 @@ class MainActivity : ComponentActivity() {
 
 			val savedBadgeCount = savedPresets.size + StarterPresets.ALL.count { it.id in likedStarterIds }
 			val activeSaved = isSaved(activeItem)
+			val previewOpen = capturedMedia != null
 
 			OpenMoshTheme {
 				Box(
@@ -341,24 +451,26 @@ class MainActivity : ComponentActivity() {
 						val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 						VerticalPager(
 							state = pager,
-							userScrollEnabled = !showingTweak,
+							userScrollEnabled = !showingTweak && !previewOpen,
 							modifier = Modifier.fillMaxSize(),
 						) {
 							Box(
 								Modifier
 									.fillMaxSize()
 									.then(
-										if (!showingTweak) {
+										if (!showingTweak && !previewOpen) {
 											Modifier.pointerInput(activeTab) {
 												detectTapGestures(
-													onTap = { chromeVisible = !chromeVisible },
+													onTap = { if (!isRecording) chromeVisible = !chromeVisible },
 													onDoubleTap = {
-														val item = when (activeTab) {
-															FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
-															FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
+														if (!isRecording) {
+															val item = when (activeTab) {
+																FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
+																FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
+															}
+															toggleSave(item, onlyAdd = true)
+															bookmarkBurst = true
 														}
-														toggleSave(item, onlyAdd = true)
-														bookmarkBurst = true
 													},
 													onLongPress = { peekingOriginal = true },
 													onPress = {
@@ -378,6 +490,20 @@ class MainActivity : ComponentActivity() {
 						}
 					}
 
+					// Quick camera-shutter flash feedback
+					AnimatedVisibility(
+						visible = shutterFlash,
+						enter = fadeIn(),
+						exit = fadeOut(),
+						modifier = Modifier.fillMaxSize(),
+					) {
+						Box(
+							Modifier
+								.fillMaxSize()
+								.background(Color.White.copy(alpha = 0.65f)),
+						)
+					}
+
 					AnimatedVisibility(
 						visible = bookmarkBurst,
 						enter = scaleIn(initialScale = 0.6f) + fadeIn(),
@@ -395,10 +521,17 @@ class MainActivity : ComponentActivity() {
 					FeedOverlay(
 						activeTab = activeTab,
 						item = activeItem,
-						chromeVisible = chromeVisible && !showingTweak,
+						chromeVisible = chromeVisible && !showingTweak && !previewOpen,
 						peekingOriginal = peekingOriginal,
+						captureMode = captureMode,
+						isRecording = isRecording && !previewOpen,
+						recordingSeconds = recordingSeconds,
+						maxRecordingSeconds = MAX_RECORDING_SECONDS,
+						captureBusy = captureBusy,
 						toast = toastMessage,
 						onSelectTab = { activeTab = it },
+						onSelectCaptureMode = { captureMode = it },
+						onShutterClick = ::handleShutterClick,
 						onEffectChipClick = { idx ->
 							tweakingAt = idx
 							showingTweak = true
@@ -454,18 +587,6 @@ class MainActivity : ComponentActivity() {
 								},
 								enabled = activeItem != null,
 							)
-							RailAction(
-								icon = MoshIcons.Download,
-								label = "Export",
-								onClick = { exportCurrent(share = false) },
-								enabled = activeItem != null && !exporting,
-							)
-							RailAction(
-								icon = MoshIcons.Share,
-								label = "Share",
-								onClick = { exportCurrent(share = true) },
-								enabled = activeItem != null && !exporting,
-							)
 							if (activeTab == FeedTab.RANDOM) {
 								RailAction(
 									icon = MoshIcons.Dice,
@@ -487,7 +608,7 @@ class MainActivity : ComponentActivity() {
 						)
 					}
 
-					if (showingTweak && activeItem != null) {
+					if (showingTweak && activeItem != null && !previewOpen) {
 						TweakDeck(
 							pack = pack,
 							links = activeItem.links,
@@ -532,6 +653,20 @@ class MainActivity : ComponentActivity() {
 								toastMessage = "Removed from saved"
 							},
 							onDismiss = { showingLibrary = false },
+						)
+					}
+
+					val media = capturedMedia
+					if (media != null) {
+						CapturePreview(
+							media = media,
+							saving = previewSaving,
+							savedUri = previewSavedUri,
+							toast = toastMessage,
+							onSave = ::saveCapturedMedia,
+							onOpenInGallery = ::openSavedMedia,
+							onShare = ::shareCapturedMedia,
+							onClose = ::dismissPreview,
 						)
 					}
 				}
@@ -600,6 +735,10 @@ class MainActivity : ComponentActivity() {
 
 	override fun onPause() {
 		resumed = false
+		if (isRecording) {
+			isRecording = false
+			view.queueEvent { view.stopRecordingNow() }
+		}
 		cameraFeed.stop()
 		view.onPause()
 		super.onPause()
@@ -652,3 +791,4 @@ private val COUNT_LIMITS = 1..8
 
 private const val ROLLED_AHEAD = 8
 private const val DEAD_ROLL_RETRIES = 4
+private const val MAX_RECORDING_SECONDS = 30f

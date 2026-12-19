@@ -18,6 +18,9 @@ import kotlinx.coroutines.withContext
 
 /** Saves moshed photos and MP4 clips to the device gallery or prepares share intents. */
 object ImageExporter {
+	val PHOTO_FOLDER: String = "${Environment.DIRECTORY_PICTURES}/OpenMosh"
+	val VIDEO_FOLDER: String = "${Environment.DIRECTORY_MOVIES}/OpenMosh"
+
 	fun newRecordingFile(context: Context): File {
 		val dir = File(context.cacheDir, "shared").apply { mkdirs() }
 		dir.listFiles()?.filter { it.name.endsWith(".mp4") }?.forEach { it.delete() }
@@ -31,7 +34,7 @@ object ImageExporter {
 			put(MediaStore.Images.Media.DISPLAY_NAME, filename)
 			put(MediaStore.Images.Media.MIME_TYPE, "image/png")
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-				put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/OpenMosh")
+				put(MediaStore.Images.Media.RELATIVE_PATH, PHOTO_FOLDER)
 				put(MediaStore.Images.Media.IS_PENDING, 1)
 			}
 		}
@@ -61,7 +64,7 @@ object ImageExporter {
 			put(MediaStore.Video.Media.DISPLAY_NAME, filename)
 			put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-				put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/OpenMosh")
+				put(MediaStore.Video.Media.RELATIVE_PATH, VIDEO_FOLDER)
 				put(MediaStore.Video.Media.IS_PENDING, 1)
 			}
 		}
@@ -110,6 +113,12 @@ object ImageExporter {
 			addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 		}
 	}
+
+	fun createViewIntent(uri: Uri, isVideo: Boolean): Intent =
+		Intent(Intent.ACTION_VIEW).apply {
+			setDataAndType(uri, if (isVideo) "video/mp4" else "image/png")
+			addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+		}
 
 	private fun timestamp(): String =
 		SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
