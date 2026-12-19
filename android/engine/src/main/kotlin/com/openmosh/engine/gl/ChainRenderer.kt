@@ -1,6 +1,7 @@
 package com.openmosh.engine.gl
 
 import android.opengl.GLES30
+import android.util.Log
 import com.openmosh.engine.Effect
 import com.openmosh.engine.EffectClock
 import com.openmosh.engine.EffectPack
@@ -10,31 +11,31 @@ import com.openmosh.engine.Uniforms
 /** One effect in a chain, with the values it runs at. */
 data class ChainLink(val effect: Effect, val values: Map<String, Any>)
 
+/** A chain with the clocks it runs on, kept for as long as it stays on screen. */
+class RunningChain(val links: List<ChainLink>) {
+	val clocks = links.map { EffectClock(it.effect.rate) }
+}
+
 /**
- * Runs a chain of single-pass effects over a source texture, ping-ponging through two
- * framebuffers at the source's size, and draws the last pass to the screen.
+ * Runs chains of single-pass effects over a source texture, ping-ponging through two
+ * framebuffers at the source's size, and draws each chain's last pass to the screen.
  * Textures keep the web's orientation: row 0 is the picture's top, so the screen draw
  * flips (u_flipY = -1) and every framebuffer draw doesn't.
  * Call everything on the GL thread.
  */
 class ChainRenderer(private val pack: EffectPack) {
 	private val programs = HashMap<String, Int>()
+	private val broken = HashSet<String>()
 	private val locations = HashMap<Int, HashMap<String, Int>>()
 	private var quad = 0
 	private var fbos = IntArray(0)
 	private var targets = IntArray(0)
 	private var targetW = 0
 	private var targetH = 0
-	private var clocks: List<EffectClock> = emptyList()
-
-	var chain: List<ChainLink> = emptyList()
-		set(value) {
-			field = value
-			clocks = value.map { EffectClock(it.effect.rate) }
-		}
 
 	fun onSurfaceCreated() {
 		programs.clear()
+		broken.clear()
 		locations.clear()
 		fbos = IntArray(0)
 		targets = IntArray(0)
@@ -43,34 +44,51 @@ class ChainRenderer(private val pack: EffectPack) {
 		quad = Gl.quad()
 	}
 
-	/** Compiles the effect's program if it isn't yet; throws with the driver's log if it fails. */
-	fun warm(effect: Effect) {
-		program(effect)
+	/** Compiles the effect's program if it isn't yet. False, logged once, if it doesn't compile. */
+	fun warm(effect: Effect): Boolean {
+		if (effect.id in broken) return false
+		return runCatching { program(effect) }
+			.onFailure {
+				broken += effect.id
+				Log.e(TAG, "${effect.id} didn't compile", it)
+			}
+			.isSuccess
 	}
 
-	fun render(source: Int, sourceW: Int, sourceH: Int, viewW: Int, viewH: Int, dt: Double) {
+	fun clearScreen() {
+		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+		GLES30.glClearColor(0f, 0f, 0f, 1f)
+		GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
+	}
+
+	/** Draws the chain fitted to the view, [offsetY] pixels down from its place. */
+	fun render(
+		chain: RunningChain,
+		source: Int,
+		sourceW: Int,
+		sourceH: Int,
+		viewW: Int,
+		viewH: Int,
+		offsetY: Int,
+		dt: Double,
+	) {
 		ensureTargets(sourceW, sourceH)
 		GLES30.glBindVertexArray(quad)
+		val steps = chain.links.zip(chain.clocks).filter { (link, _) -> warm(link.effect) }
 		var input = source
-		val links = chain
-		for ((i, link) in links.withIndex()) {
-			clocks[i].advance(dt, link.values)
-			val last = i == links.lastIndex
+		for ((i, step) in steps.withIndex()) {
+			val (link, clock) = step
+			clock.advance(dt, link.values)
+			val last = i == steps.lastIndex
 			if (last) {
 				GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-				GLES30.glClearColor(0f, 0f, 0f, 1f)
-				GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
-				fitViewport(sourceW, sourceH, viewW, viewH)
+				fitViewport(sourceW, sourceH, viewW, viewH, offsetY)
 			} else {
 				GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbos[i % 2])
 				GLES30.glViewport(0, 0, sourceW, sourceH)
 			}
-			draw(link, clocks[i], input, sourceW, sourceH, flipY = if (last) -1f else 1f)
+			draw(link, clock, input, sourceW, sourceH, flipY = if (last) -1f else 1f)
 			if (!last) input = targets[i % 2]
-		}
-		if (links.isEmpty()) {
-			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-			GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 		}
 	}
 
@@ -119,11 +137,13 @@ class ChainRenderer(private val pack: EffectPack) {
 		targetH = h
 	}
 
-	/** Letterbox the picture into the view at its own aspect. */
-	private fun fitViewport(srcW: Int, srcH: Int, viewW: Int, viewH: Int) {
+	/** Letterbox the picture into the view at its own aspect. GL's y runs up, the offset's down. */
+	private fun fitViewport(srcW: Int, srcH: Int, viewW: Int, viewH: Int, offsetY: Int) {
 		val scale = minOf(viewW.toFloat() / srcW, viewH.toFloat() / srcH)
 		val w = (srcW * scale).toInt()
 		val h = (srcH * scale).toInt()
-		GLES30.glViewport((viewW - w) / 2, (viewH - h) / 2, w, h)
+		GLES30.glViewport((viewW - w) / 2, (viewH - h) / 2 - offsetY, w, h)
 	}
 }
+
+private const val TAG = "ChainRenderer"
