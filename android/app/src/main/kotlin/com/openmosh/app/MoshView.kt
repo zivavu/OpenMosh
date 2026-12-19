@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
+import android.opengl.EGLExt
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
@@ -14,13 +15,18 @@ import com.openmosh.engine.EffectPack
 import com.openmosh.engine.FrameCheck
 import com.openmosh.engine.FramePacer
 import com.openmosh.engine.RenderSizing
+import com.openmosh.engine.VideoSizing
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
 import com.openmosh.engine.gl.Frame
 import com.openmosh.engine.gl.OesBlitter
 import com.openmosh.engine.gl.RunningChain
+import com.openmosh.engine.gl.VideoRecorder
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
 import javax.microedition.khronos.opengles.GL10
 import kotlin.coroutines.resume
 import kotlin.math.floor
@@ -66,7 +72,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	init {
 		setEGLContextClientVersion(3)
-		setEGLConfigChooser(8, 8, 8, 0, 0, 0)
+		setEGLConfigChooser(RecordableConfigChooser())
 		setRenderer(renderer)
 		renderMode = RENDERMODE_CONTINUOUSLY
 	}
@@ -112,9 +118,28 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			captures += index to { bmp -> if (done.isActive) done.resume(bmp) }
 		}
 
+	/** Begins recording the live moshed output into [outputFile]. */
+	suspend fun startRecording(outputFile: File): Boolean =
+		suspendCancellableCoroutine { done ->
+			queueEvent {
+				val ok = renderer.startRecording(outputFile)
+				if (done.isActive) done.resume(ok)
+			}
+		}
+
+	/** Stops recording and returns the finalized MP4, or null if nothing was captured. */
+	suspend fun stopRecording(): File? =
+		suspendCancellableCoroutine { done ->
+			queueEvent {
+				val file = renderer.stopRecording()
+				if (done.isActive) done.resume(file)
+			}
+		}
+
 	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
 		private val oes = OesBlitter(pack)
+		private val recorder = VideoRecorder()
 		private val catalogPool = CuratedMosh.pool(pack)
 		private val pacer = FramePacer()
 		private val shown = HashMap<Int, Page>()
@@ -149,6 +174,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		private var cameraFrameDirty = false
 
 		override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+			if (recorder.isRecording) recorder.stop()
 			chains.onSurfaceCreated()
 			val oesTex = oes.onSurfaceCreated()
 			// A new context lost every texture and sync, so re-queue any check in flight.
@@ -260,6 +286,23 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			} else {
 				topPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, if (settled) 0 else -offset) }
 				nextPage?.frame?.let { chains.present(it, fitW, fitH, viewW, viewH, viewH - offset) }
+			}
+			if (recorder.isRecording) {
+				recorder.recordFrame(now) { recW, recH ->
+					chains.clearScreen()
+					val (recFitW, recFitH) = RenderSizing.fitSize(sourceW, sourceH, recW, recH)
+					val recOffset = ((at - top) * recH).roundToInt()
+					if (peekingOriginal) {
+						chains.presentTexture(source, sourceW, sourceH, recFitW, recFitH, recW, recH, 0)
+					} else {
+						topPage?.frame?.let {
+							chains.present(it, recFitW, recFitH, recW, recH, if (settled) 0 else -recOffset)
+						}
+						nextPage?.frame?.let {
+							chains.present(it, recFitW, recFitH, recW, recH, recH - recOffset)
+						}
+					}
+				}
 			}
 			val keep = top - 1..top + 2
 			shown.entries.removeAll { (index, page) ->
@@ -434,6 +477,13 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			return false
 		}
 
+		fun startRecording(file: File): Boolean {
+			val (recW, recH) = VideoSizing.encodeSize(sourceW, sourceH)
+			return recorder.start(file, recW, recH)
+		}
+
+		fun stopRecording(): File? = recorder.stop()
+
 		fun setSource(picked: Bitmap) {
 			bitmap = picked
 			stale = true
@@ -502,4 +552,33 @@ private class Page(val chain: RunningChain) {
 	var behind = 0.0
 	var redraw = true
 	var prefixRedraw = true
+}
+
+/** Chooses an RGB888 GLES 3 config with EGL_RECORDABLE_ANDROID so MediaCodec can share the context. */
+private class RecordableConfigChooser : GLSurfaceView.EGLConfigChooser {
+	override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+		val primary = intArrayOf(
+			EGL10.EGL_RED_SIZE, 8,
+			EGL10.EGL_GREEN_SIZE, 8,
+			EGL10.EGL_BLUE_SIZE, 8,
+			EGL10.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
+			EGLExt.EGL_RECORDABLE_ANDROID, 1,
+			EGL10.EGL_NONE,
+		)
+		pick(egl, display, primary)?.let { return it }
+		val fallback = intArrayOf(
+			EGL10.EGL_RED_SIZE, 8,
+			EGL10.EGL_GREEN_SIZE, 8,
+			EGL10.EGL_BLUE_SIZE, 8,
+			EGL10.EGL_RENDERABLE_TYPE, EGLExt.EGL_OPENGL_ES3_BIT_KHR,
+			EGL10.EGL_NONE,
+		)
+		return requireNotNull(pick(egl, display, fallback)) { "No suitable GLES 3 EGLConfig found" }
+	}
+
+	private fun pick(egl: EGL10, display: EGLDisplay, attrs: IntArray): EGLConfig? {
+		val configs = arrayOfNulls<EGLConfig>(1)
+		val count = IntArray(1)
+		return if (egl.eglChooseConfig(display, attrs, configs, 1, count) && count[0] > 0) configs[0] else null
+	}
 }
