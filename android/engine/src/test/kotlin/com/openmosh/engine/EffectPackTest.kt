@@ -23,6 +23,18 @@ class EffectPackTest {
 	}
 
 	@Test
+	fun everySinglePassShaderUniformIsProvided() {
+		val builtins = setOf("u_texture", "u_flipY", "u_resolution", "u_time", "u_delta", "u_mediaFill")
+		val uniformRegex = Regex("""uniform\s+\w+\s+(u_\w+)\s*;""")
+		for (effect in pack.effects.filter { it.isSinglePass }) {
+			val declared = uniformRegex.findAll(effect.main.fragment).map { it.groupValues[1] }.toSet()
+			val bound = effect.uniforms.orEmpty().map { it.uniform }.toSet()
+			val missing = declared - bound - builtins
+			assertTrue("${effect.id} missing uniforms: $missing", missing.isEmpty())
+		}
+	}
+
+	@Test
 	fun resolvesDefaultsForEverySinglePassEffect() {
 		val runnable = pack.effects.filter { it.isSinglePass }
 		assertTrue(runnable.size > 40)
