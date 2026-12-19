@@ -1,6 +1,7 @@
 package com.openmosh.app
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
@@ -29,6 +30,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	@Volatile
 	var position = 0f
 
+	@Volatile
+	private var refreshNanos = 16_666_667L
+	private val stats =
+		FrameStats { refreshNanos }.takeIf { context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
 	private val checks = ConcurrentLinkedQueue<Pair<List<ChainLink>, (Boolean) -> Unit>>()
 	private val renderer = Renderer(pack)
 
@@ -36,6 +41,11 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		setEGLContextClientVersion(3)
 		setRenderer(renderer)
 		renderMode = RENDERMODE_CONTINUOUSLY
+	}
+
+	override fun onAttachedToWindow() {
+		super.onAttachedToWindow()
+		display?.refreshRate?.let { refreshNanos = (1e9 / it).toLong() }
 	}
 
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
@@ -91,6 +101,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			draw(pages, top, -offset, dt)
 			if (!settled) draw(pages, top + 1, viewH - offset, dt)
 			running.keys.retainAll(top - 1..top + 2)
+			stats?.frame(now, moving = !settled)
 		}
 
 		private fun judge(links: List<ChainLink>): Boolean {
