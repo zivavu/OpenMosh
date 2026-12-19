@@ -726,14 +726,7 @@ class MainActivity : ComponentActivity() {
 							pack = pack,
 							links = activeItem.links,
 							initialSelectedIndex = tweakingAt,
-							defaultPresetName = defaultNameFor(activeItem),
 							onChangeLinks = ::updateActiveChain,
-							onSavePreset = { name ->
-								saveCustomPreset(name, activeItem.links)
-								if (activeTab == FeedTab.PRESETS) {
-									scope.launch { presetsPager.scrollToPage(0) }
-								}
-							},
 							onPeekOriginalChange = { peekingOriginal = it },
 							onDismiss = {
 								peekingOriginal = false

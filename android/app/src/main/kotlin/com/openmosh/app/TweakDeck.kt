@@ -34,9 +34,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.maxLengthTrim
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
@@ -96,9 +94,7 @@ fun TweakDeck(
 	pack: EffectPack,
 	links: List<ChainLink>,
 	initialSelectedIndex: Int?,
-	defaultPresetName: String,
 	onChangeLinks: (List<ChainLink>) -> Unit,
-	onSavePreset: (String) -> Unit,
 	onPeekOriginalChange: (Boolean) -> Unit,
 	onDismiss: () -> Unit,
 ) {
@@ -107,8 +103,6 @@ fun TweakDeck(
 		mutableIntStateOf((initialSelectedIndex ?: 0).coerceIn(0, (links.size - 1).coerceAtLeast(0)))
 	}
 	var addingEffect by remember { mutableStateOf(links.isEmpty()) }
-	var savingPreset by remember { mutableStateOf(false) }
-	val presetNameState = rememberTextFieldState(defaultPresetName)
 	val searchState = rememberTextFieldState("")
 	var scrubbing by remember { mutableStateOf(false) }
 	var touchPoint by remember { mutableStateOf<Offset?>(null) }
@@ -182,7 +176,6 @@ fun TweakDeck(
 
 	BackHandler {
 		when {
-			savingPreset -> savingPreset = false
 			addingEffect && links.isNotEmpty() -> addingEffect = false
 			else -> onDismiss()
 		}
@@ -347,34 +340,12 @@ fun TweakDeck(
 					)
 				}
 
-				Row(
-					verticalAlignment = Alignment.CenterVertically,
-					horizontalArrangement = Arrangement.spacedBy(8.dp),
-				) {
-					if (links.isNotEmpty()) {
-						Text(
-							text = "Save",
-							color = OpenMoshColors.Live,
-							fontSize = 13.sp,
-							fontWeight = FontWeight.SemiBold,
-							modifier = Modifier
-								.clip(RoundedCornerShape(999.dp))
-								.background(OpenMoshColors.ScrimGlass)
-								.border(1.dp, OpenMoshColors.Live.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-								.clickable {
-									presetNameState.setTextAndPlaceCursorAtEnd(defaultPresetName)
-									savingPreset = !savingPreset
-								}
-								.padding(horizontal = 14.dp, vertical = 9.dp),
-						)
-					}
-					TopIconButton(
-						icon = MoshIcons.Check,
-						contentDescription = "Done",
-						tint = OpenMoshColors.TextPrimary,
-						onClick = onDismiss,
-					)
-				}
+				TopIconButton(
+					icon = MoshIcons.Check,
+					contentDescription = "Done",
+					tint = OpenMoshColors.TextPrimary,
+					onClick = onDismiss,
+				)
 			}
 
 			// Floating live readout pill while scrubbing on canvas or ruler
@@ -408,78 +379,6 @@ fun TweakDeck(
 							.background(OpenMoshColors.Ink.copy(alpha = 0.85f))
 							.border(1.dp, OpenMoshColors.Live.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
 							.padding(horizontal = 14.dp, vertical = 7.dp),
-					)
-				}
-			}
-		}
-
-		// Slim floating preset-name bar when tapping Save
-		AnimatedVisibility(
-			visible = savingPreset && !scrubbing,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier
-				.align(Alignment.TopCenter)
-				.safeDrawingPadding()
-				.padding(start = 16.dp, end = 16.dp, top = 58.dp),
-		) {
-			Row(
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(8.dp),
-				modifier = Modifier
-					.fillMaxWidth()
-					.clip(RoundedCornerShape(14.dp))
-					.background(OpenMoshColors.Surface.copy(alpha = 0.94f))
-					.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(14.dp))
-					.padding(horizontal = 12.dp, vertical = 8.dp),
-			) {
-				BasicTextField(
-					state = presetNameState,
-					lineLimits = TextFieldLineLimits.SingleLine,
-					inputTransformation = InputTransformation.maxLengthTrim(36),
-					textStyle = TextStyle(
-						color = OpenMoshColors.TextPrimary,
-						fontSize = 14.sp,
-						fontWeight = FontWeight.Medium,
-					),
-					cursorBrush = SolidColor(OpenMoshColors.Live),
-					decorator = { inner ->
-						Box(Modifier.fillMaxWidth()) {
-							if (presetNameState.text.isEmpty()) {
-								Text("Preset name", color = OpenMoshColors.TextMuted, fontSize = 14.sp)
-							}
-							inner()
-						}
-					},
-					modifier = Modifier.weight(1f),
-				)
-				Text(
-					text = "Save",
-					color = OpenMoshColors.Ink,
-					fontSize = 13.sp,
-					fontWeight = FontWeight.SemiBold,
-					modifier = Modifier
-						.clip(RoundedCornerShape(999.dp))
-						.background(OpenMoshColors.Live)
-						.clickable {
-							val clean = presetNameState.text.toString().trim().ifEmpty { defaultPresetName }
-							onSavePreset(clean)
-							savingPreset = false
-						}
-						.padding(horizontal = 12.dp, vertical = 6.dp),
-				)
-				Box(
-					contentAlignment = Alignment.Center,
-					modifier = Modifier
-						.size(28.dp)
-						.clip(CircleShape)
-						.clickable { savingPreset = false },
-				) {
-					Icon(
-						imageVector = MoshIcons.Close,
-						contentDescription = "Cancel",
-						tint = OpenMoshColors.TextSecondary,
-						modifier = Modifier.size(16.dp),
 					)
 				}
 			}
@@ -566,32 +465,6 @@ fun TweakDeck(
 							)
 						}
 					}
-					item(key = "add-random-btn") {
-						Row(
-							verticalAlignment = Alignment.CenterVertically,
-							horizontalArrangement = Arrangement.spacedBy(4.dp),
-							modifier = Modifier
-								.height(32.dp)
-								.clip(RoundedCornerShape(999.dp))
-								.background(OpenMoshColors.PillGlass)
-								.border(1.dp, OpenMoshColors.Mosh.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
-								.clickable { addRandomEffect() }
-								.padding(horizontal = 10.dp),
-						) {
-							Icon(
-								imageVector = MoshIcons.Dice,
-								contentDescription = "Add random effect",
-								tint = OpenMoshColors.Mosh,
-								modifier = Modifier.size(14.dp),
-							)
-							Text(
-								text = "Random",
-								color = OpenMoshColors.Mosh,
-								fontSize = 12.sp,
-								fontWeight = FontWeight.Medium,
-							)
-						}
-					}
 				}
 
 				if (activeLink != null && !addingEffect) {
@@ -626,6 +499,7 @@ fun TweakDeck(
 				InlineAddEffectStrip(
 					effects = singlePassEffects,
 					searchState = searchState,
+					onAddRandom = ::addRandomEffect,
 					onPick = { effect ->
 						val next = links + ChainLink(effect, effect.defaults())
 						onChangeLinks(next)
@@ -813,6 +687,7 @@ fun TweakDeck(
 private fun InlineAddEffectStrip(
 	effects: List<Effect>,
 	searchState: androidx.compose.foundation.text.input.TextFieldState,
+	onAddRandom: () -> Unit,
 	onPick: (Effect) -> Unit,
 ) {
 	val query = searchState.text.toString()
@@ -824,37 +699,68 @@ private fun InlineAddEffectStrip(
 	Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
 		Row(
 			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(8.dp),
 			modifier = Modifier
 				.fillMaxWidth()
-				.padding(horizontal = 14.dp)
-				.clip(RoundedCornerShape(10.dp))
-				.background(OpenMoshColors.Raised.copy(alpha = 0.9f))
-				.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(10.dp))
-				.padding(horizontal = 12.dp, vertical = 8.dp),
+				.padding(horizontal = 14.dp),
 		) {
-			BasicTextField(
-				state = searchState,
-				lineLimits = TextFieldLineLimits.SingleLine,
-				textStyle = TextStyle(color = OpenMoshColors.TextPrimary, fontSize = 13.sp),
-				cursorBrush = SolidColor(OpenMoshColors.Live),
-				decorator = { inner ->
-					Box(Modifier.fillMaxWidth()) {
-						if (query.isEmpty()) {
-							Text("Filter effects", color = OpenMoshColors.TextMuted, fontSize = 13.sp)
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				modifier = Modifier
+					.weight(1f)
+					.clip(RoundedCornerShape(10.dp))
+					.background(OpenMoshColors.Raised.copy(alpha = 0.9f))
+					.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(10.dp))
+					.padding(horizontal = 12.dp, vertical = 8.dp),
+			) {
+				BasicTextField(
+					state = searchState,
+					lineLimits = TextFieldLineLimits.SingleLine,
+					textStyle = TextStyle(color = OpenMoshColors.TextPrimary, fontSize = 13.sp),
+					cursorBrush = SolidColor(OpenMoshColors.Live),
+					decorator = { inner ->
+						Box(Modifier.fillMaxWidth()) {
+							if (query.isEmpty()) {
+								Text("Filter effects", color = OpenMoshColors.TextMuted, fontSize = 13.sp)
+							}
+							inner()
 						}
-						inner()
-					}
-				},
-				modifier = Modifier.weight(1f),
-			)
-			if (query.isNotEmpty()) {
+					},
+					modifier = Modifier.weight(1f),
+				)
+				if (query.isNotEmpty()) {
+					Icon(
+						imageVector = MoshIcons.Close,
+						contentDescription = "Clear filter",
+						tint = OpenMoshColors.TextSecondary,
+						modifier = Modifier
+							.size(16.dp)
+							.clickable { searchState.setTextAndPlaceCursorAtEnd("") },
+					)
+				}
+			}
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(5.dp),
+				modifier = Modifier
+					.height(34.dp)
+					.clip(RoundedCornerShape(10.dp))
+					.background(OpenMoshColors.Raised.copy(alpha = 0.9f))
+					.border(1.dp, OpenMoshColors.Mosh.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+					.clickable(onClick = onAddRandom)
+					.padding(horizontal = 11.dp),
+			) {
 				Icon(
-					imageVector = MoshIcons.Close,
-					contentDescription = "Clear filter",
-					tint = OpenMoshColors.TextSecondary,
-					modifier = Modifier
-						.size(16.dp)
-						.clickable { searchState.setTextAndPlaceCursorAtEnd("") },
+					imageVector = MoshIcons.Dice,
+					contentDescription = "Add random effect",
+					tint = OpenMoshColors.Mosh,
+					modifier = Modifier.size(14.dp),
+				)
+				Text(
+					text = "Random",
+					color = OpenMoshColors.Mosh,
+					fontSize = 12.sp,
+					fontWeight = FontWeight.SemiBold,
 				)
 			}
 		}
