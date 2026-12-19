@@ -1,5 +1,6 @@
 package com.openmosh.engine.gl
 
+import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.util.Log
 import com.openmosh.engine.Effect
@@ -170,9 +171,49 @@ class ChainRenderer(private val pack: EffectPack) {
 
 	/** Puts [frame] centered in the view at [drawW]x[drawH], [offsetY] pixels down from there. GL's y runs up. */
 	fun present(frame: Frame, drawW: Int, drawH: Int, viewW: Int, viewH: Int, offsetY: Int) {
+		presentTexture(frame.texture, frame.width, frame.height, drawW, drawH, viewW, viewH, offsetY)
+	}
+
+	/** Puts a raw 2D texture centered in the view at [drawW]x[drawH], [offsetY] pixels down. */
+	fun presentTexture(
+		texture: Int,
+		texW: Int,
+		texH: Int,
+		drawW: Int,
+		drawH: Int,
+		viewW: Int,
+		viewH: Int,
+		offsetY: Int,
+	) {
 		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
 		GLES30.glViewport((viewW - drawW) / 2, (viewH - drawH) / 2 - offsetY, drawW, drawH)
-		blit(frame.texture, flipY = -1f, linear = frame.width != drawW || frame.height != drawH)
+		blit(texture, flipY = -1f, linear = texW != drawW || texH != drawH)
+	}
+
+	/** Renders [chain] at [outW]x[outH] and reads it back into a top-down [Bitmap]. */
+	fun renderToBitmap(
+		chain: RunningChain,
+		source: Int,
+		sourceW: Int,
+		sourceH: Int,
+		outW: Int,
+		outH: Int,
+		dt: Double = 0.0,
+	): Bitmap {
+		val target = frame(outW, outH)
+		try {
+			render(chain, source, sourceW, sourceH, dt, target)
+			val buf = ByteBuffer.allocateDirect(outW * outH * 4)
+			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fbo)
+			GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+			GLES30.glReadPixels(0, 0, outW, outH, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+			buf.rewind()
+			return Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).apply {
+				copyPixelsFromBuffer(buf)
+			}
+		} finally {
+			release(target)
+		}
 	}
 
 	private fun blit(texture: Int, flipY: Float, linear: Boolean) {
