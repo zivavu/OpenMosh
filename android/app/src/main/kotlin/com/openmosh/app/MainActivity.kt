@@ -413,13 +413,6 @@ class MainActivity : ComponentActivity() {
 						},
 						topRightAction = {
 							Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-								if (cameraEnabled && canFlipCamera) {
-									TopIconButton(
-										icon = MoshIcons.FlipCamera,
-										contentDescription = "Flip camera",
-										onClick = { flipCamera() },
-									)
-								}
 								TopIconButton(
 									icon = MoshIcons.Camera,
 									contentDescription = if (cameraEnabled) "Stop camera" else "Use camera",
@@ -437,6 +430,13 @@ class MainActivity : ComponentActivity() {
 							}
 						},
 						railContent = {
+							if (cameraEnabled && canFlipCamera) {
+								RailAction(
+									icon = MoshIcons.FlipCamera,
+									label = "Flip",
+									onClick = { flipCamera() },
+								)
+							}
 							RailAction(
 								icon = if (activeSaved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
 								label = if (activeSaved) "Saved" else "Save",
