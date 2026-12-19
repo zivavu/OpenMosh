@@ -8,15 +8,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RangeSlider
@@ -27,10 +34,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -38,11 +48,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
+import com.openmosh.engine.Preset
 import com.openmosh.engine.StarterPresets
 import com.openmosh.engine.gl.ChainLink
+import java.util.UUID
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 	private lateinit var view: MoshView
@@ -56,15 +69,21 @@ class MainActivity : ComponentActivity() {
 		val pack = EffectPack.parse(assets.open("effects.json").bufferedReader().use { it.readText() })
 		view = MoshView(this, pack)
 		val settings = FeedSettings(this)
+		val store = PresetStore(this)
 		setContent {
+			val scope = rememberCoroutineScope()
 			val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
 				if (uri != null) TestCard.load(contentResolver, uri)?.let { view.setSource(it) }
 			}
 			var activeTab by remember { mutableStateOf(FeedTab.RANDOM) }
 			var count by remember { mutableStateOf(settings.count) }
 			var choosingCount by remember { mutableStateOf(false) }
+			var tweakingAt by remember { mutableStateOf<Int?>(null) }
+			var showingTweak by remember { mutableStateOf(false) }
+			var showingLibrary by remember { mutableStateOf(false) }
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
+			var bookmarkBurst by remember { mutableStateOf(false) }
 			var toast by remember { mutableStateOf<String?>(null) }
 
 			LaunchedEffect(toast) {
@@ -74,21 +93,36 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			LaunchedEffect(bookmarkBurst) {
+				if (bookmarkBurst) {
+					delay(550)
+					bookmarkBurst = false
+				}
+			}
+
 			val random = remember { Random(System.nanoTime()) }
 			val randomItems = remember { mutableStateListOf<FeedItem>() }
 			var rollSeq by remember { mutableIntStateOf(0) }
 			val randomPager = rememberPagerState { Int.MAX_VALUE }
 			var rolledAt by remember { mutableStateOf(count) }
 
-			val presetItems = remember(pack) {
-				StarterPresets.ALL.mapNotNull { preset ->
-					val chain = preset.toChain(pack)
+			val savedPresets = remember {
+				mutableStateListOf<Preset>().apply { addAll(store.loadSaved()) }
+			}
+			var likedStarterIds by remember { mutableStateOf(store.loadLikedIds()) }
+			val savedRollIds = remember { mutableStateMapOf<String, String>() }
+			val tweakedPresetChains = remember { mutableStateMapOf<String, List<ChainLink>>() }
+
+			val allPresets = savedPresets.toList() + StarterPresets.ALL
+			val presetItems = remember(pack, savedPresets.toList(), tweakedPresetChains.toMap()) {
+				allPresets.mapNotNull { preset ->
+					val chain = tweakedPresetChains[preset.id] ?: preset.toChain(pack)
 					if (chain.isEmpty()) null
 					else FeedItem(
 						id = preset.id,
 						links = chain,
 						title = preset.name,
-						author = preset.author,
+						author = preset.author ?: "You",
 						presetId = preset.id,
 					)
 				}
@@ -131,6 +165,90 @@ class MainActivity : ComponentActivity() {
 				FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
 			}
 
+			fun isSaved(item: FeedItem?): Boolean {
+				if (item == null) return false
+				val pid = item.presetId
+				if (pid != null) {
+					return savedPresets.any { it.id == pid } || pid in likedStarterIds
+				}
+				val savedId = savedRollIds[item.id] ?: return false
+				return savedPresets.any { it.id == savedId }
+			}
+
+			fun saveCustomPreset(name: String, links: List<ChainLink>, sourceItemId: String? = null) {
+				if (links.isEmpty()) return
+				val id = "user-${UUID.randomUUID().toString().take(8)}"
+				val preset = Preset.fromChain(id = id, name = name, links = links, author = null)
+				savedPresets.add(0, preset)
+				store.saveAll(savedPresets.toList())
+				if (sourceItemId != null) savedRollIds[sourceItemId] = id
+				toast = "Saved \"$name\""
+			}
+
+			fun toggleSave(item: FeedItem?, onlyAdd: Boolean = false) {
+				if (item == null || item.links.isEmpty()) return
+				val pid = item.presetId
+				if (pid != null) {
+					val customIdx = savedPresets.indexOfFirst { it.id == pid }
+					if (customIdx >= 0) {
+						if (!onlyAdd) {
+							savedPresets.removeAt(customIdx)
+							store.saveAll(savedPresets.toList())
+							toast = "Removed from saved"
+						}
+						return
+					}
+					if (pid in likedStarterIds) {
+						if (!onlyAdd) {
+							likedStarterIds = likedStarterIds - pid
+							store.saveLikedIds(likedStarterIds)
+							toast = "Removed from saved"
+						}
+					} else {
+						likedStarterIds = likedStarterIds + pid
+						store.saveLikedIds(likedStarterIds)
+						toast = "Saved to library"
+					}
+					return
+				}
+				val existingId = savedRollIds[item.id]
+				if (existingId != null && savedPresets.any { it.id == existingId }) {
+					if (!onlyAdd) {
+						savedPresets.removeAll { it.id == existingId }
+						savedRollIds.remove(item.id)
+						store.saveAll(savedPresets.toList())
+						toast = "Removed from saved"
+					}
+					return
+				}
+				saveCustomPreset(defaultNameFor(item), item.links, sourceItemId = item.id)
+			}
+
+			fun updateActiveChain(updated: List<ChainLink>) {
+				when (activeTab) {
+					FeedTab.RANDOM -> {
+						val idx = randomPager.currentPage
+						val current = randomItems.getOrNull(idx) ?: return
+						randomItems[idx] = current.copy(links = updated)
+					}
+					FeedTab.PRESETS -> {
+						val current = presetItems.getOrNull(presetsPager.currentPage) ?: return
+						val pid = current.presetId ?: return
+						val customIdx = savedPresets.indexOfFirst { it.id == pid }
+						if (customIdx >= 0 && updated.isNotEmpty()) {
+							val old = savedPresets[customIdx]
+							savedPresets[customIdx] = Preset.fromChain(old.id, old.name, updated, old.author)
+							store.saveAll(savedPresets.toList())
+						} else {
+							tweakedPresetChains[pid] = updated
+						}
+					}
+				}
+			}
+
+			val savedBadgeCount = savedPresets.size + StarterPresets.ALL.count { it.id in likedStarterIds }
+			val activeSaved = isSaved(activeItem)
+
 			OpenMoshTheme {
 				Box(
 					Modifier
@@ -143,35 +261,77 @@ class MainActivity : ComponentActivity() {
 						val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 						VerticalPager(
 							state = pager,
+							userScrollEnabled = !showingTweak,
 							modifier = Modifier.fillMaxSize(),
 						) {
 							Box(
 								Modifier
 									.fillMaxSize()
-									.pointerInput(Unit) {
-										detectTapGestures(
-											onTap = { chromeVisible = !chromeVisible },
-											onLongPress = { peekingOriginal = true },
-											onPress = {
-												try {
-													tryAwaitRelease()
-												} finally {
-													peekingOriginal = false
-												}
-											},
-										)
-									},
+									.then(
+										if (!showingTweak) {
+											Modifier.pointerInput(activeTab) {
+												detectTapGestures(
+													onTap = { chromeVisible = !chromeVisible },
+													onDoubleTap = {
+														val item = when (activeTab) {
+															FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
+															FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
+														}
+														toggleSave(item, onlyAdd = true)
+														bookmarkBurst = true
+													},
+													onLongPress = { peekingOriginal = true },
+													onPress = {
+														try {
+															tryAwaitRelease()
+														} finally {
+															peekingOriginal = false
+														}
+													},
+												)
+											}
+										} else {
+											Modifier
+										},
+									),
 							)
 						}
+					}
+
+					// Brief center confirmation when double-tapping to save
+					AnimatedVisibility(
+						visible = bookmarkBurst,
+						enter = scaleIn(initialScale = 0.6f) + fadeIn(),
+						exit = scaleOut(targetScale = 1.2f) + fadeOut(),
+						modifier = Modifier.align(Alignment.Center),
+					) {
+						Icon(
+							imageVector = MoshIcons.BookmarkFilled,
+							contentDescription = null,
+							tint = OpenMoshColors.Live.copy(alpha = 0.92f),
+							modifier = Modifier.size(72.dp),
+						)
 					}
 
 					FeedOverlay(
 						activeTab = activeTab,
 						item = activeItem,
-						chromeVisible = chromeVisible,
+						chromeVisible = chromeVisible && !showingTweak,
 						peekingOriginal = peekingOriginal,
 						toast = toast,
 						onSelectTab = { activeTab = it },
+						onEffectChipClick = { idx ->
+							tweakingAt = idx
+							showingTweak = true
+						},
+						topLeftAction = {
+							TopIconButton(
+								icon = MoshIcons.Layers,
+								contentDescription = "Saved presets",
+								onClick = { showingLibrary = true },
+								badge = savedBadgeCount,
+							)
+						},
 						topRightAction = {
 							TopIconButton(
 								icon = MoshIcons.Photo,
@@ -182,6 +342,23 @@ class MainActivity : ComponentActivity() {
 							)
 						},
 						railContent = {
+							RailAction(
+								icon = if (activeSaved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
+								label = if (activeSaved) "Saved" else "Save",
+								tint = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
+								activeBorder = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+								onClick = { toggleSave(activeItem) },
+								enabled = activeItem != null,
+							)
+							RailAction(
+								icon = MoshIcons.Sliders,
+								label = "Tweak",
+								onClick = {
+									tweakingAt = null
+									showingTweak = true
+								},
+								enabled = activeItem != null,
+							)
 							if (activeTab == FeedTab.RANDOM) {
 								RailAction(
 									icon = MoshIcons.Dice,
@@ -202,6 +379,54 @@ class MainActivity : ComponentActivity() {
 							onDismiss = { choosingCount = false },
 						)
 					}
+
+					if (showingTweak && activeItem != null) {
+						TweakDeck(
+							pack = pack,
+							links = activeItem.links,
+							initialSelectedIndex = tweakingAt,
+							defaultPresetName = defaultNameFor(activeItem),
+							onChangeLinks = ::updateActiveChain,
+							onSavePreset = { name ->
+								saveCustomPreset(name, activeItem.links)
+								if (activeTab == FeedTab.PRESETS) {
+									scope.launch { presetsPager.scrollToPage(0) }
+								}
+							},
+							onPeekOriginalChange = { peekingOriginal = it },
+							onDismiss = {
+								peekingOriginal = false
+								showingTweak = false
+							},
+						)
+					}
+
+					if (showingLibrary) {
+						LibrarySheet(
+							pack = pack,
+							savedPresets = savedPresets.toList(),
+							likedStarters = StarterPresets.ALL.filter { it.id in likedStarterIds },
+							onOpenPreset = { preset ->
+								showingLibrary = false
+								activeTab = FeedTab.PRESETS
+								val idx = presetItems.indexOfFirst { it.presetId == preset.id }
+								if (idx >= 0) {
+									scope.launch { presetsPager.scrollToPage(idx) }
+								}
+							},
+							onDeleteSaved = { preset ->
+								savedPresets.removeAll { it.id == preset.id }
+								store.saveAll(savedPresets.toList())
+								toast = "Removed \"${preset.name}\""
+							},
+							onUnlikeStarter = { preset ->
+								likedStarterIds = likedStarterIds - preset.id
+								store.saveLikedIds(likedStarterIds)
+								toast = "Removed from saved"
+							},
+							onDismiss = { showingLibrary = false },
+						)
+					}
 				}
 			}
 		}
@@ -217,6 +442,9 @@ class MainActivity : ComponentActivity() {
 		super.onPause()
 	}
 }
+
+private fun defaultNameFor(item: FeedItem): String =
+	item.title ?: item.links.firstOrNull()?.let { "${it.effect.name} Mix" } ?: "Untitled Mix"
 
 /** A roll, rolled again while it comes out dead. The last try stands either way. */
 private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, count: IntRange): List<ChainLink> {
@@ -243,6 +471,7 @@ private fun CountSheet(count: IntRange, onChange: (IntRange) -> Unit, onDismiss:
 				.padding(bottom = 32.dp),
 		) {
 			Text("Effects per mosh: ${chosen.label()}", style = MaterialTheme.typography.titleMedium)
+			@Suppress("DEPRECATION")
 			RangeSlider(
 				value = range,
 				onValueChange = { range = it },
