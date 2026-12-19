@@ -154,7 +154,7 @@ fun TweakDeck(
 	}
 
 	val singlePassEffects = remember(pack) {
-		pack.effects.filter { it.isSinglePass }.sortedBy { it.name }
+		pack.effects.filter { it.isSupported }.sortedBy { it.name }
 	}
 	val curatedPool = remember(pack) { CuratedMosh.pool(pack) }
 
