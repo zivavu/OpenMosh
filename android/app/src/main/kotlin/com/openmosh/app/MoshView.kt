@@ -6,13 +6,17 @@ import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import com.openmosh.engine.EffectPack
+import com.openmosh.engine.FrameCheck
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.ChainRenderer
 import com.openmosh.engine.gl.RunningChain
+import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
+import kotlin.coroutines.resume
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * Draws the feed: the source through each page's chain, every frame. [position] is the
@@ -25,6 +29,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	@Volatile
 	var position = 0f
 
+	private val checks = ConcurrentLinkedQueue<Pair<List<ChainLink>, (Boolean) -> Unit>>()
 	private val renderer = Renderer(pack)
 
 	init {
@@ -34,6 +39,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	}
 
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
+
+	/** Whether [links] turn the picture black, white, flat or to noise. Waits for a frame. */
+	suspend fun looksDead(links: List<ChainLink>): Boolean =
+		suspendCancellableCoroutine { done -> checks += links to { dead -> done.resume(dead) } }
 
 	private inner class Renderer(pack: EffectPack) : GLSurfaceView.Renderer {
 		private val chains = ChainRenderer(pack)
@@ -68,6 +77,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			val dt = if (lastNanos == 0L) 0.0 else ((now - lastNanos) / 1e9).coerceAtMost(0.1)
 			lastNanos = now
 
+			checks.poll()?.let { (links, done) -> done(judge(links)) }
+
 			val pages = pages
 			val at = position.coerceAtLeast(0f)
 			val top = floor(at).toInt()
@@ -78,6 +89,12 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			// Compile what's coming next now, so the swipe to it doesn't stall.
 			pages.getOrNull(top + 1)?.forEach { chains.warm(it.effect) }
 			running.keys.retainAll(top - 1..top + 2)
+		}
+
+		private fun judge(links: List<ChainLink>): Boolean {
+			// A second in, so animated effects are underway.
+			val sample = chains.sample(RunningChain(links), source, sourceW, sourceH, dt = 1.0) ?: return false
+			return FrameCheck.looksDead(sample.rgba, sample.width, sample.height)
 		}
 
 		private fun draw(pages: List<List<ChainLink>>, page: Int, offsetY: Int, dt: Double) {

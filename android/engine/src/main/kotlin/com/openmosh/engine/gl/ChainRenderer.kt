@@ -7,9 +7,14 @@ import com.openmosh.engine.EffectClock
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.UniformValue
 import com.openmosh.engine.Uniforms
+import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 /** One effect in a chain, with the values it runs at. */
 data class ChainLink(val effect: Effect, val values: Map<String, Any>)
+
+/** A small read-back of a chain's output, RGBA rows. */
+class Sample(val rgba: ByteArray, val width: Int, val height: Int)
 
 /** A chain with the clocks it runs on, kept for as long as it stays on screen. */
 class RunningChain(val links: List<ChainLink>) {
@@ -32,6 +37,10 @@ class ChainRenderer(private val pack: EffectPack) {
 	private var targets = IntArray(0)
 	private var targetW = 0
 	private var targetH = 0
+	private var sampleFbo = 0
+	private var sampleTarget = 0
+	private var sampleW = 0
+	private var sampleH = 0
 
 	fun onSurfaceCreated() {
 		programs.clear()
@@ -41,6 +50,10 @@ class ChainRenderer(private val pack: EffectPack) {
 		targets = IntArray(0)
 		targetW = 0
 		targetH = 0
+		sampleFbo = 0
+		sampleTarget = 0
+		sampleW = 0
+		sampleH = 0
 		quad = Gl.quad()
 	}
 
@@ -71,7 +84,47 @@ class ChainRenderer(private val pack: EffectPack) {
 		viewH: Int,
 		offsetY: Int,
 		dt: Double,
-	) {
+	) = run(chain, source, sourceW, sourceH, dt, lastFlipY = -1f) {
+		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+		fitViewport(sourceW, sourceH, viewW, viewH, offsetY)
+	}
+
+	/**
+	 * The chain's output shrunk to at most [maxSide] px, as RGBA rows, or null when no
+	 * effect in it runs. Blocks on the GPU: for judging a roll, not for every frame.
+	 */
+	fun sample(
+		chain: RunningChain,
+		source: Int,
+		sourceW: Int,
+		sourceH: Int,
+		dt: Double,
+		maxSide: Int = 96,
+	): Sample? {
+		val k = minOf(1f, maxSide.toFloat() / maxOf(sourceW, sourceH))
+		val w = maxOf(1, (sourceW * k).roundToInt())
+		val h = maxOf(1, (sourceH * k).roundToInt())
+		ensureSampleTarget(w, h)
+		val drew = run(chain, source, sourceW, sourceH, dt, lastFlipY = 1f) {
+			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sampleFbo)
+			GLES30.glViewport(0, 0, w, h)
+		}
+		if (!drew) return null
+		val pixels = ByteBuffer.allocateDirect(w * h * 4)
+		GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, pixels)
+		return Sample(ByteArray(w * h * 4).also { pixels.get(it) }, w, h)
+	}
+
+	/** Every pass but the last ping-pongs at the source's size; [bindLast] says where the last one lands. */
+	private inline fun run(
+		chain: RunningChain,
+		source: Int,
+		sourceW: Int,
+		sourceH: Int,
+		dt: Double,
+		lastFlipY: Float,
+		bindLast: () -> Unit,
+	): Boolean {
 		ensureTargets(sourceW, sourceH)
 		GLES30.glBindVertexArray(quad)
 		val steps = chain.links.zip(chain.clocks).filter { (link, _) -> warm(link.effect) }
@@ -81,15 +134,15 @@ class ChainRenderer(private val pack: EffectPack) {
 			clock.advance(dt, link.values)
 			val last = i == steps.lastIndex
 			if (last) {
-				GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-				fitViewport(sourceW, sourceH, viewW, viewH, offsetY)
+				bindLast()
 			} else {
 				GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbos[i % 2])
 				GLES30.glViewport(0, 0, sourceW, sourceH)
 			}
-			draw(link, clock, input, sourceW, sourceH, flipY = if (last) -1f else 1f)
+			draw(link, clock, input, sourceW, sourceH, flipY = if (last) lastFlipY else 1f)
 			if (!last) input = targets[i % 2]
 		}
+		return steps.isNotEmpty()
 	}
 
 	private fun draw(link: ChainLink, clock: EffectClock, input: Int, w: Int, h: Int, flipY: Float) {
@@ -124,6 +177,18 @@ class ChainRenderer(private val pack: EffectPack) {
 	private fun loc(program: Int, name: String): Int =
 		locations.getOrPut(program) { HashMap() }
 			.getOrPut(name) { GLES30.glGetUniformLocation(program, name) }
+
+	private fun ensureSampleTarget(w: Int, h: Int) {
+		if (w == sampleW && h == sampleH) return
+		if (sampleFbo != 0) {
+			GLES30.glDeleteFramebuffers(1, intArrayOf(sampleFbo), 0)
+			GLES30.glDeleteTextures(1, intArrayOf(sampleTarget), 0)
+		}
+		sampleTarget = Gl.texture(w, h)
+		sampleFbo = Gl.framebuffer(sampleTarget)
+		sampleW = w
+		sampleH = h
+	}
 
 	private fun ensureTargets(w: Int, h: Int) {
 		if (w == targetW && h == targetH) return
