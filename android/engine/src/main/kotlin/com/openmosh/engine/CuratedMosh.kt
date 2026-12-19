@@ -24,10 +24,17 @@ object CuratedMosh {
 	/** Where every other range param lands in its mosh range. */
 	private val PARAM_SHARE = 0.15 to 0.7
 
+	/** Effects that don't suit a feed of photos: flashes, camera moves, and looks that wear thin. */
+	val LEFT_OUT = setOf(
+		"strobe", "rgb-strobe", "shake", "zoom", "tile", "jitter", "resize-glitch",
+		"emboss", "relief", "posterize", "pixelate", "ink-fade",
+	)
+
 	/** Effects a roll for a still photo may pick, and the engine can run. */
 	fun pool(pack: EffectPack): List<Effect> =
 		pack.effects.filter {
-			it.isSinglePass && it.moshable && !it.neverRolled && !it.needsPlayback && it.curation != null
+			it.isSinglePass && it.moshable && !it.neverRolled && !it.needsPlayback &&
+				it.curation != null && it.id !in LEFT_OUT
 		}
 
 	fun roll(pack: EffectPack, random: Random, count: IntRange = DEFAULT_COUNT): List<ChainLink> {
