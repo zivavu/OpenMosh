@@ -26,8 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
-import com.openmosh.engine.QuickRoll
 import com.openmosh.engine.gl.ChainLink
 import kotlin.random.Random
 
@@ -82,7 +82,7 @@ private fun Feed(pack: EffectPack, view: MoshView) {
 	val pager = rememberPagerState { Int.MAX_VALUE }
 
 	LaunchedEffect(pager.currentPage) {
-		while (pages.size < pager.currentPage + ROLLED_AHEAD + 1) pages += QuickRoll.roll(pack, random)
+		while (pages.size < pager.currentPage + ROLLED_AHEAD + 1) pages += CuratedMosh.roll(pack, random)
 	}
 	LaunchedEffect(view) {
 		snapshotFlow { pages.toList() }.collect { view.pages = it }
