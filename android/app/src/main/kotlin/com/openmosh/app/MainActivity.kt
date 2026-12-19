@@ -82,7 +82,7 @@ private fun Feed(pack: EffectPack, view: MoshView) {
 	val pager = rememberPagerState { Int.MAX_VALUE }
 
 	LaunchedEffect(pager.currentPage) {
-		while (pages.size < pager.currentPage + ROLLED_AHEAD + 1) pages += CuratedMosh.roll(pack, random)
+		while (pages.size < pager.currentPage + ROLLED_AHEAD + 1) pages += rollAlive(pack, random, view)
 	}
 	LaunchedEffect(view) {
 		snapshotFlow { pages.toList() }.collect { view.pages = it }
@@ -105,4 +105,15 @@ private fun Feed(pack: EffectPack, view: MoshView) {
 	}
 }
 
+/** A roll, rolled again while it comes out dead. The last try stands either way. */
+private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView): List<ChainLink> {
+	var links = CuratedMosh.roll(pack, random)
+	repeat(DEAD_ROLL_RETRIES) {
+		if (!view.looksDead(links)) return links
+		links = CuratedMosh.roll(pack, random)
+	}
+	return links
+}
+
 private const val ROLLED_AHEAD = 2
+private const val DEAD_ROLL_RETRIES = 4
