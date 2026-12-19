@@ -1,6 +1,12 @@
 package com.openmosh.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.SurfaceTexture
+import android.os.Build
 import android.os.Bundle
+import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -15,8 +21,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.Preset
@@ -59,6 +68,12 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 	private lateinit var view: MoshView
+	private lateinit var cameraFeed: CameraFeed
+
+	private var cameraEnabled by mutableStateOf(false)
+	private var cameraFrontFacing by mutableStateOf(false)
+	private var toastMessage by mutableStateOf<String?>(null)
+	private var resumed = false
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -68,13 +83,34 @@ class MainActivity : ComponentActivity() {
 		)
 		val pack = EffectPack.parse(assets.open("effects.json").bufferedReader().use { it.readText() })
 		view = MoshView(this, pack)
+		cameraFeed = CameraFeed(this)
+		view.onCameraSurfaceReady = { st ->
+			if (cameraEnabled && resumed) startCameraOn(st)
+		}
 		val settings = FeedSettings(this)
 		val store = PresetStore(this)
+		val canFlipCamera = cameraFeed.hasCamera(frontFacing = false) && cameraFeed.hasCamera(frontFacing = true)
+
 		setContent {
 			val scope = rememberCoroutineScope()
 			val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-				if (uri != null) TestCard.load(contentResolver, uri)?.let { view.setSource(it) }
+				if (uri != null) {
+					TestCard.load(contentResolver, uri)?.let { bmp ->
+						disableCamera()
+						view.setSource(bmp)
+					}
+				}
 			}
+			val requestCameraPermission = rememberLauncherForActivityResult(
+				ActivityResultContracts.RequestPermission(),
+			) { granted ->
+				if (granted) {
+					enableCamera()
+				} else {
+					toastMessage = "Camera permission is needed for live input"
+				}
+			}
+
 			var activeTab by remember { mutableStateOf(FeedTab.RANDOM) }
 			var count by remember { mutableStateOf(settings.count) }
 			var choosingCount by remember { mutableStateOf(false) }
@@ -84,12 +120,12 @@ class MainActivity : ComponentActivity() {
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var bookmarkBurst by remember { mutableStateOf(false) }
-			var toast by remember { mutableStateOf<String?>(null) }
+			var exporting by remember { mutableStateOf(false) }
 
-			LaunchedEffect(toast) {
-				if (toast != null) {
+			LaunchedEffect(toastMessage) {
+				if (toastMessage != null) {
 					delay(2000)
-					toast = null
+					toastMessage = null
 				}
 			}
 
@@ -160,6 +196,7 @@ class MainActivity : ComponentActivity() {
 				view.showOriginal = peekingOriginal
 			}
 
+			val activePageIndex = if (activeTab == FeedTab.RANDOM) randomPager.currentPage else presetsPager.currentPage
 			val activeItem = when (activeTab) {
 				FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
 				FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
@@ -182,7 +219,7 @@ class MainActivity : ComponentActivity() {
 				savedPresets.add(0, preset)
 				store.saveAll(savedPresets.toList())
 				if (sourceItemId != null) savedRollIds[sourceItemId] = id
-				toast = "Saved \"$name\""
+				toastMessage = "Saved \"$name\""
 			}
 
 			fun toggleSave(item: FeedItem?, onlyAdd: Boolean = false) {
@@ -194,7 +231,7 @@ class MainActivity : ComponentActivity() {
 						if (!onlyAdd) {
 							savedPresets.removeAt(customIdx)
 							store.saveAll(savedPresets.toList())
-							toast = "Removed from saved"
+							toastMessage = "Removed from saved"
 						}
 						return
 					}
@@ -202,12 +239,12 @@ class MainActivity : ComponentActivity() {
 						if (!onlyAdd) {
 							likedStarterIds = likedStarterIds - pid
 							store.saveLikedIds(likedStarterIds)
-							toast = "Removed from saved"
+							toastMessage = "Removed from saved"
 						}
 					} else {
 						likedStarterIds = likedStarterIds + pid
 						store.saveLikedIds(likedStarterIds)
-						toast = "Saved to library"
+						toastMessage = "Saved to library"
 					}
 					return
 				}
@@ -217,7 +254,7 @@ class MainActivity : ComponentActivity() {
 						savedPresets.removeAll { it.id == existingId }
 						savedRollIds.remove(item.id)
 						store.saveAll(savedPresets.toList())
-						toast = "Removed from saved"
+						toastMessage = "Removed from saved"
 					}
 					return
 				}
@@ -243,6 +280,49 @@ class MainActivity : ComponentActivity() {
 							tweakedPresetChains[pid] = updated
 						}
 					}
+				}
+			}
+
+			fun exportCurrent(share: Boolean) {
+				if (exporting) return
+				exporting = true
+				val pageIdx = activePageIndex
+				scope.launch {
+					val bmp = view.capturePage(pageIdx)
+					if (bmp == null) {
+						toastMessage = "Nothing ready to export yet"
+						exporting = false
+						return@launch
+					}
+					try {
+						if (share) {
+							val intent = ImageExporter.createShareIntent(this@MainActivity, bmp)
+							if (intent != null) {
+								startActivity(Intent.createChooser(intent, "Share mosh"))
+							} else {
+								toastMessage = "Could not prepare image to share"
+							}
+						} else {
+							val uri = ImageExporter.saveToGallery(this@MainActivity, bmp)
+							toastMessage = if (uri != null) "Saved to Photos" else "Could not save photo"
+						}
+					} finally {
+						bmp.recycle()
+						exporting = false
+					}
+				}
+			}
+
+			fun toggleCamera() {
+				if (cameraEnabled) {
+					disableCamera()
+				} else if (
+					ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
+					PackageManager.PERMISSION_GRANTED
+				) {
+					enableCamera()
+				} else {
+					requestCameraPermission.launch(Manifest.permission.CAMERA)
 				}
 			}
 
@@ -298,7 +378,6 @@ class MainActivity : ComponentActivity() {
 						}
 					}
 
-					// Brief center confirmation when double-tapping to save
 					AnimatedVisibility(
 						visible = bookmarkBurst,
 						enter = scaleIn(initialScale = 0.6f) + fadeIn(),
@@ -318,7 +397,7 @@ class MainActivity : ComponentActivity() {
 						item = activeItem,
 						chromeVisible = chromeVisible && !showingTweak,
 						peekingOriginal = peekingOriginal,
-						toast = toast,
+						toast = toastMessage,
 						onSelectTab = { activeTab = it },
 						onEffectChipClick = { idx ->
 							tweakingAt = idx
@@ -333,13 +412,29 @@ class MainActivity : ComponentActivity() {
 							)
 						},
 						topRightAction = {
-							TopIconButton(
-								icon = MoshIcons.Photo,
-								contentDescription = "Pick a photo",
-								onClick = {
-									pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-								},
-							)
+							Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+								if (cameraEnabled && canFlipCamera) {
+									TopIconButton(
+										icon = MoshIcons.FlipCamera,
+										contentDescription = "Flip camera",
+										onClick = { flipCamera() },
+									)
+								}
+								TopIconButton(
+									icon = MoshIcons.Camera,
+									contentDescription = if (cameraEnabled) "Stop camera" else "Use camera",
+									tint = if (cameraEnabled) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
+									active = cameraEnabled,
+									onClick = { toggleCamera() },
+								)
+								TopIconButton(
+									icon = MoshIcons.Photo,
+									contentDescription = "Pick a photo",
+									onClick = {
+										pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+									},
+								)
+							}
 						},
 						railContent = {
 							RailAction(
@@ -358,6 +453,18 @@ class MainActivity : ComponentActivity() {
 									showingTweak = true
 								},
 								enabled = activeItem != null,
+							)
+							RailAction(
+								icon = MoshIcons.Download,
+								label = "Export",
+								onClick = { exportCurrent(share = false) },
+								enabled = activeItem != null && !exporting,
+							)
+							RailAction(
+								icon = MoshIcons.Share,
+								label = "Share",
+								onClick = { exportCurrent(share = true) },
+								enabled = activeItem != null && !exporting,
 							)
 							if (activeTab == FeedTab.RANDOM) {
 								RailAction(
@@ -417,12 +524,12 @@ class MainActivity : ComponentActivity() {
 							onDeleteSaved = { preset ->
 								savedPresets.removeAll { it.id == preset.id }
 								store.saveAll(savedPresets.toList())
-								toast = "Removed \"${preset.name}\""
+								toastMessage = "Removed \"${preset.name}\""
 							},
 							onUnlikeStarter = { preset ->
 								likedStarterIds = likedStarterIds - preset.id
 								store.saveLikedIds(likedStarterIds)
-								toast = "Removed from saved"
+								toastMessage = "Removed from saved"
 							},
 							onDismiss = { showingLibrary = false },
 						)
@@ -432,12 +539,68 @@ class MainActivity : ComponentActivity() {
 		}
 	}
 
+	private fun enableCamera() {
+		cameraEnabled = true
+		view.setCameraActive(true)
+		val st = view.cameraSurfaceTexture
+		if (st != null && resumed) startCameraOn(st)
+	}
+
+	private fun disableCamera() {
+		cameraEnabled = false
+		cameraFeed.stop()
+		view.setCameraActive(false)
+	}
+
+	private fun flipCamera() {
+		cameraFrontFacing = !cameraFrontFacing
+		val st = view.cameraSurfaceTexture
+		if (cameraEnabled && st != null && resumed) startCameraOn(st)
+	}
+
+	private fun startCameraOn(surfaceTexture: SurfaceTexture) {
+		cameraFeed.start(
+			surfaceTexture = surfaceTexture,
+			frontFacing = cameraFrontFacing,
+			displayRotationDegrees = displayRotationDegrees(),
+			onConfigured = { w, h, sensorOrientation, displayRotation, front ->
+				view.setCameraConfig(w, h, sensorOrientation, displayRotation, front)
+			},
+			onError = { msg ->
+				runOnUiThread {
+					disableCamera()
+					toastMessage = msg
+				}
+			},
+		)
+	}
+
+	private fun displayRotationDegrees(): Int {
+		val rot = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			display?.rotation
+		} else {
+			@Suppress("DEPRECATION")
+			windowManager.defaultDisplay?.rotation
+		}
+		return when (rot) {
+			Surface.ROTATION_90 -> 90
+			Surface.ROTATION_180 -> 180
+			Surface.ROTATION_270 -> 270
+			else -> 0
+		}
+	}
+
 	override fun onResume() {
 		super.onResume()
+		resumed = true
 		view.onResume()
+		val st = view.cameraSurfaceTexture
+		if (cameraEnabled && st != null) startCameraOn(st)
 	}
 
 	override fun onPause() {
+		resumed = false
+		cameraFeed.stop()
 		view.onPause()
 		super.onPause()
 	}
