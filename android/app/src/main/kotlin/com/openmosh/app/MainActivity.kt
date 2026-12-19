@@ -134,9 +134,11 @@ private fun Feed(pack: EffectPack, view: MoshView, count: IntRange) {
 	}
 
 	VerticalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
+		val links = pages.getOrNull(page)
+		val label = remember(links) { links.orEmpty().joinToString("  ·  ") { it.effect.name } }
 		Box(Modifier.fillMaxSize()) {
 			Text(
-				pages.getOrNull(page).orEmpty().joinToString("  ·  ") { it.effect.name },
+				label,
 				color = Color.White,
 				modifier = Modifier
 					.align(Alignment.TopCenter)
@@ -184,5 +186,5 @@ private fun IntRange.label() = if (first == last) "$first" else "$first–$last"
 
 private val COUNT_LIMITS = 1..8
 
-private const val ROLLED_AHEAD = 2
+private const val ROLLED_AHEAD = 8
 private const val DEAD_ROLL_RETRIES = 4
