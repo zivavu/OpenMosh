@@ -2,6 +2,7 @@ package com.openmosh.app
 
 import android.content.Context
 import androidx.core.content.edit
+import com.openmosh.engine.AudioAnalyzer
 import com.openmosh.engine.CuratedMosh
 
 /** The feed's choices that outlast the app. */
@@ -24,10 +25,15 @@ class FeedSettings(context: Context) {
 		get() = prefs.getBoolean(CAMERA_FRONT, false)
 		set(value) = prefs.edit { putBoolean(CAMERA_FRONT, value) }
 
+	var audioSmoothing: Float
+		get() = prefs.getFloat(AUDIO_SMOOTHING, AudioAnalyzer.DEFAULT_SMOOTHING.toFloat()).coerceIn(0f, 1f)
+		set(value) = prefs.edit { putFloat(AUDIO_SMOOTHING, value.coerceIn(0f, 1f)) }
+
 	private companion object {
 		const val MIN = "minEffects"
 		const val MAX = "maxEffects"
 		const val CAMERA_ENABLED = "cameraEnabled"
 		const val CAMERA_FRONT = "cameraFront"
+		const val AUDIO_SMOOTHING = "audioSmoothing"
 	}
 }
