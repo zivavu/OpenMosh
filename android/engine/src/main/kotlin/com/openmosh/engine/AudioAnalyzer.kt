@@ -3,13 +3,10 @@ package com.openmosh.engine
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
-import kotlin.math.ln
-import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 
 /** Normalized 0..1 audio-reactive levels extracted from the live FFT. */
 data class AudioLevels(
@@ -37,8 +34,8 @@ data class AudioSnapshot(
 
 /**
  * Pure-Kotlin real-time FFT and band envelope follower mirroring the web audio pipeline
- * (`offline-audio.ts`, `auto-range.ts`). Call [pushPcm] from the audio thread and
- * [stepSnapshot] from the GL thread.
+ * (`offline-audio.ts`, `auto-range.ts`, `song-profile.ts`). Call [pushPcm] from the audio
+ * thread and [stepSnapshot] from the GL thread.
  */
 class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 	init {
@@ -46,25 +43,28 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 	}
 
 	private val lock = Any()
-	private val binCount = fftSize / 2
+	private val fft = SpectrumFft(fftSize)
+	private val binCount = fft.binCount
 	private val ring = FloatArray(fftSize)
 	private var ringPos = 0
 	private var samplesSeen = 0
 	private var sampleRate = 44100
-
-	private val window = FloatArray(fftSize) { i ->
-		(0.5 * (1.0 - cos(2.0 * PI * i / (fftSize - 1)))).toFloat()
-	}
-	private val re = FloatArray(fftSize)
-	private val im = FloatArray(fftSize)
 	private val latestBins = ByteArray(binCount)
 	private val outBins = ByteArray(binCount)
 	private var hasSignal = false
+	private var songProfile: SongProfile? = null
 
-	private val bassTracker = BandTracker()
-	private val midTracker = BandTracker()
-	private val highTracker = BandTracker()
-	private val allTracker = BandTracker()
+	private val bassBand = BandTracker(SongProfile.BASS_MIN_HZ, SongProfile.BASS_MAX_HZ)
+	private val midBand = BandTracker(SongProfile.MID_MIN_HZ, SongProfile.MID_MAX_HZ)
+	private val highBand = BandTracker(SongProfile.HIGH_MIN_HZ, SongProfile.HIGH_MAX_HZ)
+	private val allBand = BandTracker(SongProfile.ALL_MIN_HZ, SongProfile.ALL_MAX_HZ)
+
+	/** Sets or clears the whole-song profile; kept across [reset] for pauses and restarts. */
+	fun setSongProfile(profile: SongProfile?) {
+		synchronized(lock) {
+			songProfile = profile
+		}
+	}
 
 	fun reset() {
 		synchronized(lock) {
@@ -73,10 +73,10 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 			samplesSeen = 0
 			latestBins.fill(0)
 			hasSignal = false
-			bassTracker.reset()
-			midTracker.reset()
-			highTracker.reset()
-			allTracker.reset()
+			bassBand.reset()
+			midBand.reset()
+			highBand.reset()
+			allBand.reset()
 		}
 	}
 
@@ -99,123 +99,137 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 			}
 			samplesSeen = min(samplesSeen + frames, fftSize)
 			if (samplesSeen >= fftSize) {
-				computeSpectrumLocked()
+				fft.compute(ring, ringPos, latestBins)
 				hasSignal = true
 			}
 		}
 	}
 
 	/** Advances band envelopes by [dt] seconds and returns a snapshot safe to read on the GL thread. */
-	fun stepSnapshot(dt: Double, active: Boolean, smoothing: Double = DEFAULT_SMOOTHING, punch: Double = DEFAULT_PUNCH): AudioSnapshot {
+	fun stepSnapshot(
+		dt: Double,
+		active: Boolean,
+		smoothing: Double = DEFAULT_SMOOTHING,
+		punch: Double = DEFAULT_PUNCH,
+	): AudioSnapshot {
 		synchronized(lock) {
 			val sr = sampleRate
 			val step = dt.coerceIn(0.0, 0.25)
 			if (!active || !hasSignal) {
 				val levels = AudioLevels(
-					bass = bassTracker.step(0f, step, smoothing, punch),
-					mid = midTracker.step(0f, step, smoothing, punch),
-					high = highTracker.step(0f, step, smoothing, punch),
-					all = allTracker.step(0f, step, smoothing, punch),
+					bass = bassBand.decay(step, smoothing, punch),
+					mid = midBand.decay(step, smoothing, punch),
+					high = highBand.decay(step, smoothing, punch),
+					all = allBand.decay(step, smoothing, punch),
 				)
 				return AudioSnapshot(bins = null, sampleRate = sr, levels = levels, active = active)
 			}
 			latestBins.copyInto(outBins)
-			val rawBass = bandAverage(outBins, sr, 30f, 200f)
-			val rawMid = bandAverage(outBins, sr, 200f, 2000f)
-			val rawHigh = bandAverage(outBins, sr, 2000f, 12000f)
-			val rawAll = bandAverage(outBins, sr, 30f, 12000f)
+			val profile = songProfile
 			val levels = AudioLevels(
-				bass = bassTracker.step(rawBass, step, smoothing, punch),
-				mid = midTracker.step(rawMid, step, smoothing, punch),
-				high = highTracker.step(rawHigh, step, smoothing, punch),
-				all = allTracker.step(rawAll, step, smoothing, punch),
+				bass = bassBand.step(outBins, sr, fftSize, step, smoothing, punch, profile?.bass),
+				mid = midBand.step(outBins, sr, fftSize, step, smoothing, punch, profile?.mid),
+				high = highBand.step(outBins, sr, fftSize, step, smoothing, punch, profile?.high),
+				all = allBand.step(outBins, sr, fftSize, step, smoothing, punch, profile?.all),
 			)
 			return AudioSnapshot(bins = outBins.copyOf(), sampleRate = sr, levels = levels, active = true)
 		}
 	}
 
-	private fun computeSpectrumLocked() {
-		val mask = fftSize - 1
-		var r = ringPos
-		for (i in 0 until fftSize) {
-			re[i] = ring[r] * window[i]
-			im[i] = 0f
-			r = (r + 1) and mask
-		}
-		fftInPlace(re, im)
+	private class BandTracker(private val loHz: Float, private val hiHz: Float) {
+		private var hitFloors = DoubleArray(0)
+		private val levelAuto = RollingRange()
+		private val hitsAuto = RollingRange()
+		private var smoothed = 0f
 
-		// Normalize by fftSize/2 so a full-scale sine wave peaks near 0 dB, matching Web Audio.
-		val norm = 2f / fftSize
-		val rangeDb = SPECTRUM_MAX_DB - SPECTRUM_MIN_DB
-		for (k in 0 until binCount) {
-			val mag = sqrt(re[k] * re[k] + im[k] * im[k]) * norm
-			val db = if (mag > 1e-7f) 20f * log10(mag) else SPECTRUM_MIN_DB
-			val t = ((db - SPECTRUM_MIN_DB) / rangeDb).coerceIn(0f, 1f)
-			latestBins[k] = (t * 255f + 0.5f).toInt().coerceIn(0, 255).toByte()
+		fun reset() {
+			hitFloors.fill(-1.0)
+			levelAuto.reset()
+			hitsAuto.reset()
+			smoothed = 0f
+		}
+
+		fun decay(dt: Double, smoothing: Double, punch: Double): Float {
+			smoothed = follow(smoothed, 0f, dt, smoothing)
+			return smoothed.toDouble().pow(rideExponent(punch)).toFloat().coerceIn(0f, 1f)
+		}
+
+		fun step(
+			bins: ByteArray,
+			sampleRate: Int,
+			fftSize: Int,
+			dt: Double,
+			smoothing: Double,
+			punch: Double,
+			profile: BandRanges?,
+		): Float {
+			val (first, last) = SongProfile.bandBins(bins.size, sampleRate, fftSize, loHz, hiHz)
+			val width = max(0, last - first + 1)
+			if (hitFloors.size != width) {
+				hitFloors = DoubleArray(width) { -1.0 }
+			}
+			val rawLevel = SongProfile.bandLevel(bins, first, last)
+			val rawHits = SongProfile.stepBandHits(bins, first, last, hitFloors, dt)
+			val punchF = punch.coerceIn(0.0, 1.0).toFloat()
+
+			val ranged = if (profile != null) {
+				val body = profile.level.place(rawLevel)
+				val hit = profile.hits.place(rawHits)
+				val blend = body + (hit - body) * punchF
+				smoothed = follow(smoothed, blend, dt, smoothing)
+				profile.ride.place(smoothed)
+			} else {
+				val body = levelAuto.step(rawLevel, dt)
+				val hit = hitsAuto.step(rawHits, dt)
+				val blend = body + (hit - body) * punchF
+				smoothed = follow(smoothed, blend, dt, smoothing)
+				smoothed
+			}
+			return ranged.toDouble().pow(rideExponent(punch)).toFloat().coerceIn(0f, 1f)
+		}
+
+		private fun follow(current: Float, target: Float, dt: Double, smoothing: Double): Float {
+			if (dt <= 0.0) return target
+			val (attack, release) = followerTaus(smoothing)
+			return if (target >= current) {
+				if (attack <= 0.0) target else approach(current, target, attack, dt)
+			} else {
+				approach(current, target, release, dt)
+			}
 		}
 	}
 
-	private fun bandAverage(bins: ByteArray, sampleRate: Int, loHz: Float, hiHz: Float): Float {
-		val binHz = sampleRate / 2f / bins.size
-		val start = (loHz / binHz).toInt().coerceIn(0, bins.size - 1)
-		val end = (hiHz / binHz).toInt().coerceIn(start, bins.size - 1)
-		var sum = 0f
-		var peak = 0f
-		for (k in start..end) {
-			val v = (bins[k].toInt() and 0xff) / 255f
-			sum += v
-			if (v > peak) peak = v
-		}
-		val avg = sum / (end - start + 1)
-		// Blend average with peak so narrow kicks/snares register clearly without jittering.
-		return avg * 0.65f + peak * 0.35f
-	}
-
-	private class BandTracker {
+	private class RollingRange {
 		private var floor = 0f
 		private var ceil = MIN_SPAN
 		private var initialized = false
-		private var smoothed = 0f
 
 		fun reset() {
 			floor = 0f
 			ceil = MIN_SPAN
 			initialized = false
-			smoothed = 0f
 		}
 
-		fun step(raw: Float, dt: Double, smoothing: Double, punch: Double): Float {
+		fun step(level: Float, dt: Double): Float {
 			if (!initialized) {
-				floor = raw
-				ceil = max(raw, MIN_SPAN)
+				floor = level - MIN_SPAN / 2f
+				ceil = level + MIN_SPAN / 2f
 				initialized = true
 			} else if (dt > 0.0) {
-				floor = approach(floor, raw, if (raw < floor) FLOOR_FALL_TAU else FLOOR_RISE_TAU, dt)
-				ceil = approach(ceil, raw, if (raw > ceil) CEIL_RISE_TAU else CEIL_DECAY_TAU, dt)
-				if (ceil < floor + MIN_SPAN) ceil = floor + MIN_SPAN
+				ceil = approach(ceil, level, if (level > ceil) CEIL_RISE_TAU else CEIL_DECAY_TAU, dt)
+				floor = approach(floor, level, if (level < floor) FLOOR_FALL_TAU else FLOOR_RISE_TAU, dt)
 			}
-			val span = max(ceil - floor, MIN_SPAN)
-			val norm = ((raw - floor) / span).coerceIn(0f, 1f)
-			val shaped = norm.toDouble().pow(rideExponent(punch)).toFloat()
-			val (attack, release) = followerTaus(smoothing)
-			smoothed = if (dt <= 0.0) {
-				shaped
-			} else if (shaped >= smoothed) {
-				if (attack <= 0.0) shaped else approach(smoothed, shaped, attack, dt)
-			} else {
-				approach(smoothed, shaped, release, dt)
-			}
-			return smoothed.coerceIn(0f, 1f)
+			val span = ceil - floor
+			val pos = ((level - floor) / max(span, MIN_SPAN)).coerceIn(0f, 1f)
+			val confidence = (span / MIN_SPAN).coerceIn(0f, 1f)
+			return pos * confidence + level.coerceIn(0f, 1f) * (1f - confidence)
 		}
-
-		private fun approach(current: Float, target: Float, tau: Double, dt: Double): Float =
-			(current + (target - current) * (1.0 - exp(-dt / tau))).toFloat()
 	}
 
 	companion object {
 		const val DEFAULT_FFT_SIZE = 1024
 		const val SPECTRUM_MIN_DB = -100f
-		const val SPECTRUM_MAX_DB = -30f
+		const val SPECTRUM_MAX_DB = -10f
 		const val DEFAULT_SMOOTHING = 0.32
 		const val DEFAULT_PUNCH = 0.4
 
@@ -224,6 +238,9 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 		private const val CEIL_RISE_TAU = 0.3
 		private const val FLOOR_FALL_TAU = 0.3
 		private const val MIN_SPAN = 0.06f
+
+		private fun approach(current: Float, target: Float, tau: Double, dt: Double): Float =
+			(current + (target - current) * (1.0 - exp(-dt / tau))).toFloat()
 
 		/** Audio Bars' curve on its bar heights (`auto-range.ts:punchExponent`). */
 		fun punchExponent(punch: Double): Double = 0.5 + punch.coerceIn(0.0, 1.0) * 2.5
