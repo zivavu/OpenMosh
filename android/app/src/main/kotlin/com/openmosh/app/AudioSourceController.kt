@@ -17,6 +17,8 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.openmosh.engine.AudioAnalyzer
 import com.openmosh.engine.BeatState
+import com.openmosh.engine.SongProfile
+import com.openmosh.engine.SongProfileBuilder
 import com.openmosh.engine.TapTempo
 import com.openmosh.engine.TempoEstimator
 import com.openmosh.engine.gl.AudioRecordConfig
@@ -226,6 +228,7 @@ class AudioSourceController(private val context: Context) {
 	@SuppressLint("MissingPermission")
 	fun startMic(): Boolean {
 		stopWorker()
+		analyzer.setSongProfile(null)
 		analyzer.reset()
 		val sr = preferredNativeSampleRate()
 		val minBuf = AudioRecord.getMinBufferSize(
@@ -341,6 +344,7 @@ class AudioSourceController(private val context: Context) {
 		activeTrackFile = staged
 		// Clean up any leftover files from earlier sessions.
 		dir.listFiles()?.filter { it != staged }?.forEach { it.delete() }
+		analyzer.setSongProfile(null)
 		analyzer.reset()
 		resetTapState()
 		trackPaused.set(false)
@@ -369,16 +373,21 @@ class AudioSourceController(private val context: Context) {
 		}, "OpenMosh-Track")
 		workerThread = thread
 		thread.start()
-		startBpmDetection(staged, probe, gen)
+		startTrackAnalysis(staged, probe, gen)
 		Result.success(trackState)
 	}
 
-	private fun startBpmDetection(file: File, probe: TrackProbe, gen: Int) {
+	private fun startTrackAnalysis(file: File, probe: TrackProbe, gen: Int) {
 		Thread({
+			val decoded = runCatching { decodeTrackForAnalysis(file, probe, gen) }.getOrNull()
+			if (bpmGeneration.get() != gen) return@Thread
+			if (decoded?.profile != null) {
+				analyzer.setSongProfile(decoded.profile)
+			}
 			val estimate = runCatching {
-				val decoded = decodeExcerptForTempo(file, probe) ?: return@runCatching null
+				val tempoPcm = decoded?.tempoMono ?: return@runCatching null
 				if (bpmGeneration.get() != gen) return@runCatching null
-				TempoEstimator.estimate(decoded.first, decoded.second)
+				TempoEstimator.estimate(tempoPcm, decoded.tempoRate)
 			}.getOrNull()
 			synchronized(tapLock) {
 				if (bpmGeneration.get() != gen || bpmOverriddenByUser) return@synchronized
@@ -397,11 +406,21 @@ class AudioSourceController(private val context: Context) {
 					updateState(cur.copy(detectingBpm = false))
 				}
 			}
-		}, "OpenMosh-BPM").start()
+		}, "OpenMosh-Analyze").start()
 	}
 
-	/** Decodes up to 45s of mono float PCM (decimated toward ~22 kHz) for fast BPM estimation. */
-	private fun decodeExcerptForTempo(file: File, probe: TrackProbe): Pair<FloatArray, Int>? {
+	private class TrackAnalysis(
+		val profile: SongProfile?,
+		val tempoMono: FloatArray?,
+		val tempoRate: Int,
+	)
+
+	/**
+	 * Decodes the track once in the background: feeds every frame into [SongProfileBuilder]
+	 * (up to 10 min) for whole-song level normalization, while capturing the first 45s
+	 * decimated toward ~22 kHz for BPM estimation.
+	 */
+	private fun decodeTrackForAnalysis(file: File, probe: TrackProbe, gen: Int): TrackAnalysis? {
 		val extractor = MediaExtractor()
 		var decoder: MediaCodec? = null
 		return try {
@@ -417,14 +436,15 @@ class AudioSourceController(private val context: Context) {
 			var srcChannels = probe.sourceChannels
 			var decimate = (sampleRate / TEMPO_TARGET_RATE).coerceAtLeast(1)
 			var outRate = sampleRate / decimate
-			val maxOutSamples = outRate * TEMPO_MAX_SECONDS
-			val out = FloatArray(maxOutSamples)
-			var outCount = 0
+			var tempoOut = FloatArray(outRate * TEMPO_MAX_SECONDS)
+			var tempoCount = 0
 			var frameCounter = 0
+			var profileBuilder: SongProfileBuilder? = null
+			val monoBuf = FloatArray(4096)
 
 			val info = MediaCodec.BufferInfo()
 			var inputEos = false
-			while (outCount < out.size) {
+			while (bpmGeneration.get() == gen && (profileBuilder == null || !profileBuilder.isFull)) {
 				if (!inputEos) {
 					val inIdx = dec.dequeueInputBuffer(10_000L)
 					if (inIdx >= 0) {
@@ -448,9 +468,14 @@ class AudioSourceController(private val context: Context) {
 					outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
 						val outFmt = dec.outputFormat
 						if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-							sampleRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 96000)
-							decimate = (sampleRate / TEMPO_TARGET_RATE).coerceAtLeast(1)
-							outRate = sampleRate / decimate
+							val nextSr = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceIn(8000, 96000)
+							if (nextSr != sampleRate) {
+								sampleRate = nextSr
+								decimate = (sampleRate / TEMPO_TARGET_RATE).coerceAtLeast(1)
+								outRate = sampleRate / decimate
+								if (tempoCount == 0) tempoOut = FloatArray(outRate * TEMPO_MAX_SECONDS)
+								profileBuilder = null
+							}
 						}
 						if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
 							srcChannels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
@@ -459,22 +484,30 @@ class AudioSourceController(private val context: Context) {
 					outIdx >= 0 -> {
 						val outBuf = dec.getOutputBuffer(outIdx)
 						if (outBuf != null && info.size > 0) {
+							val pb = profileBuilder ?: SongProfileBuilder(sampleRate).also { profileBuilder = it }
 							outBuf.position(info.offset)
 							outBuf.limit(info.offset + info.size)
 							val sb = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-							val total = sb.remaining()
-							val frames = total / srcChannels
+							val frames = sb.remaining() / srcChannels
 							val invScale = 1f / (32768f * srcChannels)
+							var monoPos = 0
 							var f = 0
-							while (f < frames && outCount < out.size) {
+							while (f < frames) {
 								var sum = 0f
 								for (c in 0 until srcChannels) sum += sb.get()
-								if (frameCounter % decimate == 0) {
-									out[outCount++] = sum * invScale
+								val mono = sum * invScale
+								monoBuf[monoPos++] = mono
+								if (monoPos == monoBuf.size) {
+									pb.pushMono(monoBuf, monoPos)
+									monoPos = 0
+								}
+								if (tempoCount < tempoOut.size && frameCounter % decimate == 0) {
+									tempoOut[tempoCount++] = mono
 								}
 								frameCounter++
 								f++
 							}
+							if (monoPos > 0) pb.pushMono(monoBuf, monoPos)
 						}
 						val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
 						dec.releaseOutputBuffer(outIdx, false)
@@ -483,9 +516,12 @@ class AudioSourceController(private val context: Context) {
 					outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputEos -> break
 				}
 			}
-			if (outCount < outRate) null else out.copyOf(outCount) to outRate
+			if (bpmGeneration.get() != gen) return null
+			val profile = profileBuilder?.build(AudioAnalyzer.DEFAULT_SMOOTHING, AudioAnalyzer.DEFAULT_PUNCH)
+			val tempoMono = if (tempoCount >= outRate) tempoOut.copyOf(tempoCount) else null
+			TrackAnalysis(profile = profile, tempoMono = tempoMono, tempoRate = outRate)
 		} catch (t: Throwable) {
-			Log.e(TAG, "tempo decode failed", t)
+			Log.e(TAG, "track analysis decode failed", t)
 			null
 		} finally {
 			quietly { decoder?.stop() }
@@ -519,6 +555,7 @@ class AudioSourceController(private val context: Context) {
 		micBpm = null
 		syncedTrackTimeSec = 0.0
 		syncedAtNanos = 0L
+		analyzer.setSongProfile(null)
 		analyzer.reset()
 		updateState(AudioSourceState.Off)
 	}
