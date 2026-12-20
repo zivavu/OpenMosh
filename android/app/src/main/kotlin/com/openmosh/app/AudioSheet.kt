@@ -1,8 +1,11 @@
 package com.openmosh.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,19 +33,27 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openmosh.engine.AudioLevels
 import com.openmosh.engine.AudioReactiveMode
+import com.openmosh.engine.TrackLoop
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -65,11 +76,14 @@ fun AudioSheet(
 	hasAudioBarsInChain: Boolean,
 	readLevels: () -> AudioLevels,
 	readBeatPhase: () -> Double?,
+	readTrackTimeSec: () -> Double,
 	onToggleMic: () -> Unit,
 	onPickVideoAudio: () -> Unit,
 	onPickAudioFile: () -> Unit,
 	onTogglePlayPause: () -> Unit,
 	onRestartTrack: () -> Unit,
+	onSeekTrack: (Double) -> Unit,
+	onLoopRangeChange: (startSec: Double, endSec: Double, seekToStart: Boolean) -> Unit,
 	onTapTempo: () -> Unit,
 	onScaleBpm: (Double) -> Unit,
 	onStopAudio: () -> Unit,
@@ -82,10 +96,14 @@ fun AudioSheet(
 	val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 	var levels by remember { mutableStateOf(AudioLevels.SILENT) }
 	var beatFlash by remember { mutableStateOf(false) }
+	var trackTimeSec by remember { mutableDoubleStateOf(0.0) }
 
 	LaunchedEffect(sourceState) {
 		while (sourceState != AudioSourceState.Off) {
 			levels = readLevels()
+			if (sourceState is AudioSourceState.Track) {
+				trackTimeSec = readTrackTimeSec()
+			}
 			val phase = readBeatPhase()
 			beatFlash = if (phase != null) {
 				val frac = ((phase % 1.0) + 1.0) % 1.0
@@ -97,6 +115,7 @@ fun AudioSheet(
 		}
 		levels = AudioLevels.SILENT
 		beatFlash = false
+		trackTimeSec = 0.0
 	}
 
 	ModalBottomSheet(
@@ -157,8 +176,11 @@ fun AudioSheet(
 					sourceState = sourceState,
 					levels = levels,
 					beatFlash = beatFlash,
+					trackTimeSec = trackTimeSec,
 					onTogglePlayPause = onTogglePlayPause,
 					onRestartTrack = onRestartTrack,
+					onSeekTrack = onSeekTrack,
+					onLoopRangeChange = onLoopRangeChange,
 					onTapTempo = onTapTempo,
 					onScaleBpm = onScaleBpm,
 				)
@@ -362,8 +384,11 @@ private fun ActiveAudioCard(
 	sourceState: AudioSourceState,
 	levels: AudioLevels,
 	beatFlash: Boolean,
+	trackTimeSec: Double,
 	onTogglePlayPause: () -> Unit,
 	onRestartTrack: () -> Unit,
+	onSeekTrack: (Double) -> Unit,
+	onLoopRangeChange: (startSec: Double, endSec: Double, seekToStart: Boolean) -> Unit,
 	onTapTempo: () -> Unit,
 	onScaleBpm: (Double) -> Unit,
 ) {
@@ -437,6 +462,19 @@ private fun ActiveAudioCard(
 			}
 		}
 
+		if (sourceState is AudioSourceState.Track && sourceState.durationSec > 0.0) {
+			Spacer(Modifier.height(12.dp))
+			TrackWaveformScrubber(
+				durationSec = sourceState.durationSec,
+				currentTimeSec = trackTimeSec,
+				loopStartSec = sourceState.loopStartSec,
+				loopEndSec = sourceState.loopEndSec,
+				waveform = sourceState.waveform,
+				onSeek = onSeekTrack,
+				onLoopRangeChange = onLoopRangeChange,
+			)
+		}
+
 		Spacer(Modifier.height(12.dp))
 
 		Row(
@@ -487,6 +525,303 @@ private fun ActiveAudioCard(
 			TempoChip("Tap", highlighted = bpm == null && !detectingBpm, onClick = onTapTempo)
 		}
 	}
+}
+
+private enum class ScrubTarget {
+	START,
+	END,
+	PLAYHEAD,
+}
+
+@Composable
+private fun TrackWaveformScrubber(
+	durationSec: Double,
+	currentTimeSec: Double,
+	loopStartSec: Double,
+	loopEndSec: Double,
+	waveform: List<Float>,
+	onSeek: (Double) -> Unit,
+	onLoopRangeChange: (startSec: Double, endSec: Double, seekToStart: Boolean) -> Unit,
+) {
+	var activeTarget by remember { mutableStateOf<ScrubTarget?>(null) }
+	var draftStart by remember { mutableDoubleStateOf(loopStartSec) }
+	var draftEnd by remember { mutableDoubleStateOf(loopEndSec) }
+	var draftPlayhead by remember { mutableDoubleStateOf(currentTimeSec) }
+
+	val latestDuration by rememberUpdatedState(durationSec)
+	val latestStart by rememberUpdatedState(loopStartSec)
+	val latestEnd by rememberUpdatedState(loopEndSec)
+	val latestOnSeek by rememberUpdatedState(onSeek)
+	val latestOnLoopChange by rememberUpdatedState(onLoopRangeChange)
+
+	val shownStart = if (activeTarget != null) draftStart else loopStartSec
+	val shownEnd = if (activeTarget != null) draftEnd else loopEndSec
+	val shownPlayhead = when (activeTarget) {
+		ScrubTarget.PLAYHEAD -> draftPlayhead
+		ScrubTarget.START -> draftStart
+		ScrubTarget.END -> currentTimeSec.coerceIn(shownStart, shownEnd)
+		null -> currentTimeSec.coerceIn(0.0, durationSec)
+	}
+	val trimmed = TrackLoop(shownStart, shownEnd).isTrimmed(durationSec)
+
+	Column(modifier = Modifier.fillMaxWidth()) {
+		Box(
+			modifier = Modifier
+				.fillMaxWidth()
+				.height(54.dp)
+				.clip(RoundedCornerShape(10.dp))
+				.background(OpenMoshColors.Sunken)
+				.border(1.dp, OpenMoshColors.Line, RoundedCornerShape(10.dp))
+				.pointerInput(Unit) {
+					val handleWidthPx = 10.dp.toPx()
+					val handleTouchSlopPx = 28.dp.toPx()
+
+					fun xToSec(x: Float, width: Float, dur: Double): Double {
+						val trackW = (width - handleWidthPx * 2f).coerceAtLeast(1f)
+						val frac = ((x - handleWidthPx) / trackW).coerceIn(0f, 1f)
+						return frac * dur
+					}
+
+					awaitEachGesture {
+						val down = awaitFirstDown(requireUnconsumed = false)
+						val dur = latestDuration
+						if (dur <= 0.0) return@awaitEachGesture
+						val width = size.width.toFloat()
+						val trackW = (width - handleWidthPx * 2f).coerceAtLeast(1f)
+						var dragStart = latestStart
+						var dragEnd = latestEnd
+						val startX = handleWidthPx + (dragStart / dur).toFloat().coerceIn(0f, 1f) * trackW
+						val endX = handleWidthPx + (dragEnd / dur).toFloat().coerceIn(0f, 1f) * trackW
+						val dStart = abs(down.position.x - (startX - handleWidthPx * 0.5f))
+						val dEnd = abs(down.position.x - (endX + handleWidthPx * 0.5f))
+
+						val target = when {
+							dStart <= handleTouchSlopPx && dStart <= dEnd -> ScrubTarget.START
+							dEnd <= handleTouchSlopPx -> ScrubTarget.END
+							else -> ScrubTarget.PLAYHEAD
+						}
+						var dragPlayhead = TrackLoop.clampSeek(
+							xToSec(down.position.x, width, dur),
+							TrackLoop(dragStart, dragEnd),
+							dur,
+						)
+						down.consume()
+						activeTarget = target
+						draftStart = dragStart
+						draftEnd = dragEnd
+						draftPlayhead = dragPlayhead
+
+						try {
+							while (true) {
+								val event = awaitPointerEvent()
+								val change = event.changes.firstOrNull { it.id == down.id } ?: break
+								if (!change.pressed) {
+									change.consume()
+									when (target) {
+										ScrubTarget.START -> latestOnLoopChange(dragStart, dragEnd, true)
+										ScrubTarget.END -> latestOnLoopChange(dragStart, dragEnd, false)
+										ScrubTarget.PLAYHEAD -> latestOnSeek(dragPlayhead)
+									}
+									break
+								}
+								change.consume()
+								val sec = xToSec(change.position.x, width, dur)
+								when (target) {
+									ScrubTarget.START -> {
+										val next = TrackLoop.moveStart(sec, dragEnd, dur)
+										dragStart = next.startSec
+										draftStart = dragStart
+										draftPlayhead = dragStart
+									}
+									ScrubTarget.END -> {
+										val next = TrackLoop.moveEnd(dragStart, sec, dur)
+										dragEnd = next.endSec
+										draftEnd = dragEnd
+									}
+									ScrubTarget.PLAYHEAD -> {
+										dragPlayhead = TrackLoop.clampSeek(sec, TrackLoop(dragStart, dragEnd), dur)
+										draftPlayhead = dragPlayhead
+									}
+								}
+							}
+						} finally {
+							activeTarget = null
+						}
+					}
+				},
+		) {
+			Canvas(modifier = Modifier.matchParentSize()) {
+				val handleW = 10.dp.toPx()
+				val trackLeft = handleW
+				val trackRight = (size.width - handleW).coerceAtLeast(trackLeft + 1f)
+				val trackW = trackRight - trackLeft
+				val startFrac = (shownStart / durationSec).toFloat().coerceIn(0f, 1f)
+				val endFrac = (shownEnd / durationSec).toFloat().coerceIn(startFrac, 1f)
+				val playFrac = (shownPlayhead / durationSec).toFloat().coerceIn(0f, 1f)
+
+				val startX = trackLeft + startFrac * trackW
+				val endX = trackLeft + endFrac * trackW
+				val playX = trackLeft + playFrac * trackW
+
+				// Waveform bars
+				val bars = if (waveform.isNotEmpty()) waveform else PLACEHOLDER_WAVEFORM
+				val barCount = bars.size
+				val slotW = trackW / barCount
+				val barW = (slotW * 0.56f).coerceIn(1.5.dp.toPx(), 4.dp.toPx())
+				val minBarH = 4.dp.toPx()
+				val maxBarH = (size.height - 14.dp.toPx()).coerceAtLeast(minBarH)
+				val centerY = size.height * 0.5f
+
+				for (i in 0 until barCount) {
+					val cx = trackLeft + (i + 0.5f) * slotW
+					val amp = bars[i].coerceIn(0f, 1f)
+					val h = minBarH + (maxBarH - minBarH) * amp
+					val color = when {
+						cx < startX || cx > endX -> OpenMoshColors.TextMuted.copy(alpha = 0.22f)
+						cx <= playX -> OpenMoshColors.Live
+						else -> OpenMoshColors.TextSecondary.copy(alpha = 0.55f)
+					}
+					drawLine(
+						color = color,
+						start = Offset(cx, centerY - h * 0.5f),
+						end = Offset(cx, centerY + h * 0.5f),
+						strokeWidth = barW,
+						cap = StrokeCap.Round,
+					)
+				}
+
+				// Dim trimmed regions outside the loop bracket
+				val dimColor = OpenMoshColors.Ink.copy(alpha = 0.48f)
+				if (startX > trackLeft) {
+					drawRect(color = dimColor, topLeft = Offset.Zero, size = Size(startX, size.height))
+				}
+				if (endX < trackRight) {
+					drawRect(
+						color = dimColor,
+						topLeft = Offset(endX, 0f),
+						size = Size(size.width - endX, size.height),
+					)
+				}
+
+				// Top and bottom rails connecting the start and end loop handles
+				val railH = 1.5.dp.toPx()
+				val railColor = OpenMoshColors.Live.copy(alpha = if (trimmed || activeTarget == ScrubTarget.START || activeTarget == ScrubTarget.END) 0.9f else 0.35f)
+				drawRect(color = railColor, topLeft = Offset(startX, 0f), size = Size((endX - startX).coerceAtLeast(0f), railH))
+				drawRect(
+					color = railColor,
+					topLeft = Offset(startX, size.height - railH),
+					size = Size((endX - startX).coerceAtLeast(0f), railH),
+				)
+
+				// Playhead line
+				val playPad = 5.dp.toPx()
+				drawLine(
+					color = OpenMoshColors.TextPrimary,
+					start = Offset(playX, playPad),
+					end = Offset(playX, size.height - playPad),
+					strokeWidth = 2.dp.toPx(),
+					cap = StrokeCap.Round,
+				)
+
+				// Start and end loop handles
+				val gripH = 14.dp.toPx()
+				val gripW = 1.6.dp.toPx()
+				val handleRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+				val startColor = if (activeTarget == ScrubTarget.START) OpenMoshColors.TextPrimary else OpenMoshColors.Live
+				val endColor = if (activeTarget == ScrubTarget.END) OpenMoshColors.TextPrimary else OpenMoshColors.Live
+
+				drawRoundRect(
+					color = startColor,
+					topLeft = Offset(startX - handleW, 0f),
+					size = Size(handleW, size.height),
+					cornerRadius = handleRadius,
+				)
+				drawLine(
+					color = OpenMoshColors.Ink,
+					start = Offset(startX - handleW * 0.5f, centerY - gripH * 0.5f),
+					end = Offset(startX - handleW * 0.5f, centerY + gripH * 0.5f),
+					strokeWidth = gripW,
+					cap = StrokeCap.Round,
+				)
+
+				drawRoundRect(
+					color = endColor,
+					topLeft = Offset(endX, 0f),
+					size = Size(handleW, size.height),
+					cornerRadius = handleRadius,
+				)
+				drawLine(
+					color = OpenMoshColors.Ink,
+					start = Offset(endX + handleW * 0.5f, centerY - gripH * 0.5f),
+					end = Offset(endX + handleW * 0.5f, centerY + gripH * 0.5f),
+					strokeWidth = gripW,
+					cap = StrokeCap.Round,
+				)
+			}
+		}
+
+		Spacer(Modifier.height(6.dp))
+
+		Row(
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.SpaceBetween,
+			modifier = Modifier.fillMaxWidth(),
+		) {
+			Text(
+				text = formatTrackTime(shownPlayhead),
+				color = if (activeTarget == ScrubTarget.PLAYHEAD) OpenMoshColors.Live else OpenMoshColors.TextSecondary,
+				fontSize = 11.sp,
+				fontWeight = FontWeight.Medium,
+			)
+			if (trimmed) {
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(8.dp),
+				) {
+					Text(
+						text = "${formatTrackTime(shownStart)} - ${formatTrackTime(shownEnd)}",
+						color = OpenMoshColors.Live,
+						fontSize = 11.sp,
+						fontWeight = FontWeight.Medium,
+					)
+					Text(
+						text = "Full song",
+						color = OpenMoshColors.TextPrimary,
+						fontSize = 11.sp,
+						fontWeight = FontWeight.SemiBold,
+						modifier = Modifier
+							.clip(RoundedCornerShape(999.dp))
+							.background(OpenMoshColors.Surface)
+							.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+							.clickable { onLoopRangeChange(0.0, durationSec, false) }
+							.padding(horizontal = 8.dp, vertical = 2.dp),
+					)
+				}
+			} else {
+				Text(
+					text = "Drag edges to loop",
+					color = OpenMoshColors.TextMuted,
+					fontSize = 11.sp,
+				)
+			}
+			Text(
+				text = formatTrackTime(durationSec),
+				color = OpenMoshColors.TextMuted,
+				fontSize = 11.sp,
+			)
+		}
+	}
+}
+
+private val PLACEHOLDER_WAVEFORM = List(48) { i ->
+	0.22f + 0.14f * ((i * 7) % 5) / 4f
+}
+
+private fun formatTrackTime(seconds: Double): String {
+	val total = seconds.roundToInt().coerceAtLeast(0)
+	val mins = total / 60
+	val secs = total % 60
+	return String.format(Locale.US, "%d:%02d", mins, secs)
 }
 
 @Composable
