@@ -115,6 +115,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
 
+	fun clearSource() = queueEvent { renderer.clearSource() }
+
 	fun setCameraActive(active: Boolean) = queueEvent { renderer.setCameraActive(active) }
 
 	fun resetCameraFrame() = queueEvent { renderer.resetCameraFrame() }
@@ -174,8 +176,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		private val stMatrix = FloatArray(16)
 		private var pendingCheck: Pair<List<ChainLink>, (Boolean) -> Unit>? = null
 		private var warmCursor = 0
-		private var bitmap: Bitmap = TestCard.draw(720, 1280)
-		private var stale = true
+		private var bitmap: Bitmap? = null
+		private var stale = false
 		private var photoTex = 0
 		private var photoW = 1
 		private var photoH = 1
@@ -216,7 +218,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			pacer.ignoreNextFrames(4)
 			photoTex = 0
 			source = 0
-			stale = true
+			stale = bitmap != null
 			cameraFrame = null
 			cameraHasFrame = false
 			cameraFrameDirty = false
@@ -243,14 +245,17 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 		override fun onDrawFrame(gl: GL10?) {
 			if (stale) {
-				upload(bitmap)
+				val bmp = bitmap
 				stale = false
-				if (!cameraActive) {
-					source = photoTex
-					sourceW = photoW
-					sourceH = photoH
+				if (bmp != null) {
+					upload(bmp)
+					if (!cameraActive) {
+						source = photoTex
+						sourceW = photoW
+						sourceH = photoH
+					}
+					pacer.ignoreNextFrames(3)
 				}
-				pacer.ignoreNextFrames(3)
 			}
 			if (cameraFrameDirty) {
 				if (cameraActive) updateCameraFrame() else drainStaleCameraFrame()
@@ -284,11 +289,13 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 			val pages = pages
 			drainCaptures(pages, audioSnap, mode, intensity, beat)
-			if (cameraActive && !cameraHasFrame) {
-				if (!stepDeadCheck()) {
-					checks.peek()?.first?.firstOrNull { !chains.isWarmed(it.effect) }?.let {
-						chains.warm(it.effect)
-					}
+			if (source == 0) {
+				val queued = checks.peek()?.first?.firstOrNull { !chains.isWarmed(it.effect) }?.effect
+				if (queued != null) {
+					chains.warm(queued)
+				} else if (warmCursor < catalogPool.size) {
+					val effect = catalogPool[warmCursor++]
+					if (!chains.isWarmed(effect)) chains.warm(effect)
 				}
 				chains.clearScreen()
 				return
@@ -615,12 +622,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			val next = checks.peek() ?: return false
 			// Only start once every shader in this roll is already compiled (prepareAhead warms them).
 			if (next.first.any { !chains.isWarmed(it.effect) }) return false
+			if (source == 0) return false
 			val item = checks.poll() ?: return false
 			// A second in, so animated effects are underway.
-			val sampleSource = if (source != 0) source else photoTex
-			val sampleW = if (source != 0) sourceW else photoW
-			val sampleH = if (source != 0) sourceH else photoH
-			if (sampleSource != 0 && chains.startSample(RunningChain(item.first), sampleSource, sampleW, sampleH, dt = 1.0)) {
+			if (chains.startSample(RunningChain(item.first), source, sourceW, sourceH, dt = 1.0)) {
 				pendingCheck = item
 				return true
 			}
@@ -656,6 +661,26 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			}
 		}
 
+		fun clearSource() {
+			bitmap = null
+			stale = false
+			if (photoTex != 0) {
+				GLES30.glDeleteTextures(1, intArrayOf(photoTex), 0)
+				photoTex = 0
+				photoW = 1
+				photoH = 1
+			}
+			if (!cameraActive) {
+				source = 0
+				sourceW = 1
+				sourceH = 1
+			}
+			for (page in shown.values) {
+				page.redraw = true
+				page.prefixRedraw = true
+			}
+		}
+
 		fun setCameraActive(active: Boolean) {
 			if (cameraActive == active) return
 			cameraActive = active
@@ -671,8 +696,13 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					source = photoTex
 					sourceW = photoW
 					sourceH = photoH
-				} else {
+				} else if (bitmap != null) {
+					source = 0
 					stale = true
+				} else {
+					source = 0
+					sourceW = 1
+					sourceH = 1
 				}
 				for (page in shown.values) {
 					page.redraw = true
