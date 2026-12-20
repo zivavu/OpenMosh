@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
 			var showingAudio by remember { mutableStateOf(false) }
 			var audioReactiveMode by remember { mutableStateOf(AudioReactiveMode.AUTO) }
 			var audioReactiveIntensity by remember { mutableFloatStateOf(0.8f) }
+			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var bookmarkBurst by remember { mutableStateOf(false) }
@@ -299,6 +300,10 @@ class MainActivity : ComponentActivity() {
 
 			LaunchedEffect(audioReactiveIntensity) {
 				view.audioReactiveIntensity = audioReactiveIntensity
+			}
+
+			LaunchedEffect(audioSmoothing) {
+				view.audioSmoothing = audioSmoothing
 			}
 
 			LaunchedEffect(capturedMedia != null) {
@@ -869,6 +874,7 @@ class MainActivity : ComponentActivity() {
 								loadingKind = loadingAudioKind,
 								reactiveMode = audioReactiveMode,
 								reactiveIntensity = audioReactiveIntensity,
+								audioSmoothing = audioSmoothing,
 								hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,
 								readLevels = { view.latestAudioLevels },
 								readBeatPhase = { audioController.currentBeatState()?.beatPhase },
@@ -888,6 +894,11 @@ class MainActivity : ComponentActivity() {
 								onStopAudio = { audioController.stop() },
 								onReactiveModeChange = { audioReactiveMode = it },
 								onReactiveIntensityChange = { audioReactiveIntensity = it },
+								onAudioSmoothingChange = {
+									val rounded = (it * 100f).roundToInt() / 100f
+									audioSmoothing = rounded
+									settings.audioSmoothing = rounded
+								},
 								onAddAudioBars = ::addAudioBarsToActive,
 								onDismiss = { showingAudio = false },
 							)

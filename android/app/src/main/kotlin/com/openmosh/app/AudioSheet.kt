@@ -61,6 +61,7 @@ fun AudioSheet(
 	loadingKind: LoadingAudioKind?,
 	reactiveMode: AudioReactiveMode,
 	reactiveIntensity: Float,
+	audioSmoothing: Float,
 	hasAudioBarsInChain: Boolean,
 	readLevels: () -> AudioLevels,
 	readBeatPhase: () -> Double?,
@@ -74,6 +75,7 @@ fun AudioSheet(
 	onStopAudio: () -> Unit,
 	onReactiveModeChange: (AudioReactiveMode) -> Unit,
 	onReactiveIntensityChange: (Float) -> Unit,
+	onAudioSmoothingChange: (Float) -> Unit,
 	onAddAudioBars: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
@@ -260,32 +262,19 @@ fun AudioSheet(
 
 			if (reactiveMode != AudioReactiveMode.OFF) {
 				Spacer(Modifier.height(12.dp))
-				Row(
-					verticalAlignment = Alignment.CenterVertically,
-					horizontalArrangement = Arrangement.SpaceBetween,
-					modifier = Modifier.fillMaxWidth(),
-				) {
-					Text(
-						text = "Strength",
-						color = OpenMoshColors.TextSecondary,
-						fontSize = 13.sp,
-					)
-					Text(
-						text = "${(reactiveIntensity * 100f).roundToInt()}%",
-						color = OpenMoshColors.TextPrimary,
-						fontSize = 13.sp,
-						fontWeight = FontWeight.Medium,
-					)
-				}
-				Slider(
+				ReactiveSliderRow(
+					label = "Strength",
 					value = reactiveIntensity,
-					onValueChange = onReactiveIntensityChange,
 					valueRange = 0.1f..1f,
-					colors = SliderDefaults.colors(
-						thumbColor = OpenMoshColors.Live,
-						activeTrackColor = OpenMoshColors.Live,
-						inactiveTrackColor = OpenMoshColors.LineStrong,
-					),
+					onValueChange = onReactiveIntensityChange,
+				)
+				Spacer(Modifier.height(6.dp))
+				ReactiveSliderRow(
+					label = "Smoothing",
+					hint = "Low snaps on hits, high eases in and out",
+					value = audioSmoothing,
+					valueRange = 0f..1f,
+					onValueChange = onAudioSmoothingChange,
 				)
 			}
 
@@ -322,6 +311,50 @@ fun AudioSheet(
 			}
 		}
 	}
+}
+
+@Composable
+private fun ReactiveSliderRow(
+	label: String,
+	value: Float,
+	valueRange: ClosedFloatingPointRange<Float>,
+	onValueChange: (Float) -> Unit,
+	hint: String? = null,
+) {
+	Row(
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.SpaceBetween,
+		modifier = Modifier.fillMaxWidth(),
+	) {
+		Text(
+			text = label,
+			color = OpenMoshColors.TextSecondary,
+			fontSize = 13.sp,
+		)
+		Text(
+			text = "${(value * 100f).roundToInt()}%",
+			color = OpenMoshColors.TextPrimary,
+			fontSize = 13.sp,
+			fontWeight = FontWeight.Medium,
+		)
+	}
+	if (hint != null) {
+		Text(
+			text = hint,
+			color = OpenMoshColors.TextMuted,
+			fontSize = 11.sp,
+		)
+	}
+	Slider(
+		value = value,
+		onValueChange = onValueChange,
+		valueRange = valueRange,
+		colors = SliderDefaults.colors(
+			thumbColor = OpenMoshColors.Live,
+			activeTrackColor = OpenMoshColors.Live,
+			inactiveTrackColor = OpenMoshColors.LineStrong,
+		),
+	)
 }
 
 @Composable
