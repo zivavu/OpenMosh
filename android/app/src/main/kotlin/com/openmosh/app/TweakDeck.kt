@@ -9,7 +9,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -72,23 +71,7 @@ import java.util.Locale
 import kotlin.math.floor
 import kotlin.random.Random
 
-private sealed interface ControlFocus {
-	data object XyPad : ControlFocus
-	data class SingleParam(val key: String) : ControlFocus
-}
-
-private class DragOrigin {
-	var startX = 0.0
-	var startY = 0.0
-	var accumX = 0f
-	var accumY = 0f
-}
-
-/**
- * Floating live-sculpting instrument that leaves the full screen unobstructed:
- * drag anywhere on the canvas to scrub the active effect's X/Y parameters (or any selected
- * range param), while a compact floating dock at the bottom handles chain & parameter switching.
- */
+/** Floating bottom tweak deck; tap outside it to finish editing. */
 @Composable
 fun TweakDeck(
 	pack: EffectPack,
@@ -105,24 +88,27 @@ fun TweakDeck(
 	var addingEffect by remember { mutableStateOf(links.isEmpty()) }
 	val searchState = rememberTextFieldState("")
 	var scrubbing by remember { mutableStateOf(false) }
-	var touchPoint by remember { mutableStateOf<Offset?>(null) }
 
 	val clampedIndex = selectedIndex.coerceIn(0, (links.size - 1).coerceAtLeast(0))
 	val activeLink = links.getOrNull(clampedIndex)
-	val xyPair = remember(activeLink?.effect?.id) {
-		activeLink?.effect?.let(::xyParamsFor)
+	val activeParams = remember(activeLink?.effect?.id, activeLink?.values) {
+		val link = activeLink ?: return@remember emptyList<Param>()
+		val hasSync = link.effect.params.any { it.key == "sync" }
+		val beatSynced = hasSync && link.values["sync"]?.toString() == "beat"
+		link.effect.params.filter { p ->
+			when {
+				beatSynced && p.key == "speed" -> false
+				hasSync && !beatSynced && p.key == "division" -> false
+				else -> true
+			}
+		}
 	}
 
-	var focus by remember(activeLink?.effect?.id, clampedIndex) {
-		val firstRange = xyPair?.first
-		val initial: ControlFocus = when {
-			xyPair?.second != null -> ControlFocus.XyPad
-			firstRange != null -> ControlFocus.SingleParam(firstRange.key)
-			activeLink?.effect?.params?.isNotEmpty() == true -> ControlFocus.SingleParam(activeLink.effect.params.first().key)
-			else -> ControlFocus.XyPad
-		}
-		mutableStateOf(initial)
+	var selectedParamKey by remember(activeLink?.effect?.id, clampedIndex) {
+		mutableStateOf(activeLink?.let { defaultParamKeyFor(it.effect, activeParams) })
 	}
+	val activeParam = activeParams.find { it.key == selectedParamKey } ?: activeParams.firstOrNull()
+	val activeRangeParam = activeParam as? Param.Range
 
 	LaunchedEffect(links.size) {
 		if (links.isEmpty()) {
@@ -134,9 +120,8 @@ fun TweakDeck(
 
 	val latestLinks by rememberUpdatedState(links)
 	val latestIndex by rememberUpdatedState(clampedIndex)
-	val latestFocus by rememberUpdatedState(focus)
-	val latestXy by rememberUpdatedState(xyPair)
 	val latestOnChange by rememberUpdatedState(onChangeLinks)
+	val latestOnDismiss by rememberUpdatedState(onDismiss)
 
 	fun updateParams(vararg updates: Pair<String, Any>) {
 		val list = latestLinks
@@ -181,122 +166,16 @@ fun TweakDeck(
 		}
 	}
 
-	// Determine which X and Y params the open canvas currently drives.
-	val canvasXParam: Param.Range? = when (val f = focus) {
-		ControlFocus.XyPad -> xyPair?.first
-		is ControlFocus.SingleParam ->
-			(activeLink?.effect?.params?.find { it.key == f.key } as? Param.Range) ?: xyPair?.first
-	}
-	val canvasYParam: Param.Range? = when (val f = focus) {
-		ControlFocus.XyPad -> xyPair?.second
-		is ControlFocus.SingleParam -> {
-			val selected = activeLink?.effect?.params?.find { it.key == f.key }
-			if (selected is Param.Range) null else xyPair?.second
-		}
-	}
-
 	Box(Modifier.fillMaxSize()) {
-		// Full-screen direct-manipulation canvas behind the slim floating bars
-		if (activeLink != null && !addingEffect) {
-			val drag = remember { DragOrigin() }
+		Box(
+			Modifier
+				.fillMaxSize()
+				.pointerInput(Unit) {
+					detectTapGestures(onTap = { latestOnDismiss() })
+				},
+		)
 
-			Box(
-				Modifier
-					.fillMaxSize()
-					.pointerInput(activeLink.effect.id, clampedIndex) {
-						detectDragGestures(
-							onDragStart = { startOffset ->
-								val current = latestLinks.getOrNull(latestIndex) ?: return@detectDragGestures
-								val f = latestFocus
-								val xy = latestXy
-								val xParam = when (f) {
-									ControlFocus.XyPad -> xy?.first
-									is ControlFocus.SingleParam ->
-										(current.effect.params.find { it.key == f.key } as? Param.Range) ?: xy?.first
-								}
-								val yParam = when (f) {
-									ControlFocus.XyPad -> xy?.second
-									is ControlFocus.SingleParam -> {
-										val sel = current.effect.params.find { it.key == f.key }
-										if (sel is Param.Range) null else xy?.second
-									}
-								}
-								if (xParam == null && yParam == null) return@detectDragGestures
-								drag.startX = xParam?.let { readRange(current, it) } ?: 0.0
-								drag.startY = yParam?.let { readRange(current, it) } ?: 0.0
-								drag.accumX = 0f
-								drag.accumY = 0f
-								touchPoint = startOffset
-								scrubbing = true
-							},
-							onDragEnd = {
-								scrubbing = false
-								touchPoint = null
-							},
-							onDragCancel = {
-								scrubbing = false
-								touchPoint = null
-							},
-							onDrag = { change, dragAmount ->
-								change.consume()
-								touchPoint = change.position
-								val current = latestLinks.getOrNull(latestIndex) ?: return@detectDragGestures
-								val f = latestFocus
-								val xy = latestXy
-								val xParam = when (f) {
-									ControlFocus.XyPad -> xy?.first
-									is ControlFocus.SingleParam ->
-										(current.effect.params.find { it.key == f.key } as? Param.Range) ?: xy?.first
-								}
-								val yParam = when (f) {
-									ControlFocus.XyPad -> xy?.second
-									is ControlFocus.SingleParam -> {
-										val sel = current.effect.params.find { it.key == f.key }
-										if (sel is Param.Range) null else xy?.second
-									}
-								}
-								drag.accumX += dragAmount.x
-								drag.accumY += dragAmount.y
-								val spanX = (size.width * 0.72f).coerceAtLeast(240f)
-								val spanY = (size.height * 0.55f).coerceAtLeast(240f)
-								val edits = mutableListOf<Pair<String, Any>>()
-								if (xParam != null) {
-									val raw = drag.startX + (drag.accumX / spanX) * (xParam.max - xParam.min)
-									edits += xParam.key to snapValue(raw, xParam)
-								}
-								if (yParam != null) {
-									// Dragging up increases the value
-									val raw = drag.startY + (-drag.accumY / spanY) * (yParam.max - yParam.min)
-									edits += yParam.key to snapValue(raw, yParam)
-								}
-								if (edits.isNotEmpty()) updateParams(*edits.toTypedArray())
-							},
-						)
-					},
-			)
-
-			// Minimal live crosshair reticle at the finger while scrubbing
-			val point = touchPoint
-			if (scrubbing && point != null) {
-				Canvas(Modifier.fillMaxSize()) {
-					val arm = 26.dp.toPx()
-					val gap = 8.dp.toPx()
-					val stroke = 1.25.dp.toPx()
-					val lineColor = Color.White.copy(alpha = 0.45f)
-					if (canvasXParam != null) {
-						drawLine(lineColor, Offset(point.x - arm, point.y), Offset(point.x - gap, point.y), stroke, StrokeCap.Round)
-						drawLine(lineColor, Offset(point.x + gap, point.y), Offset(point.x + arm, point.y), stroke, StrokeCap.Round)
-					}
-					if (canvasYParam != null) {
-						drawLine(lineColor, Offset(point.x, point.y - arm), Offset(point.x, point.y - gap), stroke, StrokeCap.Round)
-						drawLine(lineColor, Offset(point.x, point.y + gap), Offset(point.x, point.y + arm), stroke, StrokeCap.Round)
-					}
-					drawCircle(OpenMoshColors.Live, radius = 4.dp.toPx(), center = point)
-				}
-			}
-		}
-
-		// Top floating bar (Hold-to-peek Original on left, Save + Done on right)
+		// Top floating bar (Hold-to-peek Original on left, Done on right)
 		Box(
 			Modifier
 				.fillMaxWidth()
@@ -348,27 +227,15 @@ fun TweakDeck(
 				)
 			}
 
-			// Floating live readout pill while scrubbing on canvas or ruler
+			// Floating live readout pill while scrubbing the ruler
 			AnimatedVisibility(
-				visible = scrubbing && activeLink != null && (canvasXParam != null || canvasYParam != null),
+				visible = scrubbing && activeLink != null && activeRangeParam != null,
 				enter = fadeIn(),
 				exit = fadeOut(),
 				modifier = Modifier.align(Alignment.Center),
 			) {
-				if (activeLink != null) {
-					val readout = buildString {
-						if (canvasXParam != null) {
-							append(canvasXParam.label)
-							append(" ")
-							append(formatRangeValue(readRange(activeLink, canvasXParam), canvasXParam.step))
-						}
-						if (canvasYParam != null) {
-							if (isNotEmpty()) append("   ·   ")
-							append(canvasYParam.label)
-							append(" ")
-							append(formatRangeValue(readRange(activeLink, canvasYParam), canvasYParam.step))
-						}
-					}
+				if (activeLink != null && activeRangeParam != null) {
+					val readout = "${activeRangeParam.label} ${formatRangeValue(readRange(activeLink, activeRangeParam), activeRangeParam.step)}"
 					Text(
 						text = readout,
 						color = OpenMoshColors.TextPrimary,
@@ -384,12 +251,13 @@ fun TweakDeck(
 			}
 		}
 
-		// Compact bottom floating deck (stays slim so >80% of the artwork remains visible!)
+		// Compact bottom floating deck
 		Column(
 			verticalArrangement = Arrangement.spacedBy(8.dp),
 			modifier = Modifier
 				.align(Alignment.BottomCenter)
 				.fillMaxWidth()
+				.pointerInput(Unit) { detectTapGestures {} }
 				.background(
 					Brush.verticalGradient(
 						listOf(
@@ -494,7 +362,7 @@ fun TweakDeck(
 				}
 			}
 
-			// Row 2: Either compact 2-row effect browser OR focused single-param / XY control strip
+			// Row 2: Either compact 2-row effect browser OR focused single-param control strip
 			if (addingEffect) {
 				InlineAddEffectStrip(
 					effects = singlePassEffects,
@@ -508,18 +376,7 @@ fun TweakDeck(
 						searchState.setTextAndPlaceCursorAtEnd("")
 					},
 				)
-			} else if (activeLink != null) {
-				val hasSync = activeLink.effect.params.any { it.key == "sync" }
-				val beatSynced = hasSync && activeLink.values["sync"]?.toString() == "beat"
-				val params = activeLink.effect.params.filter { p ->
-					when {
-						beatSynced && p.key == "speed" -> false
-						hasSync && !beatSynced && p.key == "division" -> false
-						else -> true
-					}
-				}
-				val hasXy = xyPair?.second != null
-
+			} else if (activeLink != null && activeParams.isNotEmpty()) {
 				// Sub-row 2a: Parameter selector strip
 				LazyRow(
 					contentPadding = PaddingValues(horizontal = 14.dp),
@@ -527,35 +384,14 @@ fun TweakDeck(
 					verticalAlignment = Alignment.CenterVertically,
 					modifier = Modifier.alpha(chromeAlpha),
 				) {
-					if (hasXy) {
-						item(key = "xy-chip") {
-							val active = focus is ControlFocus.XyPad
-							Text(
-								text = "XY",
-								color = if (active) OpenMoshColors.Ink else OpenMoshColors.Mosh,
-								fontSize = 12.sp,
-								fontWeight = FontWeight.SemiBold,
-								modifier = Modifier
-									.clip(RoundedCornerShape(8.dp))
-									.background(if (active) OpenMoshColors.Mosh else OpenMoshColors.PillGlass)
-									.border(
-										1.dp,
-										if (active) OpenMoshColors.Mosh else OpenMoshColors.Mosh.copy(alpha = 0.45f),
-										RoundedCornerShape(8.dp),
-									)
-									.clickable { focus = ControlFocus.XyPad }
-									.padding(horizontal = 10.dp, vertical = 5.dp),
-							)
-						}
-					}
-					items(params, key = { it.key }) { param ->
-						val selected = (focus as? ControlFocus.SingleParam)?.key == param.key
+					items(activeParams, key = { it.key }) { param ->
+						val selected = activeParam?.key == param.key
 						val rawValue = activeLink.values[param.key] ?: param.defaultValue
 						ParamChip(
 							param = param,
 							value = rawValue,
 							selected = selected,
-							onClick = { focus = ControlFocus.SingleParam(param.key) },
+							onClick = { selectedParamKey = param.key },
 						)
 					}
 				}
@@ -566,112 +402,92 @@ fun TweakDeck(
 						.fillMaxWidth()
 						.padding(horizontal = 14.dp),
 				) {
-					when (val f = focus) {
-						ControlFocus.XyPad -> {
-							val x = xyPair?.first
-							val y = xyPair?.second
-							if (x != null && y != null) {
-								XyHintBar(
-									xLabel = x.label,
-									xValue = formatRangeValue(readRange(activeLink, x), x.step),
-									yLabel = y.label,
-									yValue = formatRangeValue(readRange(activeLink, y), y.step),
-									onSelectX = { focus = ControlFocus.SingleParam(x.key) },
-									onSelectY = { focus = ControlFocus.SingleParam(y.key) },
+					if (activeParam != null) {
+						val rawValue = activeLink.values[activeParam.key] ?: activeParam.defaultValue
+						when (activeParam) {
+							is Param.Range -> {
+								val current = readRange(activeLink, activeParam)
+								TickRulerDial(
+									param = activeParam,
+									value = current,
+									onScrubbingChange = { scrubbing = it },
+									onChange = { updateParams(activeParam.key to it) },
 								)
 							}
-						}
 
-						is ControlFocus.SingleParam -> {
-							val param = params.find { it.key == f.key }
-							if (param != null) {
-								val rawValue = activeLink.values[param.key] ?: param.defaultValue
-								when (param) {
-									is Param.Range -> {
-										val current = readRange(activeLink, param)
-										TickRulerDial(
-											param = param,
-											value = current,
-											onScrubbingChange = { scrubbing = it },
-											onChange = { updateParams(param.key to it) },
+							is Param.Select -> {
+								val selected = rawValue.toString()
+								LazyRow(
+									horizontalArrangement = Arrangement.spacedBy(6.dp),
+									verticalAlignment = Alignment.CenterVertically,
+									modifier = Modifier.height(40.dp),
+								) {
+									items(activeParam.options, key = { it.value }) { opt ->
+										val active = opt.value == selected
+										Text(
+											text = opt.label,
+											color = if (active) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
+											fontSize = 12.sp,
+											fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+											modifier = Modifier
+												.clip(RoundedCornerShape(999.dp))
+												.background(
+													if (active) OpenMoshColors.Live else OpenMoshColors.Raised,
+												)
+												.border(
+													1.dp,
+													if (active) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+													RoundedCornerShape(999.dp),
+												)
+												.clickable { updateParams(activeParam.key to opt.value) }
+												.padding(horizontal = 12.dp, vertical = 7.dp),
 										)
 									}
+								}
+							}
 
-									is Param.Select -> {
-										val selected = rawValue.toString()
-										LazyRow(
-											horizontalArrangement = Arrangement.spacedBy(6.dp),
-											verticalAlignment = Alignment.CenterVertically,
-											modifier = Modifier.height(40.dp),
-										) {
-											items(param.options, key = { it.value }) { opt ->
-												val active = opt.value == selected
-												Text(
-													text = opt.label,
-													color = if (active) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
-													fontSize = 12.sp,
-													fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-													modifier = Modifier
-														.clip(RoundedCornerShape(999.dp))
-														.background(
-															if (active) OpenMoshColors.Live else OpenMoshColors.Raised,
-														)
-														.border(
-															1.dp,
-															if (active) OpenMoshColors.Live else OpenMoshColors.LineStrong,
-															RoundedCornerShape(999.dp),
-														)
-														.clickable { updateParams(param.key to opt.value) }
-														.padding(horizontal = 12.dp, vertical = 7.dp),
-												)
-											}
-										}
+							is Param.Checkbox -> {
+								val checked = ((rawValue as? Number)?.toDouble() ?: 0.0) >= 0.5
+								Row(
+									verticalAlignment = Alignment.CenterVertically,
+									horizontalArrangement = Arrangement.spacedBy(8.dp),
+									modifier = Modifier.height(40.dp),
+								) {
+									ToggleOptionPill("Off", selected = !checked) {
+										updateParams(activeParam.key to 0.0)
 									}
-
-									is Param.Checkbox -> {
-										val checked = ((rawValue as? Number)?.toDouble() ?: 0.0) >= 0.5
-										Row(
-											verticalAlignment = Alignment.CenterVertically,
-											horizontalArrangement = Arrangement.spacedBy(8.dp),
-											modifier = Modifier.height(40.dp),
-										) {
-											ToggleOptionPill("Off", selected = !checked) {
-												updateParams(param.key to 0.0)
-											}
-											ToggleOptionPill("On", selected = checked) {
-												updateParams(param.key to 1.0)
-											}
-										}
+									ToggleOptionPill("On", selected = checked) {
+										updateParams(activeParam.key to 1.0)
 									}
+								}
+							}
 
-									is Param.Color -> {
-										val currentHex = rawValue.toString().lowercase(Locale.US)
-										val swatches = remember(currentHex) {
-											if (COLOR_SWATCHES.any { it.equals(currentHex, ignoreCase = true) }) COLOR_SWATCHES
-											else listOf(currentHex) + COLOR_SWATCHES
-										}
-										LazyRow(
-											horizontalArrangement = Arrangement.spacedBy(9.dp),
-											verticalAlignment = Alignment.CenterVertically,
-											modifier = Modifier.height(40.dp),
-										) {
-											items(swatches, key = { it }) { hex ->
-												val (r, g, b) = Uniforms.hexToVec3(hex)
-												val active = hex.equals(currentHex, ignoreCase = true)
-												Box(
-													modifier = Modifier
-														.size(28.dp)
-														.clip(CircleShape)
-														.background(Color(r, g, b))
-														.border(
-															width = if (active) 2.5.dp else 1.dp,
-															color = if (active) OpenMoshColors.Live else OpenMoshColors.LineStrong,
-															shape = CircleShape,
-														)
-														.clickable { updateParams(param.key to hex) },
+							is Param.Color -> {
+								val currentHex = rawValue.toString().lowercase(Locale.US)
+								val swatches = remember(currentHex) {
+									if (COLOR_SWATCHES.any { it.equals(currentHex, ignoreCase = true) }) COLOR_SWATCHES
+									else listOf(currentHex) + COLOR_SWATCHES
+								}
+								LazyRow(
+									horizontalArrangement = Arrangement.spacedBy(9.dp),
+									verticalAlignment = Alignment.CenterVertically,
+									modifier = Modifier.height(40.dp),
+								) {
+									items(swatches, key = { it }) { hex ->
+										val (r, g, b) = Uniforms.hexToVec3(hex)
+										val active = hex.equals(currentHex, ignoreCase = true)
+										Box(
+											modifier = Modifier
+												.size(28.dp)
+												.clip(CircleShape)
+												.background(Color(r, g, b))
+												.border(
+													width = if (active) 2.5.dp else 1.dp,
+													color = if (active) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+													shape = CircleShape,
 												)
-											}
-										}
+												.clickable { updateParams(activeParam.key to hex) },
+										)
 									}
 								}
 							}
@@ -871,51 +687,6 @@ private fun ParamChip(
 	}
 }
 
-@Composable
-private fun XyHintBar(
-	xLabel: String,
-	xValue: String,
-	yLabel: String,
-	yValue: String,
-	onSelectX: () -> Unit,
-	onSelectY: () -> Unit,
-) {
-	Row(
-		verticalAlignment = Alignment.CenterVertically,
-		horizontalArrangement = Arrangement.SpaceBetween,
-		modifier = Modifier
-			.fillMaxWidth()
-			.height(40.dp)
-			.clip(RoundedCornerShape(10.dp))
-			.background(OpenMoshColors.Raised.copy(alpha = 0.72f))
-			.border(1.dp, OpenMoshColors.Line, RoundedCornerShape(10.dp))
-			.padding(horizontal = 12.dp),
-	) {
-		Text(
-			text = "Drag photo",
-			color = OpenMoshColors.TextMuted,
-			fontSize = 12.sp,
-			fontWeight = FontWeight.Medium,
-		)
-		Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-			Text(
-				text = "X $xLabel $xValue",
-				color = OpenMoshColors.TextPrimary,
-				fontSize = 12.sp,
-				fontWeight = FontWeight.Medium,
-				modifier = Modifier.clickable(onClick = onSelectX),
-			)
-			Text(
-				text = "Y $yLabel $yValue",
-				color = OpenMoshColors.Mosh,
-				fontSize = 12.sp,
-				fontWeight = FontWeight.Medium,
-				modifier = Modifier.clickable(onClick = onSelectY),
-			)
-		}
-	}
-}
-
 /** Precision horizontal tick-ruler dial: drag to scrub, tap to jump, double-tap to reset to default. */
 @Composable
 private fun TickRulerDial(
@@ -1059,15 +830,10 @@ private fun SmallDeckIconButton(
 	}
 }
 
-/** Picks the best X (primary amount) and Y (secondary visual) range params for an effect's XY pad. */
-private fun xyParamsFor(effect: Effect): Pair<Param.Range?, Param.Range?> {
-	val ranges = effect.params.filterIsInstance<Param.Range>()
-	if (ranges.isEmpty()) return null to null
+private fun defaultParamKeyFor(effect: Effect, params: List<Param>): String? {
 	val amountKey = effect.curation?.amount?.key
-	val primary = ranges.find { it.key == amountKey } ?: ranges.first()
-	val others = ranges.filter { it.key != primary.key }
-	val secondary = others.firstOrNull { it.key != "speed" } ?: others.firstOrNull()
-	return primary to secondary
+	if (amountKey != null && params.any { it.key == amountKey }) return amountKey
+	return params.firstOrNull { it is Param.Range }?.key ?: params.firstOrNull()?.key
 }
 
 private fun readRange(link: ChainLink, param: Param.Range): Double =
