@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
 
 			val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
 				if (uri != null) {
-					TestCard.load(contentResolver, uri)?.let { bmp ->
+					PhotoLoader.load(contentResolver, uri)?.let { bmp ->
 						disableCamera()
 						view.setSource(bmp)
 					}
