@@ -88,6 +88,9 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	@Volatile
 	var onCameraSurfaceReady: ((SurfaceTexture) -> Unit)? = null
 
+	@Volatile
+	var onCameraReadyChanged: ((Boolean) -> Unit)? = null
+
 	init {
 		setEGLContextClientVersion(3)
 		setEGLConfigChooser(RecordableConfigChooser())
@@ -113,6 +116,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
 
 	fun setCameraActive(active: Boolean) = queueEvent { renderer.setCameraActive(active) }
+
+	fun resetCameraFrame() = queueEvent { renderer.resetCameraFrame() }
 
 	fun setCameraConfig(
 		width: Int,
@@ -215,6 +220,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			cameraFrame = null
 			cameraHasFrame = false
 			cameraFrameDirty = false
+			if (cameraActive) post { onCameraReadyChanged?.invoke(false) }
 			surfaceTexture?.release()
 			val st = SurfaceTexture(oesTex).apply {
 				setOnFrameAvailableListener { cameraFrameDirty = true }
@@ -239,15 +245,15 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			if (stale) {
 				upload(bitmap)
 				stale = false
-				if (!cameraActive || !cameraHasFrame) {
+				if (!cameraActive) {
 					source = photoTex
 					sourceW = photoW
 					sourceH = photoH
 				}
 				pacer.ignoreNextFrames(3)
 			}
-			if (cameraActive && cameraFrameDirty) {
-				updateCameraFrame()
+			if (cameraFrameDirty) {
+				if (cameraActive) updateCameraFrame() else drainStaleCameraFrame()
 			}
 			val now = System.nanoTime()
 			val frameNanos = if (lastNanos == 0L) 0L else now - lastNanos
@@ -278,6 +284,15 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 			val pages = pages
 			drainCaptures(pages, audioSnap, mode, intensity, beat)
+			if (cameraActive && !cameraHasFrame) {
+				if (!stepDeadCheck()) {
+					checks.peek()?.first?.firstOrNull { !chains.isWarmed(it.effect) }?.let {
+						chains.warm(it.effect)
+					}
+				}
+				chains.clearScreen()
+				return
+			}
 
 			val at = position.coerceAtLeast(0f)
 			val top = floor(at).toInt()
@@ -366,6 +381,14 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			stats?.frame(now, moving = !settled)
 		}
 
+		private fun drainStaleCameraFrame() {
+			cameraFrameDirty = false
+			try {
+				surfaceTexture?.updateTexImage()
+			} catch (_: Throwable) {
+			}
+		}
+
 		private fun updateCameraFrame() {
 			val st = surfaceTexture ?: return
 			cameraFrameDirty = false
@@ -387,11 +410,13 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			source = target.texture
 			sourceW = outW
 			sourceH = outH
+			val wasReady = cameraHasFrame
 			cameraHasFrame = true
 			for (page in shown.values) {
 				page.redraw = true
 				page.prefixRedraw = true
 			}
+			if (!wasReady) post { onCameraReadyChanged?.invoke(true) }
 		}
 
 		private fun drainCaptures(
@@ -592,7 +617,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			if (next.first.any { !chains.isWarmed(it.effect) }) return false
 			val item = checks.poll() ?: return false
 			// A second in, so animated effects are underway.
-			if (chains.startSample(RunningChain(item.first), source, sourceW, sourceH, dt = 1.0)) {
+			val sampleSource = if (source != 0) source else photoTex
+			val sampleW = if (source != 0) sourceW else photoW
+			val sampleH = if (source != 0) sourceH else photoH
+			if (sampleSource != 0 && chains.startSample(RunningChain(item.first), sampleSource, sampleW, sampleH, dt = 1.0)) {
 				pendingCheck = item
 				return true
 			}
@@ -601,6 +629,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		}
 
 		fun startRecording(file: File, audioConfig: AudioRecordConfig?): Boolean {
+			if (source == 0) return false
 			val (recW, recH) = VideoSizing.encodeSize(sourceW, sourceH)
 			val started = recorder.start(file, recW, recH, audio = audioConfig)
 			if (started && audioConfig != null) {
@@ -630,9 +659,12 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		fun setCameraActive(active: Boolean) {
 			if (cameraActive == active) return
 			cameraActive = active
-			if (!active) {
-				cameraHasFrame = false
-				cameraFrameDirty = false
+			cameraHasFrame = false
+			drainStaleCameraFrame()
+			if (active) {
+				source = 0
+				post { onCameraReadyChanged?.invoke(false) }
+			} else {
 				cameraFrame?.let(chains::release)
 				cameraFrame = null
 				if (photoTex != 0) {
@@ -646,6 +678,16 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					page.redraw = true
 					page.prefixRedraw = true
 				}
+				post { onCameraReadyChanged?.invoke(false) }
+			}
+		}
+
+		fun resetCameraFrame() {
+			cameraHasFrame = false
+			drainStaleCameraFrame()
+			if (cameraActive) {
+				source = 0
+				post { onCameraReadyChanged?.invoke(false) }
 			}
 		}
 

@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
 	private lateinit var feedSettings: FeedSettings
 
 	private var cameraEnabled by mutableStateOf(false)
+	private var cameraReady by mutableStateOf(false)
 	private var cameraFrontFacing by mutableStateOf(false)
 	private var isRecording by mutableStateOf(false)
 	private var audioState by mutableStateOf<AudioSourceState>(AudioSourceState.Off)
@@ -104,6 +105,9 @@ class MainActivity : ComponentActivity() {
 		view.audioController = audioController
 		view.onCameraSurfaceReady = { st ->
 			if (cameraEnabled && resumed) startCameraOn(st)
+		}
+		view.onCameraReadyChanged = { ready ->
+			cameraReady = ready && cameraEnabled
 		}
 		val settings = FeedSettings(this).also { feedSettings = it }
 		val store = PresetStore(this)
@@ -615,6 +619,35 @@ class MainActivity : ComponentActivity() {
 						)
 					}
 
+					AnimatedVisibility(
+						visible = cameraEnabled && !cameraReady && !previewOpen,
+						enter = fadeIn(),
+						exit = fadeOut(),
+						modifier = Modifier.align(Alignment.Center),
+					) {
+						Row(
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.spacedBy(10.dp),
+							modifier = Modifier
+								.clip(RoundedCornerShape(999.dp))
+								.background(OpenMoshColors.ScrimGlass)
+								.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+								.padding(horizontal = 16.dp, vertical = 10.dp),
+						) {
+							CircularProgressIndicator(
+								color = OpenMoshColors.Live,
+								strokeWidth = 2.dp,
+								modifier = Modifier.size(16.dp),
+							)
+							Text(
+								text = "Starting camera...",
+								color = OpenMoshColors.TextPrimary,
+								fontSize = 13.sp,
+								fontWeight = FontWeight.Medium,
+							)
+						}
+					}
+
 					FeedOverlay(
 						activeTab = activeTab,
 						item = activeItem,
@@ -624,7 +657,7 @@ class MainActivity : ComponentActivity() {
 						isRecording = isRecording && !previewOpen,
 						recordingSeconds = recordingSeconds,
 						maxRecordingSeconds = MAX_RECORDING_SECONDS,
-						captureBusy = captureBusy,
+						captureBusy = captureBusy || (cameraEnabled && !cameraReady),
 						toast = toastMessage,
 						onSelectTab = { activeTab = it },
 						onSelectCaptureMode = { captureMode = it },
@@ -843,6 +876,7 @@ class MainActivity : ComponentActivity() {
 	}
 
 	private fun enableCamera() {
+		cameraReady = false
 		cameraEnabled = true
 		feedSettings.cameraEnabled = true
 		view.setCameraActive(true)
@@ -852,6 +886,7 @@ class MainActivity : ComponentActivity() {
 
 	private fun disableCamera(persist: Boolean = true) {
 		cameraEnabled = false
+		cameraReady = false
 		if (persist) feedSettings.cameraEnabled = false
 		cameraFeed.stop()
 		view.setCameraActive(false)
@@ -917,6 +952,10 @@ class MainActivity : ComponentActivity() {
 			view.queueEvent { view.stopRecordingNow() }
 		}
 		cameraFeed.stop()
+		if (cameraEnabled) {
+			cameraReady = false
+			view.resetCameraFrame()
+		}
 		view.onPause()
 		super.onPause()
 	}
