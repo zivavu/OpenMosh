@@ -21,12 +21,17 @@ import com.openmosh.engine.SongProfile
 import com.openmosh.engine.SongProfileBuilder
 import com.openmosh.engine.TapTempo
 import com.openmosh.engine.TempoEstimator
+import com.openmosh.engine.TrackLoop
+import com.openmosh.engine.TrackWaveformBuilder
 import com.openmosh.engine.gl.AudioRecordConfig
 import java.io.File
 import java.nio.ByteOrder
 import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -39,6 +44,10 @@ sealed interface AudioSourceState {
 		val sampleRate: Int,
 		val channels: Int,
 		val playing: Boolean,
+		val durationSec: Double = 0.0,
+		val loopStartSec: Double = 0.0,
+		val loopEndSec: Double = durationSec,
+		val waveform: List<Float> = emptyList(),
 		val bpm: Double? = null,
 		val beatOffsetSec: Double = 0.0,
 		val detectingBpm: Boolean = false,
@@ -68,8 +77,9 @@ class AudioSourceController(private val context: Context) {
 
 	private val workerRunning = AtomicBoolean(false)
 	private val trackPaused = AtomicBoolean(false)
-	private val trackRestartRequested = AtomicBoolean(false)
+	private val pendingSeekSec = AtomicReference<Double?>(null)
 	private val bpmGeneration = AtomicInteger(0)
+	private val stateLock = Any()
 	private val tapLock = Any()
 	private val tapWallMs = ArrayDeque<Double>()
 	private val tapSongSec = ArrayDeque<Double>()
@@ -82,6 +92,15 @@ class AudioSourceController(private val context: Context) {
 
 	@Volatile
 	private var syncedAtNanos = 0L
+
+	@Volatile
+	private var trackDurationSec = 0.0
+
+	@Volatile
+	private var trackLoopStartSec = 0.0
+
+	@Volatile
+	private var trackLoopEndSec = 0.0
 
 	@Volatile
 	private var trackBpm: Double? = null
@@ -161,7 +180,7 @@ class AudioSourceController(private val context: Context) {
 						val offset = TapTempo.tappedBeatOffset(tapSongSec.toList(), bpm) ?: trackBeatOffsetSec
 						trackBpm = bpm
 						trackBeatOffsetSec = offset
-						updateState(cur.copy(bpm = bpm, beatOffsetSec = offset, detectingBpm = false))
+						updateTrackState { it.copy(bpm = bpm, beatOffsetSec = offset, detectingBpm = false) }
 					}
 				}
 				is AudioSourceState.Mic -> {
@@ -169,7 +188,10 @@ class AudioSourceController(private val context: Context) {
 					val bpm = measured ?: micBpm
 					if (bpm != null) {
 						micBpm = bpm
-						updateState(cur.copy(bpm = bpm))
+						synchronized(stateLock) {
+							val live = state as? AudioSourceState.Mic ?: return@synchronized
+							updateState(live.copy(bpm = bpm))
+						}
 					}
 				}
 				AudioSourceState.Off -> Unit
@@ -180,7 +202,7 @@ class AudioSourceController(private val context: Context) {
 	/** Halves (0.5) or doubles (2.0) the active BPM. */
 	fun scaleBpm(factor: Double) {
 		synchronized(tapLock) {
-			when (val cur = state) {
+			when (state) {
 				is AudioSourceState.Track -> {
 					val bpm = trackBpm ?: return
 					bpmOverriddenByUser = true
@@ -189,25 +211,70 @@ class AudioSourceController(private val context: Context) {
 					val offset = ((trackBeatOffsetSec % beat) + beat) % beat
 					trackBpm = next
 					trackBeatOffsetSec = offset
-					updateState(cur.copy(bpm = next, beatOffsetSec = offset, detectingBpm = false))
+					updateTrackState { it.copy(bpm = next, beatOffsetSec = offset, detectingBpm = false) }
 				}
 				is AudioSourceState.Mic -> {
 					val bpm = micBpm ?: return
 					val next = TapTempo.scaledBpm(bpm, factor)
 					micBpm = next
-					updateState(cur.copy(bpm = next))
+					synchronized(stateLock) {
+						val live = state as? AudioSourceState.Mic ?: return@synchronized
+						updateState(live.copy(bpm = next))
+					}
 				}
 				AudioSourceState.Off -> Unit
 			}
 		}
 	}
 
-	private fun currentTrackTimeSec(): Double {
+	/** Current track playback position in seconds, interpolated smoothly between speaker drains. */
+	fun currentTrackTimeSec(): Double {
 		val base = syncedTrackTimeSec
 		val s = state as? AudioSourceState.Track ?: return base
-		if (!s.playing || suppressed || syncedAtNanos == 0L) return base
-		val dt = ((System.nanoTime() - syncedAtNanos) / 1e9).coerceIn(0.0, 0.2)
-		return base + dt
+		val raw = if (!s.playing || suppressed || syncedAtNanos == 0L) {
+			base
+		} else {
+			val dt = ((System.nanoTime() - syncedAtNanos) / 1e9).coerceIn(0.0, 0.2)
+			base + dt
+		}
+		val dur = trackDurationSec
+		return if (dur > 0.0) raw.coerceIn(0.0, dur) else raw.coerceAtLeast(0.0)
+	}
+
+	/** Jumps playback of the active track to [seconds], clamped to the active loop range. */
+	fun seekTo(seconds: Double) {
+		val cur = state as? AudioSourceState.Track ?: return
+		if (cur.durationSec <= 0.0) return
+		val target = TrackLoop.clampSeek(
+			targetSec = seconds,
+			loop = TrackLoop(cur.loopStartSec, cur.loopEndSec),
+			durationSec = cur.durationSec,
+		)
+		syncedTrackTimeSec = target
+		syncedAtNanos = 0L
+		pendingSeekSec.set(target)
+		analyzer.reset()
+	}
+
+	/** Sets the active loop bounds [startSec]..[endSec] on the loaded track. */
+	fun setLoopRange(startSec: Double, endSec: Double, seekToStart: Boolean = false) {
+		val clamped = synchronized(stateLock) {
+			val cur = state as? AudioSourceState.Track ?: return
+			if (cur.durationSec <= 0.0) return
+			val loop = TrackLoop.clamp(startSec, endSec, cur.durationSec)
+			trackLoopStartSec = loop.startSec
+			trackLoopEndSec = loop.endSec
+			updateState(cur.copy(loopStartSec = loop.startSec, loopEndSec = loop.endSec))
+			loop
+		}
+		if (seekToStart) {
+			seekTo(clamped.startSec)
+		} else {
+			val now = currentTrackTimeSec()
+			if (now < clamped.startSec - 0.05 || now >= clamped.endSec - 0.05) {
+				seekTo(clamped.startSec)
+			}
+		}
 	}
 
 	private fun resetTapState() {
@@ -348,9 +415,12 @@ class AudioSourceController(private val context: Context) {
 		analyzer.reset()
 		resetTapState()
 		trackPaused.set(false)
-		trackRestartRequested.set(false)
+		pendingSeekSec.set(null)
 		syncedTrackTimeSec = 0.0
 		syncedAtNanos = 0L
+		trackDurationSec = probe.durationSec
+		trackLoopStartSec = 0.0
+		trackLoopEndSec = probe.durationSec
 		trackBpm = null
 		trackBeatOffsetSec = 0.0
 		bpmOverriddenByUser = false
@@ -362,12 +432,16 @@ class AudioSourceController(private val context: Context) {
 			sampleRate = probe.sampleRate,
 			channels = probe.outputChannels,
 			playing = true,
+			durationSec = probe.durationSec,
+			loopStartSec = 0.0,
+			loopEndSec = probe.durationSec,
+			waveform = emptyList(),
 			bpm = null,
 			beatOffsetSec = 0.0,
 			detectingBpm = true,
 		)
 		workerRunning.set(true)
-		updateState(trackState)
+		synchronized(stateLock) { updateState(trackState) }
 		val thread = Thread({
 			runTrackLoop(staged, probe)
 		}, "OpenMosh-Track")
@@ -381,8 +455,33 @@ class AudioSourceController(private val context: Context) {
 		Thread({
 			val decoded = runCatching { decodeTrackForAnalysis(file, probe, gen) }.getOrNull()
 			if (bpmGeneration.get() != gen) return@Thread
-			if (decoded?.profile != null) {
-				analyzer.setSongProfile(decoded.profile)
+			if (decoded != null) {
+				if (decoded.profile != null) {
+					analyzer.setSongProfile(decoded.profile)
+				}
+				updateTrackState { cur ->
+					val nextDur = when {
+						cur.durationSec <= 0.0 && decoded.decodedDurationSec > 0.0 -> decoded.decodedDurationSec
+						decoded.reachedEos && decoded.decodedDurationSec > 0.0 &&
+							abs(decoded.decodedDurationSec - cur.durationSec) > 0.25 -> decoded.decodedDurationSec
+						else -> cur.durationSec
+					}
+					val wasUntrimmed = !TrackLoop(cur.loopStartSec, cur.loopEndSec).isTrimmed(cur.durationSec)
+					val loop = if (wasUntrimmed) {
+						TrackLoop.full(nextDur)
+					} else {
+						TrackLoop.clamp(cur.loopStartSec, cur.loopEndSec, nextDur)
+					}
+					trackDurationSec = nextDur
+					trackLoopStartSec = loop.startSec
+					trackLoopEndSec = loop.endSec
+					cur.copy(
+						durationSec = nextDur,
+						loopStartSec = loop.startSec,
+						loopEndSec = loop.endSec,
+						waveform = decoded.waveform,
+					)
+				}
 			}
 			val estimate = runCatching {
 				val tempoPcm = decoded?.tempoMono ?: return@runCatching null
@@ -391,19 +490,18 @@ class AudioSourceController(private val context: Context) {
 			}.getOrNull()
 			synchronized(tapLock) {
 				if (bpmGeneration.get() != gen || bpmOverriddenByUser) return@synchronized
-				val cur = state as? AudioSourceState.Track ?: return@synchronized
 				if (estimate != null) {
 					trackBpm = estimate.bpm
 					trackBeatOffsetSec = estimate.offsetSeconds
-					updateState(
-						cur.copy(
+					updateTrackState {
+						it.copy(
 							bpm = estimate.bpm,
 							beatOffsetSec = estimate.offsetSeconds,
 							detectingBpm = false,
-						),
-					)
+						)
+					}
 				} else {
-					updateState(cur.copy(detectingBpm = false))
+					updateTrackState { it.copy(detectingBpm = false) }
 				}
 			}
 		}, "OpenMosh-Analyze").start()
@@ -411,14 +509,17 @@ class AudioSourceController(private val context: Context) {
 
 	private class TrackAnalysis(
 		val profile: SongProfile?,
+		val waveform: List<Float>,
+		val decodedDurationSec: Double,
+		val reachedEos: Boolean,
 		val tempoMono: FloatArray?,
 		val tempoRate: Int,
 	)
 
 	/**
 	 * Decodes the track once in the background: feeds every frame into [SongProfileBuilder]
-	 * (up to 10 min) for whole-song level normalization, while capturing the first 45s
-	 * decimated toward ~22 kHz for BPM estimation.
+	 * and [TrackWaveformBuilder] (up to 10 min), while capturing the first 45s decimated
+	 * toward ~22 kHz for BPM estimation.
 	 */
 	private fun decodeTrackForAnalysis(file: File, probe: TrackProbe, gen: Int): TrackAnalysis? {
 		val extractor = MediaExtractor()
@@ -440,10 +541,12 @@ class AudioSourceController(private val context: Context) {
 			var tempoCount = 0
 			var frameCounter = 0
 			var profileBuilder: SongProfileBuilder? = null
+			var waveformBuilder: TrackWaveformBuilder? = null
 			val monoBuf = FloatArray(4096)
 
 			val info = MediaCodec.BufferInfo()
 			var inputEos = false
+			var reachedEos = false
 			while (bpmGeneration.get() == gen && (profileBuilder == null || !profileBuilder.isFull)) {
 				if (!inputEos) {
 					val inIdx = dec.dequeueInputBuffer(10_000L)
@@ -475,6 +578,7 @@ class AudioSourceController(private val context: Context) {
 								outRate = sampleRate / decimate
 								if (tempoCount == 0) tempoOut = FloatArray(outRate * TEMPO_MAX_SECONDS)
 								profileBuilder = null
+								waveformBuilder = null
 							}
 						}
 						if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
@@ -485,6 +589,7 @@ class AudioSourceController(private val context: Context) {
 						val outBuf = dec.getOutputBuffer(outIdx)
 						if (outBuf != null && info.size > 0) {
 							val pb = profileBuilder ?: SongProfileBuilder(sampleRate).also { profileBuilder = it }
+							val wb = waveformBuilder ?: TrackWaveformBuilder(sampleRate).also { waveformBuilder = it }
 							outBuf.position(info.offset)
 							outBuf.limit(info.offset + info.size)
 							val sb = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
@@ -499,6 +604,7 @@ class AudioSourceController(private val context: Context) {
 								monoBuf[monoPos++] = mono
 								if (monoPos == monoBuf.size) {
 									pb.pushMono(monoBuf, monoPos)
+									wb.pushMono(monoBuf, monoPos)
 									monoPos = 0
 								}
 								if (tempoCount < tempoOut.size && frameCounter % decimate == 0) {
@@ -507,19 +613,37 @@ class AudioSourceController(private val context: Context) {
 								frameCounter++
 								f++
 							}
-							if (monoPos > 0) pb.pushMono(monoBuf, monoPos)
+							if (monoPos > 0) {
+								pb.pushMono(monoBuf, monoPos)
+								wb.pushMono(monoBuf, monoPos)
+							}
 						}
 						val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
 						dec.releaseOutputBuffer(outIdx, false)
-						if (eos) break
+						if (eos) {
+							reachedEos = true
+							break
+						}
 					}
-					outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputEos -> break
+					outIdx == MediaCodec.INFO_TRY_AGAIN_LATER && inputEos -> {
+						reachedEos = true
+						break
+					}
 				}
 			}
 			if (bpmGeneration.get() != gen) return null
 			val profile = profileBuilder?.build()
+			val waveform = waveformBuilder?.build() ?: emptyList()
+			val decodedDur = waveformBuilder?.durationSec ?: 0.0
 			val tempoMono = if (tempoCount >= outRate) tempoOut.copyOf(tempoCount) else null
-			TrackAnalysis(profile = profile, tempoMono = tempoMono, tempoRate = outRate)
+			TrackAnalysis(
+				profile = profile,
+				waveform = waveform,
+				decodedDurationSec = decodedDur,
+				reachedEos = reachedEos,
+				tempoMono = tempoMono,
+				tempoRate = outRate,
+			)
 		} catch (t: Throwable) {
 			Log.e(TAG, "track analysis decode failed", t)
 			null
@@ -531,16 +655,20 @@ class AudioSourceController(private val context: Context) {
 	}
 
 	fun togglePlayPause() {
-		val cur = state as? AudioSourceState.Track ?: return
-		val nextPlaying = !cur.playing
-		trackPaused.set(!nextPlaying)
-		if (!nextPlaying) analyzer.reset()
-		updateState(cur.copy(playing = nextPlaying))
+		updateTrackState { cur ->
+			val nextPlaying = !cur.playing
+			trackPaused.set(!nextPlaying)
+			if (!nextPlaying) analyzer.reset()
+			cur.copy(playing = nextPlaying)
+		}
 	}
 
 	fun restartTrack() {
-		if (state !is AudioSourceState.Track) return
-		trackRestartRequested.set(true)
+		val cur = state as? AudioSourceState.Track ?: return
+		val start = cur.loopStartSec
+		syncedTrackTimeSec = start
+		syncedAtNanos = 0L
+		pendingSeekSec.set(start)
 		analyzer.reset()
 	}
 
@@ -550,6 +678,10 @@ class AudioSourceController(private val context: Context) {
 		activeTrackFile?.delete()
 		activeTrackFile = null
 		resetTapState()
+		pendingSeekSec.set(null)
+		trackDurationSec = 0.0
+		trackLoopStartSec = 0.0
+		trackLoopEndSec = 0.0
 		trackBpm = null
 		trackBeatOffsetSec = 0.0
 		micBpm = null
@@ -557,7 +689,7 @@ class AudioSourceController(private val context: Context) {
 		syncedAtNanos = 0L
 		analyzer.setSongProfile(null)
 		analyzer.reset()
-		updateState(AudioSourceState.Off)
+		synchronized(stateLock) { updateState(AudioSourceState.Off) }
 	}
 
 	fun release() {
@@ -574,6 +706,13 @@ class AudioSourceController(private val context: Context) {
 		}
 	}
 
+	private fun updateTrackState(transform: (AudioSourceState.Track) -> AudioSourceState.Track) {
+		synchronized(stateLock) {
+			val cur = state as? AudioSourceState.Track ?: return
+			updateState(transform(cur))
+		}
+	}
+
 	private fun updateState(next: AudioSourceState) {
 		state = next
 		onStateChanged?.invoke(next)
@@ -584,6 +723,7 @@ class AudioSourceController(private val context: Context) {
 		val mime: String,
 		val sampleRate: Int,
 		val sourceChannels: Int,
+		val durationSec: Double,
 	) {
 		val outputChannels: Int get() = if (sourceChannels <= 1) 1 else 2
 	}
@@ -598,7 +738,9 @@ class AudioSourceController(private val context: Context) {
 				if (!mime.startsWith("audio/")) continue
 				val sr = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44100
 				val ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 2
-				return TrackProbe(i, mime, sr.coerceIn(8000, 96000), ch.coerceAtLeast(1))
+				val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) fmt.getLong(MediaFormat.KEY_DURATION) else 0L
+				val durSec = (durUs / 1_000_000.0).coerceAtLeast(0.0)
+				return TrackProbe(i, mime, sr.coerceIn(8000, 96000), ch.coerceAtLeast(1), durSec)
 			}
 			null
 		} catch (t: Throwable) {
@@ -647,6 +789,32 @@ class AudioSourceController(private val context: Context) {
 			var songFramesWritten = 0L
 			var lastHeadRaw = 0L
 			var headWrapOffset = 0L
+			var seekTargetSec: Double? = null
+			var seekPrerollSkipped = 0
+
+			fun seekDecoder(targetSec: Double, flushSpeaker: Boolean) {
+				val clamped = targetSec.coerceAtLeast(0.0)
+				val targetUs = (clamped * 1_000_000.0).roundToLong().coerceAtLeast(0L)
+				extractor.seekTo(targetUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+				dec.flush()
+				inputEos = false
+				seekTargetSec = clamped
+				seekPrerollSkipped = 0
+				songFramesWritten = (clamped * sampleRate).roundToLong()
+				if (flushSpeaker) {
+					quietly {
+						audioTrack?.pause()
+						audioTrack?.flush()
+						audioTrack?.play()
+					}
+					syncQueue.clear()
+					framesWritten = 0L
+					syncedTrackTimeSec = clamped
+					syncedAtNanos = 0L
+					lastHeadRaw = 0L
+					headWrapOffset = 0L
+				}
+			}
 
 			fun currentPlayHead(track: AudioTrack?): Long {
 				if (track == null) return framesWritten
@@ -682,22 +850,9 @@ class AudioSourceController(private val context: Context) {
 					trackWasPaused = false
 				}
 
-				if (trackRestartRequested.getAndSet(false)) {
-					extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-					dec.flush()
-					quietly {
-						audioTrack?.pause()
-						audioTrack?.flush()
-						audioTrack?.play()
-					}
-					syncQueue.clear()
-					framesWritten = 0L
-					songFramesWritten = 0L
-					syncedTrackTimeSec = 0.0
-					syncedAtNanos = 0L
-					lastHeadRaw = 0L
-					headWrapOffset = 0L
-					inputEos = false
+				val requestedSeek = pendingSeekSec.getAndSet(null)
+				if (requestedSeek != null) {
+					seekDecoder(requestedSeek, flushSpeaker = true)
 				}
 
 				if (!inputEos) {
@@ -750,13 +905,12 @@ class AudioSourceController(private val context: Context) {
 							syncedAtNanos = 0L
 							lastHeadRaw = 0L
 							headWrapOffset = 0L
-							val cur = state
-							if (cur is AudioSourceState.Track) {
-								updateState(cur.copy(sampleRate = sampleRate, channels = outChannels))
-							}
+							updateTrackState { it.copy(sampleRate = sampleRate, channels = outChannels) }
 						}
 					}
 					outIdx >= 0 -> {
+						val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
+						var hitLoopEnd = false
 						val outBuf = dec.getOutputBuffer(outIdx)
 						if (outBuf != null && info.size > 0) {
 							outBuf.position(info.offset)
@@ -764,45 +918,91 @@ class AudioSourceController(private val context: Context) {
 							val shortBuf = outBuf.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
 							val totalSrcSamples = shortBuf.remaining()
 							val totalFrames = totalSrcSamples / srcChannels
-							val raw = ShortArray(totalSrcSamples)
-							shortBuf.get(raw)
 
-							// Slice into ~11ms chunks and align analyzer/recorder with the speaker's playback head.
 							var framePos = 0
-							while (framePos < totalFrames && workerRunning.get() && !suppressed && !trackPaused.get()) {
-								val takeFrames = minOf(TRACK_CHUNK_FRAMES, totalFrames - framePos)
-								val outSamples = takeFrames * outChannels
-								convertChannels(raw, framePos, takeFrames, srcChannels, outChannels, sliceBuf)
-								val chunkStart = framesWritten
-								val chunkTrackSec = songFramesWritten.toDouble() / sampleRate
-								val writtenSamples = audioTrack?.write(sliceBuf, 0, outSamples, AudioTrack.WRITE_BLOCKING) ?: outSamples
-								if (writtenSamples > 0) {
-									val writtenFrames = writtenSamples / outChannels
-									framesWritten += writtenFrames
-									songFramesWritten += writtenFrames
-									syncQueue.addLast(
-										QueuedPcm(
-											startFrame = chunkStart,
-											trackTimeSec = chunkTrackSec,
-											samples = sliceBuf.copyOf(writtenSamples),
-											sampleCount = writtenSamples,
-											sampleRate = sampleRate,
-											channels = outChannels,
-										),
-									)
+							var dropPreroll = false
+							val target = seekTargetSec
+							if (target != null) {
+								val ptsSec = if (info.presentationTimeUs >= 0L) info.presentationTimeUs / 1_000_000.0 else target
+								val bufDurSec = totalFrames.toDouble() / sampleRate
+								if (ptsSec + bufDurSec <= target - 0.005 && seekPrerollSkipped < MAX_SEEK_PREROLL_BUFFERS) {
+									seekPrerollSkipped++
+									dropPreroll = true
+								} else {
+									val skipFrames = if (ptsSec < target) {
+										((target - ptsSec) * sampleRate).toInt().coerceIn(0, totalFrames)
+									} else {
+										0
+									}
+									framePos = skipFrames
+									val actualStartSec = if (info.presentationTimeUs >= 0L) {
+										ptsSec + skipFrames.toDouble() / sampleRate
+									} else {
+										target
+									}
+									songFramesWritten = (actualStartSec * sampleRate).roundToLong()
+									seekTargetSec = null
 								}
-								drainSyncedToSpeaker(audioTrack)
-								framePos += takeFrames
+							}
+
+							if (!dropPreroll && framePos < totalFrames) {
+								val raw = ShortArray(totalSrcSamples)
+								shortBuf.get(raw)
+
+								val loopStart = trackLoopStartSec
+								val loopEnd = trackLoopEndSec
+								val loopTrimmed = trackDurationSec > 0.0 &&
+									loopEnd > loopStart &&
+									loopEnd < trackDurationSec - 0.05
+
+								// Slice into ~11ms chunks and align analyzer/recorder with the speaker's playback head.
+								while (framePos < totalFrames && workerRunning.get() && !suppressed && !trackPaused.get()) {
+									if (pendingSeekSec.get() != null) break
+									val chunkTrackSec = songFramesWritten.toDouble() / sampleRate
+									var maxFrames = totalFrames - framePos
+									if (loopTrimmed) {
+										val remFrames = ((loopEnd - chunkTrackSec) * sampleRate).roundToLong()
+										if (remFrames <= 0L) {
+											hitLoopEnd = true
+											break
+										}
+										if (remFrames < maxFrames) {
+											maxFrames = remFrames.toInt()
+										}
+									}
+									val takeFrames = minOf(TRACK_CHUNK_FRAMES, maxFrames)
+									val outSamples = takeFrames * outChannels
+									convertChannels(raw, framePos, takeFrames, srcChannels, outChannels, sliceBuf)
+									val chunkStart = framesWritten
+									val writtenSamples = audioTrack?.write(sliceBuf, 0, outSamples, AudioTrack.WRITE_BLOCKING) ?: outSamples
+									if (writtenSamples > 0) {
+										val writtenFrames = writtenSamples / outChannels
+										framesWritten += writtenFrames
+										songFramesWritten += writtenFrames
+										syncQueue.addLast(
+											QueuedPcm(
+												startFrame = chunkStart,
+												trackTimeSec = chunkTrackSec,
+												samples = sliceBuf.copyOf(writtenSamples),
+												sampleCount = writtenSamples,
+												sampleRate = sampleRate,
+												channels = outChannels,
+											),
+										)
+									}
+									drainSyncedToSpeaker(audioTrack)
+									framePos += takeFrames
+									if (loopTrimmed && songFramesWritten.toDouble() / sampleRate >= loopEnd - 1.0 / sampleRate) {
+										hitLoopEnd = true
+										break
+									}
+								}
 							}
 						}
-						val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
 						dec.releaseOutputBuffer(outIdx, false)
-						if (eos) {
-							// Loop seamlessly from the start.
-							extractor.seekTo(0L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
-							dec.flush()
-							songFramesWritten = 0L
-							inputEos = false
+						if (pendingSeekSec.get() == null && (hitLoopEnd || eos)) {
+							// Loop seamlessly back to the active section's start without flushing speaker audio.
+							seekDecoder(trackLoopStartSec, flushSpeaker = false)
 						}
 					}
 					else -> drainSyncedToSpeaker(audioTrack)
@@ -900,6 +1100,7 @@ class AudioSourceController(private val context: Context) {
 		const val MIC_CHUNK_FRAMES = 256
 		const val TRACK_CHUNK_FRAMES = 512
 		const val MAX_SYNC_QUEUE = 48
+		const val MAX_SEEK_PREROLL_BUFFERS = 250
 		const val TEMPO_TARGET_RATE = 22050
 		const val TEMPO_MAX_SECONDS = 45
 		const val TAP_RESET_MS = 2000.0
