@@ -9,6 +9,7 @@ import android.opengl.EGLExt
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
+import com.openmosh.engine.AudioAnalyzer
 import com.openmosh.engine.AudioLevels
 import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.AudioSnapshot
@@ -60,6 +61,9 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 	@Volatile
 	var audioReactiveIntensity: Float = 0.8f
+
+	@Volatile
+	var audioSmoothing: Float = AudioAnalyzer.DEFAULT_SMOOTHING.toFloat()
 
 	@Volatile
 	var latestAudioLevels: AudioLevels = AudioLevels.SILENT
@@ -267,7 +271,11 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 			val ctrl = audioController
 			val audioSnap = if (ctrl != null) {
-				ctrl.analyzer.stepSnapshot(dt, active = ctrl.isProducingAudio).also {
+				ctrl.analyzer.stepSnapshot(
+					dt,
+					active = ctrl.isProducingAudio,
+					smoothing = audioSmoothing.toDouble(),
+				).also {
 					latestAudioLevels = it.levels
 				}
 			} else {
