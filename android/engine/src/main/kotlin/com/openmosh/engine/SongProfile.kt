@@ -21,23 +21,78 @@ data class LevelRange(val floor: Float, val ceil: Float) {
 	}
 }
 
-/** Per-band whole-song ranges for body level, transient hits, and the smoothed ride. */
-data class BandRanges(
+/** Per-band whole-song profile for body level, transient hits, and dynamically computed ride ranges. */
+class BandProfile internal constructor(
 	val level: LevelRange,
 	val hits: LevelRange,
-	val ride: LevelRange,
-)
+	private val levels: FloatArray,
+	private val hitLevels: FloatArray,
+	private val loudIndices: IntArray,
+) {
+	private val rideCache = object : LinkedHashMap<Long, LevelRange>(16, 0.75f, true) {
+		override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, LevelRange>?): Boolean =
+			size > MAX_RIDE_CACHE
+	}
+
+	/**
+	 * Range of the smoothed band blend across loud parts for [smoothing] and [punch],
+	 * mirroring `song-profile.ts:songRideRange`. Cached per quantized (smoothing, punch).
+	 */
+	fun rideRange(smoothing: Double, punch: Double): LevelRange {
+		val qSmooth = (smoothing.coerceIn(0.0, 1.0) * 1000.0).roundToInt()
+		val qPunch = (punch.coerceIn(0.0, 1.0) * 1000.0).roundToInt()
+		val key = (qSmooth.toLong() shl 16) or (qPunch.toLong() and 0xFFFFL)
+		synchronized(rideCache) {
+			rideCache[key]?.let { return it }
+		}
+		val computed = computeRideRange(smoothing, punch)
+		synchronized(rideCache) {
+			rideCache[key] = computed
+		}
+		return computed
+	}
+
+	private fun computeRideRange(smoothing: Double, punch: Double): LevelRange {
+		val count = levels.size
+		val (attack, release) = AudioAnalyzer.followerTaus(smoothing)
+		val upK = if (attack > 0.0) (1.0 - exp(-FRAME_DT / attack)).toFloat() else 1f
+		val downK = (1.0 - exp(-FRAME_DT / release)).toFloat()
+		val punchF = punch.coerceIn(0.0, 1.0).toFloat()
+		val ride = FloatArray(count)
+		var env = -1f
+		for (i in 0 until count) {
+			val body = level.place(levels[i])
+			val hit = hits.place(hitLevels[i])
+			val v = body + (hit - body) * punchF
+			env = if (env < 0f) v else env + (v - env) * if (v >= env) upK else downK
+			ride[i] = env
+		}
+		return SongProfileBuilder.rangeAt(
+			SongProfileBuilder.gather(ride, loudIndices),
+			RIDE_LO,
+			RIDE_HI,
+			maxSpan = 1f,
+		)
+	}
+
+	private companion object {
+		const val MAX_RIDE_CACHE = 16
+		const val RIDE_LO = 0.05
+		const val RIDE_HI = 0.97
+		const val FRAME_DT = 1.0 / SongProfile.PROFILE_FPS
+	}
+}
 
 /**
  * Whole-song level profile across the four analyzer bands, mirroring `src/lib/audio/song-profile.ts`.
  * Places each live moment against the song's own loud stretches so loud/compressed masters
  * keep dynamic headroom and quiet intros stay calm.
  */
-data class SongProfile(
-	val bass: BandRanges,
-	val mid: BandRanges,
-	val high: BandRanges,
-	val all: BandRanges,
+class SongProfile(
+	val bass: BandProfile,
+	val mid: BandProfile,
+	val high: BandProfile,
+	val all: BandProfile,
 ) {
 	companion object {
 		const val PROFILE_FPS = 60
@@ -203,16 +258,13 @@ class SongProfileBuilder(
 		frameCount++
 	}
 
-	fun build(
-		smoothing: Double = AudioAnalyzer.DEFAULT_SMOOTHING,
-		punch: Double = AudioAnalyzer.DEFAULT_PUNCH,
-	): SongProfile? {
+	fun build(): SongProfile? {
 		if (frameCount == 0) return null
 		return SongProfile(
-			bass = bass.finish(frameCount, smoothing, punch),
-			mid = mid.finish(frameCount, smoothing, punch),
-			high = high.finish(frameCount, smoothing, punch),
-			all = all.finish(frameCount, smoothing, punch),
+			bass = bass.finish(frameCount),
+			mid = mid.finish(frameCount),
+			high = high.finish(frameCount),
+			all = all.finish(frameCount),
 		)
 	}
 
@@ -242,7 +294,7 @@ class SongProfileBuilder(
 			size++
 		}
 
-		fun finish(count: Int, smoothing: Double, punch: Double): BandRanges {
+		fun finish(count: Int): BandProfile {
 			val stretchCount = (count + STRETCH - 1) / STRETCH
 			val stretches = FloatArray(stretchCount)
 			for (s in 0 until stretchCount) {
@@ -271,28 +323,21 @@ class SongProfileBuilder(
 				for (i in s * STRETCH until end) loudIndices[pos++] = i
 			}
 
-			val levelRange = rangeAt(gather(levels, loudIndices), LEVEL_LO, LEVEL_HI, MAX_LEVEL_SPAN)
-			val hitsRange = rangeAt(gather(hitLevels, loudIndices), HIT_LO, HIT_HI, MAX_LEVEL_SPAN)
-
-			val (attack, release) = AudioAnalyzer.followerTaus(smoothing)
-			val upK = if (attack > 0.0) (1.0 - exp(-FRAME_DT / attack)).toFloat() else 1f
-			val downK = (1.0 - exp(-FRAME_DT / release)).toFloat()
-			val punchF = punch.coerceIn(0.0, 1.0).toFloat()
-			val ride = FloatArray(count)
-			var env = -1f
-			for (i in 0 until count) {
-				val body = levelRange.place(levels[i])
-				val hit = hitsRange.place(hitLevels[i])
-				val v = body + (hit - body) * punchF
-				env = if (env < 0f) v else env + (v - env) * if (v >= env) upK else downK
-				ride[i] = env
-			}
-			val rideRange = rangeAt(gather(ride, loudIndices), RIDE_LO, RIDE_HI, maxSpan = 1f)
-			return BandRanges(level = levelRange, hits = hitsRange, ride = rideRange)
+			val trimmedLevels = levels.copyOf(count)
+			val trimmedHits = hitLevels.copyOf(count)
+			val levelRange = rangeAt(gather(trimmedLevels, loudIndices), LEVEL_LO, LEVEL_HI, MAX_LEVEL_SPAN)
+			val hitsRange = rangeAt(gather(trimmedHits, loudIndices), HIT_LO, HIT_HI, MAX_LEVEL_SPAN)
+			return BandProfile(
+				level = levelRange,
+				hits = hitsRange,
+				levels = trimmedLevels,
+				hitLevels = trimmedHits,
+				loudIndices = loudIndices,
+			)
 		}
 	}
 
-	private companion object {
+	internal companion object {
 		const val SILENT_BYTE = 12
 		const val STRETCH = 2 * SongProfile.PROFILE_FPS
 		const val LOUD_STRETCH_RANK = 0.6
@@ -300,8 +345,6 @@ class SongProfileBuilder(
 		const val LEVEL_HI = 0.97
 		const val HIT_LO = 0.50
 		const val HIT_HI = 0.97
-		const val RIDE_LO = 0.05
-		const val RIDE_HI = 0.97
 		const val MIN_SPAN = 0.03f
 		const val MAX_LEVEL_SPAN_DB = 24f
 		const val MAX_FRAMES = SongProfile.PROFILE_FPS * 600 // 10 minutes cap

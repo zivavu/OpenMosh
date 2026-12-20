@@ -517,7 +517,7 @@ class AudioSourceController(private val context: Context) {
 				}
 			}
 			if (bpmGeneration.get() != gen) return null
-			val profile = profileBuilder?.build(AudioAnalyzer.DEFAULT_SMOOTHING, AudioAnalyzer.DEFAULT_PUNCH)
+			val profile = profileBuilder?.build()
 			val tempoMono = if (tempoCount >= outRate) tempoOut.copyOf(tempoCount) else null
 			TrackAnalysis(profile = profile, tempoMono = tempoMono, tempoRate = outRate)
 		} catch (t: Throwable) {

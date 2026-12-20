@@ -146,6 +146,62 @@ class SongProfileTest {
 	}
 
 	@Test
+	fun rideRangeAdaptsToSmoothingChanges() {
+		val mono = hardTrackMono(durationSec = 6.0)
+		val builder = SongProfileBuilder(sampleRate)
+		builder.pushMono(mono)
+		val profile = builder.build()
+		assertNotNull(profile)
+
+		val lowRange = profile!!.bass.rideRange(smoothing = 0.05, punch = AudioAnalyzer.DEFAULT_PUNCH)
+		val highRange = profile.bass.rideRange(smoothing = 0.95, punch = AudioAnalyzer.DEFAULT_PUNCH)
+		assertTrue(
+			"high smoothing should tighten ride ceiling (${highRange.ceil} < ${lowRange.ceil})",
+			highRange.ceil < lowRange.ceil,
+		)
+
+		// Replaying with high smoothing still reaches strong peaks because rideRange re-normalizes it,
+		// while producing smaller frame-to-frame jumps than low smoothing.
+		fun replay(smoothing: Double): Pair<Float, Double> {
+			val analyzer = AudioAnalyzer()
+			analyzer.setSongProfile(profile)
+			val pcm = toPcm16(mono)
+			val hop = sampleRate / 60
+			var peak = 0f
+			var prev = 0f
+			var deltaSum = 0.0
+			var deltaCount = 0
+			var pos = 0
+			var frame = 0
+			while (pos + hop <= pcm.size) {
+				val chunk = pcm.copyOfRange(pos, pos + hop)
+				analyzer.pushPcm(chunk, chunk.size, sampleRate, channels = 1)
+				val v = analyzer.stepSnapshot(dt = 1.0 / 60.0, active = true, smoothing = smoothing).levels.bass
+				if (frame >= 60) {
+					peak = maxOf(peak, v)
+					if (frame > 60) {
+						deltaSum += kotlin.math.abs(v - prev)
+						deltaCount++
+					}
+					prev = v
+				}
+				pos += hop
+				frame++
+			}
+			return peak to (deltaSum / deltaCount)
+		}
+
+		val (lowPeak, lowAvgDelta) = replay(0.05)
+		val (highPeak, highAvgDelta) = replay(0.95)
+		assertTrue("low smoothing should peak cleanly ($lowPeak)", lowPeak > 0.7f)
+		assertTrue("high smoothing should still reach peaks ($highPeak)", highPeak > 0.65f)
+		assertTrue(
+			"high smoothing should glide more smoothly ($highAvgDelta < $lowAvgDelta)",
+			highAvgDelta < lowAvgDelta,
+		)
+	}
+
+	@Test
 	fun silentAudioProducesNullProfile() {
 		val builder = SongProfileBuilder(sampleRate)
 		builder.pushMono(FloatArray(sampleRate * 2))
