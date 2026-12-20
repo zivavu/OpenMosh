@@ -161,7 +161,7 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 			dt: Double,
 			smoothing: Double,
 			punch: Double,
-			profile: BandRanges?,
+			profile: BandProfile?,
 		): Float {
 			val (first, last) = SongProfile.bandBins(bins.size, sampleRate, fftSize, loHz, hiHz)
 			val width = max(0, last - first + 1)
@@ -177,7 +177,7 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 				val hit = profile.hits.place(rawHits)
 				val blend = body + (hit - body) * punchF
 				smoothed = follow(smoothed, blend, dt, smoothing)
-				profile.ride.place(smoothed)
+				profile.rideRange(smoothing, punch).place(smoothed)
 			} else {
 				val body = levelAuto.step(rawLevel, dt)
 				val hit = hitsAuto.step(rawHits, dt)

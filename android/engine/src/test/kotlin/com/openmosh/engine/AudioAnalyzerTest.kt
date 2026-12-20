@@ -55,6 +55,42 @@ class AudioAnalyzerTest {
 	}
 
 	@Test
+	fun higherSmoothingSlowsReleaseAndEasesAttack() {
+		fun runWithSmoothing(smoothing: Double): Pair<Float, Float> {
+			val analyzer = AudioAnalyzer()
+			val quiet = sinePcm(100.0, amp = 0.02)
+			repeat(5) {
+				analyzer.pushPcm(quiet, quiet.size, 44100, channels = 1)
+				analyzer.stepSnapshot(dt = 0.1, active = true, smoothing = smoothing)
+			}
+			val loud = sinePcm(100.0, amp = 0.85)
+			repeat(3) { analyzer.pushPcm(loud, loud.size, 44100, channels = 1) }
+			val firstHit = analyzer.stepSnapshot(dt = 0.02, active = true, smoothing = smoothing).levels.bass
+			// Let it settle near peak, then cut to silence and measure after 100 ms.
+			repeat(40) {
+				analyzer.pushPcm(loud, loud.size, 44100, channels = 1)
+				analyzer.stepSnapshot(dt = 0.05, active = true, smoothing = smoothing)
+			}
+			var afterRelease = 0f
+			repeat(5) {
+				afterRelease = analyzer.stepSnapshot(dt = 0.02, active = false, smoothing = smoothing).levels.bass
+			}
+			return firstHit to afterRelease
+		}
+
+		val (snappyAttack, snappyRelease) = runWithSmoothing(0.05)
+		val (smoothAttack, smoothRelease) = runWithSmoothing(0.95)
+		assertTrue(
+			"high smoothing should ease into a hit ($smoothAttack < $snappyAttack)",
+			smoothAttack < snappyAttack - 0.1f,
+		)
+		assertTrue(
+			"high smoothing should glide down slower ($smoothRelease > $snappyRelease)",
+			smoothRelease > snappyRelease + 0.2f,
+		)
+	}
+
+	@Test
 	fun spectrumBarsRespondAndFallWithPeakHold() {
 		val bars = SpectrumBars()
 		val bins = ByteArray(512) { 210.toByte() }
