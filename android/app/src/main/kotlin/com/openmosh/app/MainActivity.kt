@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
 
 	private var cameraEnabled by mutableStateOf(false)
 	private var cameraReady by mutableStateOf(false)
+	private var hasPhoto by mutableStateOf(false)
 	private var cameraFrontFacing by mutableStateOf(false)
 	private var isRecording by mutableStateOf(false)
 	private var audioState by mutableStateOf<AudioSourceState>(AudioSourceState.Off)
@@ -111,7 +113,10 @@ class MainActivity : ComponentActivity() {
 		}
 		val settings = FeedSettings(this).also { feedSettings = it }
 		val store = PresetStore(this)
-		val canFlipCamera = cameraFeed.hasCamera(frontFacing = false) && cameraFeed.hasCamera(frontFacing = true)
+		val hasBackCamera = cameraFeed.hasCamera(frontFacing = false)
+		val hasFrontCamera = cameraFeed.hasCamera(frontFacing = true)
+		val hasAnyCamera = hasBackCamera || hasFrontCamera
+		val canFlipCamera = hasBackCamera && hasFrontCamera
 		cameraFrontFacing = settings.cameraFrontFacing
 		if (settings.cameraEnabled) {
 			if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -144,6 +149,9 @@ class MainActivity : ComponentActivity() {
 					PhotoLoader.load(contentResolver, uri)?.let { bmp ->
 						disableCamera()
 						view.setSource(bmp)
+						hasPhoto = true
+					} ?: run {
+						toastMessage = "Could not load that photo"
 					}
 				}
 			}
@@ -244,7 +252,17 @@ class MainActivity : ComponentActivity() {
 			}
 			val presetsPager = rememberPagerState(pageCount = { presetItems.size.coerceAtLeast(1) })
 
-			LaunchedEffect(randomPager.currentPage, count) {
+			val hasInput = cameraEnabled || hasPhoto
+
+			LaunchedEffect(hasInput) {
+				if (!hasInput) {
+					peekingOriginal = false
+					chromeVisible = true
+				}
+			}
+
+			LaunchedEffect(hasInput, randomPager.currentPage, count) {
+				if (!hasInput) return@LaunchedEffect
 				if (count != rolledAt) {
 					val keep = randomPager.currentPage + 1
 					if (randomItems.size > keep) randomItems.removeRange(keep, randomItems.size)
@@ -540,6 +558,14 @@ class MainActivity : ComponentActivity() {
 			val activeSaved = isSaved(activeItem)
 			val previewOpen = capturedMedia != null
 
+			BackHandler(
+				enabled = hasInput && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !choosingCount && !isRecording,
+			) {
+				disableCamera(persist = true)
+				hasPhoto = false
+				view.clearSource()
+			}
+
 			OpenMoshTheme {
 				Box(
 					Modifier
@@ -548,327 +574,338 @@ class MainActivity : ComponentActivity() {
 				) {
 					AndroidView(modifier = Modifier.fillMaxSize(), factory = { view })
 
-					key(activeTab) {
-						val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
-						VerticalPager(
-							state = pager,
-							userScrollEnabled = !showingTweak && !previewOpen,
+					if (!hasInput) {
+						HomeScreen(
+							hasCamera = hasAnyCamera,
+							toast = toastMessage,
+							onOpenCamera = ::toggleCamera,
+							onOpenGallery = {
+								pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+							},
+						)
+					} else {
+						key(activeTab) {
+							val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
+							VerticalPager(
+								state = pager,
+								userScrollEnabled = !showingTweak && !previewOpen,
+								modifier = Modifier.fillMaxSize(),
+							) {
+								Box(
+									Modifier
+										.fillMaxSize()
+										.then(
+											if (!showingTweak && !previewOpen) {
+												Modifier.pointerInput(activeTab) {
+													detectTapGestures(
+														onTap = { if (!isRecording) chromeVisible = !chromeVisible },
+														onDoubleTap = {
+															if (!isRecording) {
+																val item = when (activeTab) {
+																	FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
+																	FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
+																}
+																toggleSave(item, onlyAdd = true)
+																bookmarkBurst = true
+															}
+														},
+														onLongPress = { peekingOriginal = true },
+														onPress = {
+															try {
+																tryAwaitRelease()
+															} finally {
+																peekingOriginal = false
+															}
+														},
+													)
+												}
+											} else {
+												Modifier
+											},
+										),
+								)
+							}
+						}
+
+						// Quick camera-shutter flash feedback
+						AnimatedVisibility(
+							visible = shutterFlash,
+							enter = fadeIn(),
+							exit = fadeOut(),
 							modifier = Modifier.fillMaxSize(),
 						) {
 							Box(
 								Modifier
 									.fillMaxSize()
-									.then(
-										if (!showingTweak && !previewOpen) {
-											Modifier.pointerInput(activeTab) {
-												detectTapGestures(
-													onTap = { if (!isRecording) chromeVisible = !chromeVisible },
-													onDoubleTap = {
-														if (!isRecording) {
-															val item = when (activeTab) {
-																FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
-																FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
-															}
-															toggleSave(item, onlyAdd = true)
-															bookmarkBurst = true
-														}
-													},
-													onLongPress = { peekingOriginal = true },
-													onPress = {
-														try {
-															tryAwaitRelease()
-														} finally {
-															peekingOriginal = false
-														}
-													},
-												)
-											}
-										} else {
-											Modifier
-										},
-									),
+									.background(Color.White.copy(alpha = 0.65f)),
 							)
 						}
-					}
 
-					// Quick camera-shutter flash feedback
-					AnimatedVisibility(
-						visible = shutterFlash,
-						enter = fadeIn(),
-						exit = fadeOut(),
-						modifier = Modifier.fillMaxSize(),
-					) {
-						Box(
-							Modifier
-								.fillMaxSize()
-								.background(Color.White.copy(alpha = 0.65f)),
-						)
-					}
-
-					AnimatedVisibility(
-						visible = bookmarkBurst,
-						enter = scaleIn(initialScale = 0.6f) + fadeIn(),
-						exit = scaleOut(targetScale = 1.2f) + fadeOut(),
-						modifier = Modifier.align(Alignment.Center),
-					) {
-						Icon(
-							imageVector = MoshIcons.BookmarkFilled,
-							contentDescription = null,
-							tint = OpenMoshColors.Live.copy(alpha = 0.92f),
-							modifier = Modifier.size(72.dp),
-						)
-					}
-
-					AnimatedVisibility(
-						visible = cameraEnabled && !cameraReady && !previewOpen,
-						enter = fadeIn(),
-						exit = fadeOut(),
-						modifier = Modifier.align(Alignment.Center),
-					) {
-						Row(
-							verticalAlignment = Alignment.CenterVertically,
-							horizontalArrangement = Arrangement.spacedBy(10.dp),
-							modifier = Modifier
-								.clip(RoundedCornerShape(999.dp))
-								.background(OpenMoshColors.ScrimGlass)
-								.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-								.padding(horizontal = 16.dp, vertical = 10.dp),
+						AnimatedVisibility(
+							visible = bookmarkBurst,
+							enter = scaleIn(initialScale = 0.6f) + fadeIn(),
+							exit = scaleOut(targetScale = 1.2f) + fadeOut(),
+							modifier = Modifier.align(Alignment.Center),
 						) {
-							CircularProgressIndicator(
-								color = OpenMoshColors.Live,
-								strokeWidth = 2.dp,
-								modifier = Modifier.size(16.dp),
-							)
-							Text(
-								text = "Starting camera...",
-								color = OpenMoshColors.TextPrimary,
-								fontSize = 13.sp,
-								fontWeight = FontWeight.Medium,
+							Icon(
+								imageVector = MoshIcons.BookmarkFilled,
+								contentDescription = null,
+								tint = OpenMoshColors.Live.copy(alpha = 0.92f),
+								modifier = Modifier.size(72.dp),
 							)
 						}
-					}
 
-					FeedOverlay(
-						activeTab = activeTab,
-						item = activeItem,
-						chromeVisible = chromeVisible && !showingTweak && !previewOpen,
-						peekingOriginal = peekingOriginal,
-						captureMode = captureMode,
-						isRecording = isRecording && !previewOpen,
-						recordingSeconds = recordingSeconds,
-						maxRecordingSeconds = MAX_RECORDING_SECONDS,
-						captureBusy = captureBusy || (cameraEnabled && !cameraReady),
-						toast = toastMessage,
-						onSelectTab = { activeTab = it },
-						onSelectCaptureMode = { captureMode = it },
-						onShutterClick = ::handleShutterClick,
-						onEffectChipClick = { idx ->
-							tweakingAt = idx
-							showingTweak = true
-						},
-						topLeftAction = {
-							TopIconButton(
-								icon = MoshIcons.Layers,
-								contentDescription = "Saved presets",
-								onClick = { showingLibrary = true },
-								badge = savedBadgeCount,
-							)
-						},
-						topRightAction = {
-							Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-								TopIconButton(
-									icon = MoshIcons.Camera,
-									contentDescription = if (cameraEnabled) "Stop camera" else "Use camera",
-									tint = if (cameraEnabled) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-									active = cameraEnabled,
-									onClick = { toggleCamera() },
+						AnimatedVisibility(
+							visible = cameraEnabled && !cameraReady && !previewOpen,
+							enter = fadeIn(),
+							exit = fadeOut(),
+							modifier = Modifier.align(Alignment.Center),
+						) {
+							Row(
+								verticalAlignment = Alignment.CenterVertically,
+								horizontalArrangement = Arrangement.spacedBy(10.dp),
+								modifier = Modifier
+									.clip(RoundedCornerShape(999.dp))
+									.background(OpenMoshColors.ScrimGlass)
+									.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+									.padding(horizontal = 16.dp, vertical = 10.dp),
+							) {
+								CircularProgressIndicator(
+									color = OpenMoshColors.Live,
+									strokeWidth = 2.dp,
+									modifier = Modifier.size(16.dp),
 								)
-								TopIconButton(
-									icon = MoshIcons.Photo,
-									contentDescription = "Pick a photo",
-									onClick = {
-										pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-									},
+								Text(
+									text = "Starting camera...",
+									color = OpenMoshColors.TextPrimary,
+									fontSize = 13.sp,
+									fontWeight = FontWeight.Medium,
 								)
 							}
-						},
-						railContent = {
-							if (cameraEnabled && canFlipCamera) {
-								RailAction(
-									icon = MoshIcons.FlipCamera,
-									label = "Flip",
-									onClick = { flipCamera() },
-								)
-							}
-							val audioActive = audioState != AudioSourceState.Off
-							RailAction(
-								icon = when (audioState) {
-									is AudioSourceState.Mic -> MoshIcons.Mic
-									is AudioSourceState.Track -> MoshIcons.Music
-									AudioSourceState.Off -> MoshIcons.AudioBars
-								},
-								label = when (audioState) {
-									is AudioSourceState.Mic -> "Mic"
-									is AudioSourceState.Track -> "Sound"
-									AudioSourceState.Off -> "Audio"
-								},
-								tint = if (audioActive) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-								activeBorder = if (audioActive) OpenMoshColors.Live else OpenMoshColors.LineStrong,
-								onClick = { showingAudio = true },
-							)
-							RailAction(
-								icon = if (activeSaved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
-								label = if (activeSaved) "Saved" else "Save",
-								tint = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-								activeBorder = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.LineStrong,
-								onClick = { toggleSave(activeItem) },
-								enabled = activeItem != null,
-							)
-							RailAction(
-								icon = MoshIcons.Sliders,
-								label = "Tweak",
-								onClick = {
-									tweakingAt = null
-									showingTweak = true
-								},
-								enabled = activeItem != null,
-							)
-							if (activeTab == FeedTab.RANDOM) {
-								RailAction(
-									icon = MoshIcons.Dice,
-									label = count.label(),
-									onClick = { choosingCount = true },
-								)
-							}
-						},
-					)
+						}
 
-					if (choosingCount) {
-						CountSheet(
-							count,
-							onChange = {
-								count = it
-								settings.count = it
+						FeedOverlay(
+							activeTab = activeTab,
+							item = activeItem,
+							chromeVisible = chromeVisible && !showingTweak && !previewOpen,
+							peekingOriginal = peekingOriginal,
+							captureMode = captureMode,
+							isRecording = isRecording && !previewOpen,
+							recordingSeconds = recordingSeconds,
+							maxRecordingSeconds = MAX_RECORDING_SECONDS,
+							captureBusy = captureBusy || (cameraEnabled && !cameraReady),
+							toast = toastMessage,
+							onSelectTab = { activeTab = it },
+							onSelectCaptureMode = { captureMode = it },
+							onShutterClick = ::handleShutterClick,
+							onEffectChipClick = { idx ->
+								tweakingAt = idx
+								showingTweak = true
 							},
-							onDismiss = { choosingCount = false },
-						)
-					}
-
-					if (showingTweak && activeItem != null && !previewOpen) {
-						TweakDeck(
-							pack = pack,
-							links = activeItem.links,
-							initialSelectedIndex = tweakingAt,
-							onChangeLinks = ::updateActiveChain,
-							onPeekOriginalChange = { peekingOriginal = it },
-							onDismiss = {
-								peekingOriginal = false
-								showingTweak = false
+							topLeftAction = {
+								TopIconButton(
+									icon = MoshIcons.Layers,
+									contentDescription = "Saved presets",
+									onClick = { showingLibrary = true },
+									badge = savedBadgeCount,
+								)
 							},
-						)
-					}
-
-					if (showingLibrary) {
-						LibrarySheet(
-							pack = pack,
-							savedPresets = savedPresets.toList(),
-							likedStarters = StarterPresets.ALL.filter { it.id in likedStarterIds },
-							onOpenPreset = { preset ->
-								showingLibrary = false
-								activeTab = FeedTab.PRESETS
-								val idx = presetItems.indexOfFirst { it.presetId == preset.id }
-								if (idx >= 0) {
-									scope.launch { presetsPager.scrollToPage(idx) }
+							topRightAction = {
+								Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+									TopIconButton(
+										icon = MoshIcons.Camera,
+										contentDescription = if (cameraEnabled) "Stop camera" else "Use camera",
+										tint = if (cameraEnabled) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
+										active = cameraEnabled,
+										onClick = { toggleCamera() },
+									)
+									TopIconButton(
+										icon = MoshIcons.Photo,
+										contentDescription = "Pick a photo",
+										onClick = {
+											pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+										},
+									)
 								}
 							},
-							onDeleteSaved = { preset ->
-								savedPresets.removeAll { it.id == preset.id }
-								store.saveAll(savedPresets.toList())
-								toastMessage = "Removed \"${preset.name}\""
+							railContent = {
+								if (cameraEnabled && canFlipCamera) {
+									RailAction(
+										icon = MoshIcons.FlipCamera,
+										label = "Flip",
+										onClick = { flipCamera() },
+									)
+								}
+								val audioActive = audioState != AudioSourceState.Off
+								RailAction(
+									icon = when (audioState) {
+										is AudioSourceState.Mic -> MoshIcons.Mic
+										is AudioSourceState.Track -> MoshIcons.Music
+										AudioSourceState.Off -> MoshIcons.AudioBars
+									},
+									label = when (audioState) {
+										is AudioSourceState.Mic -> "Mic"
+										is AudioSourceState.Track -> "Sound"
+										AudioSourceState.Off -> "Audio"
+									},
+									tint = if (audioActive) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
+									activeBorder = if (audioActive) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+									onClick = { showingAudio = true },
+								)
+								RailAction(
+									icon = if (activeSaved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
+									label = if (activeSaved) "Saved" else "Save",
+									tint = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
+									activeBorder = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+									onClick = { toggleSave(activeItem) },
+									enabled = activeItem != null,
+								)
+								RailAction(
+									icon = MoshIcons.Sliders,
+									label = "Tweak",
+									onClick = {
+										tweakingAt = null
+										showingTweak = true
+									},
+									enabled = activeItem != null,
+								)
+								if (activeTab == FeedTab.RANDOM) {
+									RailAction(
+										icon = MoshIcons.Dice,
+										label = count.label(),
+										onClick = { choosingCount = true },
+									)
+								}
 							},
-							onUnlikeStarter = { preset ->
-								likedStarterIds = likedStarterIds - preset.id
-								store.saveLikedIds(likedStarterIds)
-								toastMessage = "Removed from saved"
-							},
-							onDismiss = { showingLibrary = false },
 						)
-					}
 
-					AnimatedVisibility(
-						visible = loadingAudioKind != null && !showingAudio && !previewOpen,
-						enter = fadeIn(),
-						exit = fadeOut(),
-						modifier = Modifier
-							.align(Alignment.TopCenter)
-							.safeDrawingPadding()
-							.padding(top = 64.dp),
-					) {
-						Row(
-							verticalAlignment = Alignment.CenterVertically,
-							horizontalArrangement = Arrangement.spacedBy(8.dp),
-							modifier = Modifier
-								.clip(RoundedCornerShape(999.dp))
-								.background(OpenMoshColors.ScrimGlass)
-								.border(1.dp, OpenMoshColors.Live.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-								.padding(horizontal = 14.dp, vertical = 7.dp),
-						) {
-							CircularProgressIndicator(
-								color = OpenMoshColors.Live,
-								strokeWidth = 2.dp,
-								modifier = Modifier.size(14.dp),
-							)
-							Text(
-								text = if (loadingAudioKind == LoadingAudioKind.VIDEO) "Extracting audio..." else "Loading audio...",
-								color = OpenMoshColors.TextPrimary,
-								fontSize = 13.sp,
-								fontWeight = FontWeight.Medium,
+						if (choosingCount) {
+							CountSheet(
+								count,
+								onChange = {
+									count = it
+									settings.count = it
+								},
+								onDismiss = { choosingCount = false },
 							)
 						}
-					}
 
-					if (showingAudio) {
-						AudioSheet(
-							sourceState = audioState,
-							loadingKind = loadingAudioKind,
-							reactiveMode = audioReactiveMode,
-							reactiveIntensity = audioReactiveIntensity,
-							hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,
-							readLevels = { view.latestAudioLevels },
-							readBeatPhase = { audioController.currentBeatState()?.beatPhase },
-							onToggleMic = ::toggleMic,
-							onPickVideoAudio = {
-								pickVideoAudio.launch(
-									PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+						if (showingTweak && activeItem != null && !previewOpen) {
+							TweakDeck(
+								pack = pack,
+								links = activeItem.links,
+								initialSelectedIndex = tweakingAt,
+								onChangeLinks = ::updateActiveChain,
+								onPeekOriginalChange = { peekingOriginal = it },
+								onDismiss = {
+									peekingOriginal = false
+									showingTweak = false
+								},
+							)
+						}
+
+						if (showingLibrary) {
+							LibrarySheet(
+								pack = pack,
+								savedPresets = savedPresets.toList(),
+								likedStarters = StarterPresets.ALL.filter { it.id in likedStarterIds },
+								onOpenPreset = { preset ->
+									showingLibrary = false
+									activeTab = FeedTab.PRESETS
+									val idx = presetItems.indexOfFirst { it.presetId == preset.id }
+									if (idx >= 0) {
+										scope.launch { presetsPager.scrollToPage(idx) }
+									}
+								},
+								onDeleteSaved = { preset ->
+									savedPresets.removeAll { it.id == preset.id }
+									store.saveAll(savedPresets.toList())
+									toastMessage = "Removed \"${preset.name}\""
+								},
+								onUnlikeStarter = { preset ->
+									likedStarterIds = likedStarterIds - preset.id
+									store.saveLikedIds(likedStarterIds)
+									toastMessage = "Removed from saved"
+								},
+								onDismiss = { showingLibrary = false },
+							)
+						}
+
+						AnimatedVisibility(
+							visible = loadingAudioKind != null && !showingAudio && !previewOpen,
+							enter = fadeIn(),
+							exit = fadeOut(),
+							modifier = Modifier
+								.align(Alignment.TopCenter)
+								.safeDrawingPadding()
+								.padding(top = 64.dp),
+						) {
+							Row(
+								verticalAlignment = Alignment.CenterVertically,
+								horizontalArrangement = Arrangement.spacedBy(8.dp),
+								modifier = Modifier
+									.clip(RoundedCornerShape(999.dp))
+									.background(OpenMoshColors.ScrimGlass)
+									.border(1.dp, OpenMoshColors.Live.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
+									.padding(horizontal = 14.dp, vertical = 7.dp),
+							) {
+								CircularProgressIndicator(
+									color = OpenMoshColors.Live,
+									strokeWidth = 2.dp,
+									modifier = Modifier.size(14.dp),
 								)
-							},
-							onPickAudioFile = {
-								pickAudioFile.launch(arrayOf("audio/*"))
-							},
-							onTogglePlayPause = { audioController.togglePlayPause() },
-							onRestartTrack = { audioController.restartTrack() },
-							onTapTempo = { audioController.tapTempo() },
-							onScaleBpm = { audioController.scaleBpm(it) },
-							onStopAudio = { audioController.stop() },
-							onReactiveModeChange = { audioReactiveMode = it },
-							onReactiveIntensityChange = { audioReactiveIntensity = it },
-							onAddAudioBars = ::addAudioBarsToActive,
-							onDismiss = { showingAudio = false },
-						)
-					}
+								Text(
+									text = if (loadingAudioKind == LoadingAudioKind.VIDEO) "Extracting audio..." else "Loading audio...",
+									color = OpenMoshColors.TextPrimary,
+									fontSize = 13.sp,
+									fontWeight = FontWeight.Medium,
+								)
+							}
+						}
 
-					val media = capturedMedia
-					if (media != null) {
-						CapturePreview(
-							media = media,
-							saving = previewSaving,
-							savedUri = previewSavedUri,
-							toast = toastMessage,
-							onSave = ::saveCapturedMedia,
-							onOpenInGallery = ::openSavedMedia,
-							onShare = ::shareCapturedMedia,
-							onClose = ::dismissPreview,
-						)
+						if (showingAudio) {
+							AudioSheet(
+								sourceState = audioState,
+								loadingKind = loadingAudioKind,
+								reactiveMode = audioReactiveMode,
+								reactiveIntensity = audioReactiveIntensity,
+								hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,
+								readLevels = { view.latestAudioLevels },
+								readBeatPhase = { audioController.currentBeatState()?.beatPhase },
+								onToggleMic = ::toggleMic,
+								onPickVideoAudio = {
+									pickVideoAudio.launch(
+										PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
+									)
+								},
+								onPickAudioFile = {
+									pickAudioFile.launch(arrayOf("audio/*"))
+								},
+								onTogglePlayPause = { audioController.togglePlayPause() },
+								onRestartTrack = { audioController.restartTrack() },
+								onTapTempo = { audioController.tapTempo() },
+								onScaleBpm = { audioController.scaleBpm(it) },
+								onStopAudio = { audioController.stop() },
+								onReactiveModeChange = { audioReactiveMode = it },
+								onReactiveIntensityChange = { audioReactiveIntensity = it },
+								onAddAudioBars = ::addAudioBarsToActive,
+								onDismiss = { showingAudio = false },
+							)
+						}
+
+						val media = capturedMedia
+						if (media != null) {
+							CapturePreview(
+								media = media,
+								saving = previewSaving,
+								savedUri = previewSavedUri,
+								toast = toastMessage,
+								onSave = ::saveCapturedMedia,
+								onOpenInGallery = ::openSavedMedia,
+								onShare = ::shareCapturedMedia,
+								onClose = ::dismissPreview,
+							)
+						}
 					}
 				}
 			}
