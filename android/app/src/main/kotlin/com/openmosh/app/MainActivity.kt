@@ -878,6 +878,7 @@ class MainActivity : ComponentActivity() {
 								hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,
 								readLevels = { view.latestAudioLevels },
 								readBeatPhase = { audioController.currentBeatState()?.beatPhase },
+								readTrackTimeSec = { audioController.currentTrackTimeSec() },
 								onToggleMic = ::toggleMic,
 								onPickVideoAudio = {
 									pickVideoAudio.launch(
@@ -889,6 +890,10 @@ class MainActivity : ComponentActivity() {
 								},
 								onTogglePlayPause = { audioController.togglePlayPause() },
 								onRestartTrack = { audioController.restartTrack() },
+								onSeekTrack = { audioController.seekTo(it) },
+								onLoopRangeChange = { start, end, seekToStart ->
+									audioController.setLoopRange(start, end, seekToStart)
+								},
 								onTapTempo = { audioController.tapTempo() },
 								onScaleBpm = { audioController.scaleBpm(it) },
 								onStopAudio = { audioController.stop() },
