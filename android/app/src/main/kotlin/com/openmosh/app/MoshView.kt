@@ -527,7 +527,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					done(null)
 					continue
 				}
-				val running = shown[index]?.takeIf { it.chain.links === links }?.chain ?: RunningChain(links)
+				val running = shown[index]?.takeIf { it.chain.page === links }?.chain ?: RunningChain(links)
 				val captured = runCatching {
 					chains.renderToBitmap(
 						running,
@@ -698,8 +698,12 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 
 		private fun page(pages: List<List<ChainLink>>, index: Int): Page? {
 			val links = pages.getOrNull(index) ?: return null
-			shown[index]?.let { if (it.chain.links === links) return it else recycle(it) }
-			return Page(RunningChain(links)).also { shown[index] = it }
+			val old = shown[index]
+			if (old != null) {
+				if (old.chain.page === links) return old
+				recycle(old)
+			}
+			return Page(RunningChain(links, old?.chain)).also { shown[index] = it }
 		}
 
 		private fun stepDeadCheck(): Boolean {

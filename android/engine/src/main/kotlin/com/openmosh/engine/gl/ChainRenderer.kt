@@ -32,10 +32,19 @@ class Sample(val rgba: ByteArray, val width: Int, val height: Int)
 /** A texture holding a chain's output at its working size. */
 class Frame internal constructor(val fbo: Int, val texture: Int, val width: Int, val height: Int)
 
-/** A chain with pre-resolved uniforms and the clocks it runs on, kept while near the screen. */
-class RunningChain(val links: List<ChainLink>) {
-	val clocks = links.map { EffectClock(it.effect.rate) }
-	val spectrumBars: List<SpectrumBars?> = links.map { if (it.effect.isAudioBars) SpectrumBars() else null }
+/**
+ * The links of [page], with pre-resolved uniforms and their clocks, kept while near the
+ * screen. Effects also in [previous] carry on from its clocks, so an edit doesn't restart them.
+ */
+class RunningChain(val page: List<ChainLink>, previous: RunningChain? = null) {
+	val links: List<ChainLink> = page
+	private val resumed: List<Int?> = resumedFrom(previous)
+	val clocks: List<EffectClock> = links.mapIndexed { i, link ->
+		resumed[i]?.let { previous?.clocks?.get(it) } ?: EffectClock(link.effect.rate)
+	}
+	val spectrumBars: List<SpectrumBars?> = links.mapIndexed { i, link ->
+		if (link.effect.isAudioBars) resumed[i]?.let { previous?.spectrumBars?.get(it) } ?: SpectrumBars() else null
+	}
 	val uniforms: List<List<UniformValue>> = links.map { link ->
 		if (link.effect.isSupported) Uniforms.resolve(link.effect, link.values) else emptyList()
 	}
@@ -43,6 +52,14 @@ class RunningChain(val links: List<ChainLink>) {
 	val firstAudioReactive: Int = links.indexOfFirst { it.effect.isAudioBars || AudioReactivity.isReactive(it.effect) }
 	val isAnimated: Boolean get() = firstAnimated >= 0
 	val hasAudioBars: Boolean = links.any { it.effect.isAudioBars }
+
+	private fun resumedFrom(previous: RunningChain?): List<Int?> {
+		val old = previous?.links.orEmpty()
+		val free = old.indices.toMutableList()
+		return links.map { link ->
+			free.firstOrNull { old[it].effect.id == link.effect.id }?.also { free.remove(it) }
+		}
+	}
 }
 
 private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
