@@ -29,4 +29,4 @@ jobs:
       # Caches Gradle and checks the wrapper jar against Gradle's published checksums.
       - uses: gradle/actions/setup-gradle@v6
 
-      - run: ./gradlew --console=plain :engine:testDebugUnitTest lintDebug :app:assembleDebug
+      - run: ./gradlew --console=plain :engine:testDebugUnitTest :app:testDebugUnitTest lintDebug :app:assembleDebug
