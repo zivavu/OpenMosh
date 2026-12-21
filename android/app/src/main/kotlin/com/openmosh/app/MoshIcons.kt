@@ -297,6 +297,13 @@ object MoshIcons {
 		}
 	}
 
+	val Shutter: ImageVector by lazy {
+		icon("Shutter") {
+			stroke { circle(12f, 12f, 8.5f) }
+			fill { circle(12f, 12f, 4.6f) }
+		}
+	}
+
 	private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
 		ImageVector.Builder(
 			name = name,
