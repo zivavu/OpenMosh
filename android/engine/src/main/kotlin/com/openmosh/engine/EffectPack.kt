@@ -82,9 +82,13 @@ data class Effect(
 	val isAudioBars: Boolean
 		get() = id == "audio-bars" && prePasses.isEmpty()
 
+	/** Multi-pass Dual-Kawase bloom effect. */
+	val isGlow: Boolean
+		get() = id == "glow" && prePasses.size == 2 && prePasses[1].pyramid && uniforms != null
+
 	/** Every effect the Android renderer can run. */
 	val isSupported: Boolean
-		get() = isSinglePass || isAudioBars
+		get() = isSinglePass || isAudioBars || isGlow
 
 	fun defaults(): Map<String, Any> = params.associate { it.key to it.defaultValue }
 }

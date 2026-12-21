@@ -18,6 +18,9 @@ import com.openmosh.engine.SubjectMaskMode
 import com.openmosh.engine.UniformValue
 import com.openmosh.engine.Uniforms
 import java.nio.ByteBuffer
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** One effect in a chain, with the values it runs at. */
@@ -44,9 +47,13 @@ class RunningChain(val links: List<ChainLink>) {
 
 private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
 	val uTexture = GLES30.glGetUniformLocation(handle, "u_texture")
+	val uOriginal = GLES30.glGetUniformLocation(handle, "u_original")
+	val uLevel = GLES30.glGetUniformLocation(handle, "u_level")
 	val uSpectrum = GLES30.glGetUniformLocation(handle, "u_spectrum")
 	val uFlipY = GLES30.glGetUniformLocation(handle, "u_flipY")
 	val uResolution = GLES30.glGetUniformLocation(handle, "u_resolution")
+	val uTexel = GLES30.glGetUniformLocation(handle, "u_texel")
+	val uFinerThanFrame = GLES30.glGetUniformLocation(handle, "u_finerThanFrame")
 	val uTime = GLES30.glGetUniformLocation(handle, "u_time")
 	val uDelta = GLES30.glGetUniformLocation(handle, "u_delta")
 	val uMediaFill = GLES30.glGetUniformLocation(handle, "u_mediaFill")
@@ -54,6 +61,15 @@ private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
 		GLES30.glGetUniformLocation(handle, uniformNames[i])
 	}
 }
+
+private class PyramidLevel(
+	val w: Int,
+	val h: Int,
+	val down: Int,
+	val downFbo: Int,
+	val up: Int,
+	val upFbo: Int,
+)
 
 private class MaskCompositeProgram(val handle: Int) {
 	val uOriginal = GLES30.glGetUniformLocation(handle, "u_original")
@@ -81,10 +97,19 @@ class ChainRenderer(private val pack: EffectPack) {
 	private var quad = 0
 	private var copy: CompiledProgram? = null
 	private var maskComposite: MaskCompositeProgram? = null
+	private var pyramidDown: CompiledProgram? = null
+	private var glowBright: CompiledProgram? = null
+	private var glowUpsample: CompiledProgram? = null
 	private var fbos = IntArray(0)
 	private var targets = IntArray(0)
 	private var targetW = 0
 	private var targetH = 0
+	private var hdrFbos = IntArray(0)
+	private var hdrTextures = IntArray(0)
+	private var hdrW = 0
+	private var hdrH = 0
+	private var supportsHalfFloat = false
+	private val pyramidLevels = ArrayList<PyramidLevel>()
 	private var sampleFbo = 0
 	private var sampleTarget = 0
 	private var samplePingFbos = IntArray(0)
@@ -111,6 +136,14 @@ class ChainRenderer(private val pack: EffectPack) {
 		targets = IntArray(0)
 		targetW = 0
 		targetH = 0
+		hdrFbos = IntArray(0)
+		hdrTextures = IntArray(0)
+		hdrW = 0
+		hdrH = 0
+		pyramidLevels.clear()
+		pyramidDown = null
+		glowBright = null
+		glowUpsample = null
 		sampleFbo = 0
 		sampleTarget = 0
 		samplePingFbos = IntArray(0)
@@ -130,6 +163,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glDisable(GLES30.GL_BLEND)
 		GLES30.glDisable(GLES30.GL_DITHER)
 		quad = Gl.quad()
+		supportsHalfFloat = Gl.supportsHalfFloatColorBuffer()
 		copy = CompiledProgram(Gl.program(pack.vertex, COPY_FRAGMENT), emptyList())
 		maskComposite = MaskCompositeProgram(Gl.program(pack.vertex, MASK_COMPOSITE_FRAGMENT))
 	}
@@ -521,33 +555,34 @@ class ChainRenderer(private val pack: EffectPack) {
 			val clock = chain.clocks[i]
 			clock.advance(dt, effectiveValues, beat)
 			val last = i == lastRunnable
-			if (last && !outputToPing) {
-				bindOffscreen(intoFbo, passW, passH)
-			} else {
-				bindOffscreen(pingFbos[ping], passW, passH)
-			}
-			var boundSpectrum = 0
-			if (link.effect.isAudioBars) {
-				val barsState = chain.spectrumBars[i]
-				if (barsState != null) {
-					val barCount = ((link.values["bars"] as? Number)?.toInt() ?: 48).coerceIn(1, MAX_SPECTRUM_BARS)
-					val smoothing = (link.values["smoothing"] as? Number)?.toDouble() ?: AudioAnalyzer.DEFAULT_SMOOTHING
-					val bytes = barsState.step(
-						bins = if (audio?.active == true) audio.bins else null,
-						sampleRate = audio?.sampleRate ?: 44100,
-						dt = dt,
-						barCount = barCount,
-						smoothing = smoothing,
-					)
-					boundSpectrum = uploadSpectrum(bytes, barCount)
-				}
-			}
+			val dstFbo = if (last && !outputToPing) intoFbo else pingFbos[ping]
 			val uniforms = if (effectiveValues !== link.values) {
 				Uniforms.resolve(link.effect, effectiveValues)
 			} else {
 				chain.uniforms[i]
 			}
-			draw(prog, link, clock, uniforms, input, boundSpectrum, frameW, frameH)
+			if (link.effect.isGlow) {
+				runGlow(prog, uniforms, input, dstFbo, passW, passH, frameW, frameH)
+			} else {
+				bindOffscreen(dstFbo, passW, passH)
+				var boundSpectrum = 0
+				if (link.effect.isAudioBars) {
+					val barsState = chain.spectrumBars[i]
+					if (barsState != null) {
+						val barCount = ((link.values["bars"] as? Number)?.toInt() ?: 48).coerceIn(1, MAX_SPECTRUM_BARS)
+						val smoothing = (link.values["smoothing"] as? Number)?.toDouble() ?: AudioAnalyzer.DEFAULT_SMOOTHING
+						val bytes = barsState.step(
+							bins = if (audio?.active == true) audio.bins else null,
+							sampleRate = audio?.sampleRate ?: 44100,
+							dt = dt,
+							barCount = barCount,
+							smoothing = smoothing,
+						)
+						boundSpectrum = uploadSpectrum(bytes, barCount)
+					}
+				}
+				draw(prog, link, clock, uniforms, input, boundSpectrum, frameW, frameH)
+			}
 			if (last) {
 				if (outputToPing) finalTex = pingTargets[ping]
 			} else {
@@ -649,11 +684,176 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
 	}
 
+	private fun runGlow(
+		mainProg: CompiledProgram,
+		uniforms: List<UniformValue>,
+		input: Int,
+		dstFbo: Int,
+		passW: Int,
+		passH: Int,
+		frameW: Float,
+		frameH: Float,
+	) {
+		val amount = (uniforms.firstOrNull { it.name == "u_amount" } as? UniformValue.F1)?.value ?: 0f
+		val bright = glowBright
+		val upsample = glowUpsample
+		val down = pyramidDown
+		if (amount <= 0.0001f || bright == null || upsample == null || down == null) {
+			bindOffscreen(dstFbo, passW, passH)
+			blit(input, flipY = 1f, linear = false)
+			return
+		}
+		ensureHdrBuffers(passW, passH)
+		ensurePyramid()
+
+		// 1. Bright pass at half resolution into hdrTextures[0].
+		bindOffscreen(hdrFbos[0], hdrW, hdrH)
+		GLES30.glUseProgram(bright.handle)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
+		Gl.clampAndFilter(linear = true)
+		if (bright.uTexture >= 0) GLES30.glUniform1i(bright.uTexture, 0)
+		if (bright.uFlipY >= 0) GLES30.glUniform1f(bright.uFlipY, 1f)
+		applyParamUniforms(bright, uniforms)
+		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+
+		// 2. Dual-Kawase downsample pyramid.
+		val bloomTex = if (pyramidLevels.isEmpty()) {
+			hdrTextures[0]
+		} else {
+			var src = hdrTextures[0]
+			var srcW = hdrW
+			var srcH = hdrH
+			GLES30.glUseProgram(down.handle)
+			if (down.uTexture >= 0) GLES30.glUniform1i(down.uTexture, 0)
+			if (down.uFlipY >= 0) GLES30.glUniform1f(down.uFlipY, 1f)
+			for (l in pyramidLevels) {
+				bindOffscreen(l.downFbo, l.w, l.h)
+				GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+				GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, src)
+				if (down.uTexel >= 0) GLES30.glUniform2f(down.uTexel, 1f / srcW, 1f / srcH)
+				GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+				src = l.down
+				srcW = l.w
+				srcH = l.h
+			}
+
+			// 3. Tent upsample back up the pyramid into hdrTextures[1].
+			GLES30.glUseProgram(upsample.handle)
+			if (upsample.uTexture >= 0) GLES30.glUniform1i(upsample.uTexture, 0)
+			if (upsample.uLevel >= 0) GLES30.glUniform1i(upsample.uLevel, 1)
+			if (upsample.uFlipY >= 0) GLES30.glUniform1f(upsample.uFlipY, 1f)
+			applyParamUniforms(upsample, uniforms)
+			val finestFrame = minOf(frameW, frameH).toDouble() / 2.0
+			var coarse = pyramidLevels.last().down
+			for (idx in pyramidLevels.size - 2 downTo -1) {
+				val coarser = pyramidLevels[idx + 1]
+				val target = if (idx >= 0) pyramidLevels[idx] else null
+				val targetFbo = target?.upFbo ?: hdrFbos[1]
+				val targetW = target?.w ?: hdrW
+				val targetH = target?.h ?: hdrH
+				val levelTex = target?.down ?: hdrTextures[0]
+				bindOffscreen(targetFbo, targetW, targetH)
+				GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+				GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, coarse)
+				GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+				GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, levelTex)
+				if (upsample.uTexel >= 0) GLES30.glUniform2f(upsample.uTexel, 1f / coarser.w, 1f / coarser.h)
+				if (upsample.uFinerThanFrame >= 0) {
+					val over = if (finestFrame > 0.0) ln(min(targetW, targetH) / finestFrame) / LN2 else 0.0
+					GLES30.glUniform1f(upsample.uFinerThanFrame, over.coerceIn(0.0, 1.0).toFloat())
+				}
+				GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+				coarse = target?.up ?: hdrTextures[1]
+			}
+			coarse
+		}
+
+		// 4. Composite bloom over the crisp original input at full pass resolution.
+		bindOffscreen(dstFbo, passW, passH)
+		GLES30.glUseProgram(mainProg.handle)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTex)
+		Gl.clampAndFilter(linear = true)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
+		Gl.clampAndFilter(linear = false)
+		if (mainProg.uTexture >= 0) GLES30.glUniform1i(mainProg.uTexture, 0)
+		if (mainProg.uOriginal >= 0) GLES30.glUniform1i(mainProg.uOriginal, 1)
+		if (mainProg.uFlipY >= 0) GLES30.glUniform1f(mainProg.uFlipY, 1f)
+		applyParamUniforms(mainProg, uniforms)
+		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+	}
+
+	private fun applyParamUniforms(prog: CompiledProgram, uniforms: List<UniformValue>) {
+		val locs = prog.paramLocations
+		for (k in uniforms.indices) {
+			val at = locs[k]
+			if (at < 0) continue
+			when (val u = uniforms[k]) {
+				is UniformValue.F1 -> GLES30.glUniform1f(at, u.value)
+				is UniformValue.I1 -> GLES30.glUniform1i(at, u.value)
+				is UniformValue.F3 -> GLES30.glUniform3f(at, u.x, u.y, u.z)
+			}
+		}
+	}
+
+	private fun ensureHdrBuffers(passW: Int, passH: Int) {
+		val expectedW = max(1, (passW / 2.0).roundToInt())
+		val expectedH = max(1, (passH / 2.0).roundToInt())
+		if (hdrFbos.isNotEmpty() && hdrW == expectedW && hdrH == expectedH) return
+		if (hdrFbos.isNotEmpty()) {
+			GLES30.glDeleteFramebuffers(2, hdrFbos, 0)
+			GLES30.glDeleteTextures(2, hdrTextures, 0)
+		}
+		hdrW = expectedW
+		hdrH = expectedH
+		hdrTextures = intArrayOf(
+			Gl.hdrTexture(hdrW, hdrH, supportsHalfFloat),
+			Gl.hdrTexture(hdrW, hdrH, supportsHalfFloat),
+		)
+		hdrFbos = intArrayOf(Gl.framebuffer(hdrTextures[0]), Gl.framebuffer(hdrTextures[1]))
+	}
+
+	private fun ensurePyramid() {
+		val first = pyramidLevels.firstOrNull()
+		if (first != null && first.w == max(1, hdrW shr 1) && first.h == max(1, hdrH shr 1)) return
+		for (l in pyramidLevels) {
+			tmpId[0] = l.downFbo; GLES30.glDeleteFramebuffers(1, tmpId, 0)
+			tmpId[0] = l.upFbo; GLES30.glDeleteFramebuffers(1, tmpId, 0)
+			tmpId[0] = l.down; GLES30.glDeleteTextures(1, tmpId, 0)
+			tmpId[0] = l.up; GLES30.glDeleteTextures(1, tmpId, 0)
+		}
+		pyramidLevels.clear()
+		var w = hdrW
+		var h = hdrH
+		while (pyramidLevels.size < MAX_PYRAMID_LEVELS && min(w, h) >= 16) {
+			w = max(1, w shr 1)
+			h = max(1, h shr 1)
+			val down = Gl.hdrTexture(w, h, supportsHalfFloat)
+			val up = Gl.hdrTexture(w, h, supportsHalfFloat)
+			pyramidLevels.add(PyramidLevel(w, h, down, Gl.framebuffer(down), up, Gl.framebuffer(up)))
+		}
+	}
+
 	private fun program(effect: Effect): CompiledProgram {
 		require(effect.isSupported) { "${effect.id} needs more than one plain pass" }
 		return programs.getOrPut(effect.id) {
+			val names = Uniforms.uniformNames(effect)
+			if (effect.isGlow) {
+				if (pyramidDown == null) {
+					pyramidDown = CompiledProgram(Gl.program(pack.vertex, PYRAMID_DOWN_FRAGMENT), emptyList())
+				}
+				if (glowBright == null) {
+					glowBright = CompiledProgram(Gl.program(pack.vertex, effect.prePasses[0].fragment), names)
+				}
+				if (glowUpsample == null) {
+					glowUpsample = CompiledProgram(Gl.program(pack.vertex, effect.prePasses[1].fragment), names)
+				}
+			}
 			val handle = Gl.program(pack.vertex, effect.main.fragment)
-			CompiledProgram(handle, Uniforms.uniformNames(effect))
+			CompiledProgram(handle, names)
 		}
 	}
 
@@ -696,6 +896,25 @@ fun fitSize(srcW: Int, srcH: Int, viewW: Int, viewH: Int): Pair<Int, Int> =
 private const val TAG = "ChainRenderer"
 private const val MAX_POOLED_FRAMES = 8
 private const val MAX_SPECTRUM_BARS = 128
+private const val MAX_PYRAMID_LEVELS = 12
+private val LN2 = ln(2.0)
+
+private const val PYRAMID_DOWN_FRAGMENT = """#version 300 es
+precision highp float;
+uniform sampler2D u_texture;
+uniform vec2 u_texel;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec2 t = u_texel;
+  vec3 c = texture(u_texture, v_uv).rgb * 0.5;
+  c += texture(u_texture, v_uv - t).rgb * 0.125;
+  c += texture(u_texture, v_uv + t).rgb * 0.125;
+  c += texture(u_texture, v_uv + vec2(t.x, -t.y)).rgb * 0.125;
+  c += texture(u_texture, v_uv + vec2(-t.x, t.y)).rgb * 0.125;
+  outColor = vec4(c, 1.0);
+}
+"""
 
 private const val COPY_FRAGMENT = """#version 300 es
 precision highp float;

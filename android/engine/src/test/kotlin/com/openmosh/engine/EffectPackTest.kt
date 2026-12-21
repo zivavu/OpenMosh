@@ -42,6 +42,15 @@ class EffectPackTest {
 	}
 
 	@Test
+	fun recognizesAndResolvesGlowEffect() {
+		val glow = pack.effect("glow")!!
+		assertTrue(glow.isGlow)
+		assertTrue(glow.isSupported)
+		val resolved = Uniforms.resolve(glow, glow.defaults())
+		assertEquals(listOf("u_amount", "u_cutoff", "u_radius"), resolved.map { it.name })
+	}
+
+	@Test
 	fun readsAChoiceThroughItsTable() {
 		val effect = pack.effects.first { e -> e.uniforms.orEmpty().any { it is Binding.Choice } }
 		val choice = effect.uniforms!!.filterIsInstance<Binding.Choice>().first()
