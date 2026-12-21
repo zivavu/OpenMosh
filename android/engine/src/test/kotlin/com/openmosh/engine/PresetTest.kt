@@ -1,5 +1,6 @@
 package com.openmosh.engine
 
+import com.openmosh.engine.gl.ChainLink
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -38,6 +39,12 @@ class PresetTest {
 		assertEquals("My Look", decoded.name)
 		assertEquals("@me", decoded.author)
 		assertEquals(chain, decoded.toChain(pack))
+	}
+
+	@Test
+	fun keepsHandPortedEffects() {
+		val chain = listOf("glow", "audio-bars").map { id -> pack.effect(id)!!.let { ChainLink(it, it.defaults()) } }
+		assertEquals(chain, Preset.fromChain("u-2", "Bars", chain).toChain(pack))
 	}
 
 	@Test
