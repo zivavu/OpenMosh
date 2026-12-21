@@ -3,11 +3,16 @@ package com.openmosh.app
 import android.graphics.Bitmap
 import android.media.Image
 import android.util.Log
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.segmentation.Segmentation
 import com.google.mlkit.vision.segmentation.Segmenter
 import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter as MlKitSubjectSegmenter
+import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
 import com.openmosh.engine.SubjectMaskData
+import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskProcessor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,14 +24,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
+/** Result of running static-photo subject segmentation. */
+sealed interface PhotoMaskResult {
+	data class Ready(val mask: SubjectMaskData) : PhotoMaskResult
+	data object ModelDownloading : PhotoMaskResult
+	data object Failed : PhotoMaskResult
+}
+
 /**
- * On-device ML Kit Selfie Segmentation for both live camera frames (stream mode)
- * and gallery photos (single-image mode).
+ * On-device ML Kit segmentation:
+ * - Selfie Segmentation (`STREAM_MODE`) for fast real-time live camera person masking
+ * - Selfie Segmentation (`SINGLE_IMAGE_MODE`) for static portrait photos
+ * - Subject Segmentation (Play Services) for cutting out any foreground object, pet, or person on static photos
  */
 class SubjectSegmenter {
 	private val lock = Any()
 	private var streamClient: Segmenter? = null
 	private var singleClient: Segmenter? = null
+	private var subjectClient: MlKitSubjectSegmenter? = null
 	private var lastStreamMask: SubjectMaskData? = null
 	private val closed = AtomicBoolean(false)
 	private val streamBusy = AtomicBoolean(false)
@@ -51,6 +66,15 @@ class SubjectSegmenter {
 				.setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
 				.build(),
 		).also { singleClient = it }
+	}
+
+	private fun getSubjectClient(): MlKitSubjectSegmenter? = synchronized(lock) {
+		if (closed.get()) return null
+		subjectClient ?: SubjectSegmentation.getClient(
+			SubjectSegmenterOptions.Builder()
+				.enableForegroundConfidenceMask()
+				.build(),
+		).also { subjectClient = it }
 	}
 
 	/** Clears live camera smoothing history and drops any in-flight camera mask result. */
@@ -110,13 +134,23 @@ class SubjectSegmenter {
 			}
 	}
 
-	/** Segments a still gallery [bitmap] once, downscaling oversized inputs for fast mask extraction. */
-	suspend fun segmentPhoto(bitmap: Bitmap): SubjectMaskData? = withContext(Dispatchers.Default) {
-		val client = getSingleClient() ?: return@withContext null
-		val work = downscaleForMask(bitmap)
+	/** Segments a still photo using [detector], downscaling oversized bitmaps for fast mask extraction. */
+	suspend fun segmentPhoto(bitmap: Bitmap, detector: SubjectMaskDetector): PhotoMaskResult =
+		when (detector) {
+			SubjectMaskDetector.PERSON -> segmentPhotoPerson(bitmap)
+			SubjectMaskDetector.ANY -> segmentPhotoSubject(bitmap)
+		}
+
+	/** Convenience overload defaulting to person segmentation. */
+	suspend fun segmentPhoto(bitmap: Bitmap): SubjectMaskData? =
+		(segmentPhoto(bitmap, SubjectMaskDetector.PERSON) as? PhotoMaskResult.Ready)?.mask
+
+	private suspend fun segmentPhotoPerson(bitmap: Bitmap): PhotoMaskResult = withContext(Dispatchers.Default) {
+		val client = getSingleClient() ?: return@withContext PhotoMaskResult.Failed
+		val work = downscaleForMask(bitmap, PHOTO_PERSON_MAX_SIDE)
 		try {
 			val input = InputImage.fromBitmap(work, 0)
-			suspendCancellableCoroutine { cont ->
+			suspendCancellableCoroutine<PhotoMaskResult> { cont ->
 				client.process(input)
 					.addOnSuccessListener(worker) { mask ->
 						val data = runCatching {
@@ -127,16 +161,59 @@ class SubjectSegmenter {
 								mirrorX = false,
 							)
 						}.getOrNull()
-						if (cont.isActive) cont.resume(data)
+						if (cont.isActive) {
+							cont.resume(if (data != null) PhotoMaskResult.Ready(data) else PhotoMaskResult.Failed)
+						}
 					}
 					.addOnFailureListener(worker) { err ->
-						Log.w(TAG, "photo segmentation failed", err)
-						if (cont.isActive) cont.resume(null)
+						Log.w(TAG, "person photo segmentation failed", err)
+						if (cont.isActive) cont.resume(PhotoMaskResult.Failed)
 					}
 			}
 		} finally {
 			if (work !== bitmap) work.recycle()
 		}
+	}
+
+	private suspend fun segmentPhotoSubject(bitmap: Bitmap): PhotoMaskResult = withContext(Dispatchers.Default) {
+		val client = getSubjectClient() ?: return@withContext PhotoMaskResult.Failed
+		val work = downscaleForMask(bitmap, PHOTO_SUBJECT_MAX_SIDE)
+		val w = work.width
+		val h = work.height
+		try {
+			val input = InputImage.fromBitmap(work, 0)
+			suspendCancellableCoroutine<PhotoMaskResult> { cont ->
+				client.process(input)
+					.addOnSuccessListener(worker) { result ->
+						val floats = result.foregroundConfidenceMask
+						val data = if (floats != null) {
+							runCatching {
+								SubjectMaskProcessor.fromConfidenceFloats(floats, w, h, mirrorX = false)
+							}.getOrNull()
+						} else {
+							null
+						}
+						if (cont.isActive) {
+							cont.resume(if (data != null) PhotoMaskResult.Ready(data) else PhotoMaskResult.Failed)
+						}
+					}
+					.addOnFailureListener(worker) { err ->
+						Log.w(TAG, "subject photo segmentation failed", err)
+						val downloading = isModelDownloading(err)
+						if (cont.isActive) {
+							cont.resume(if (downloading) PhotoMaskResult.ModelDownloading else PhotoMaskResult.Failed)
+						}
+					}
+			}
+		} finally {
+			if (work !== bitmap) work.recycle()
+		}
+	}
+
+	private fun isModelDownloading(err: Exception): Boolean {
+		if (err is MlKitException && err.errorCode == MlKitException.UNAVAILABLE) return true
+		val msg = err.message.orEmpty()
+		return msg.contains("optional module", ignoreCase = true) || msg.contains("download", ignoreCase = true)
 	}
 
 	fun close() {
@@ -146,10 +223,21 @@ class SubjectSegmenter {
 			lastStreamMask = null
 			quietly { streamClient?.close() }
 			quietly { singleClient?.close() }
+			quietly { subjectClient?.close() }
 			streamClient = null
 			singleClient = null
+			subjectClient = null
 		}
 		worker.shutdown()
+	}
+
+	private fun downscaleForMask(bitmap: Bitmap, maxSide: Int): Bitmap {
+		val maxDim = max(bitmap.width, bitmap.height)
+		if (maxDim <= maxSide) return bitmap
+		val scale = maxSide.toFloat() / maxDim
+		val w = max(1, (bitmap.width * scale).roundToInt())
+		val h = max(1, (bitmap.height * scale).roundToInt())
+		return Bitmap.createScaledBitmap(bitmap, w, h, true)
 	}
 
 	private inline fun quietly(block: () -> Unit) {
@@ -159,17 +247,9 @@ class SubjectSegmenter {
 		}
 	}
 
-	private fun downscaleForMask(bitmap: Bitmap): Bitmap {
-		val maxDim = max(bitmap.width, bitmap.height)
-		if (maxDim <= PHOTO_MAX_SIDE) return bitmap
-		val scale = PHOTO_MAX_SIDE.toFloat() / maxDim
-		val w = max(1, (bitmap.width * scale).roundToInt())
-		val h = max(1, (bitmap.height * scale).roundToInt())
-		return Bitmap.createScaledBitmap(bitmap, w, h, true)
-	}
-
 	private companion object {
 		const val TAG = "SubjectSegmenter"
-		const val PHOTO_MAX_SIDE = 512
+		const val PHOTO_PERSON_MAX_SIDE = 512
+		const val PHOTO_SUBJECT_MAX_SIDE = 768
 	}
 }
