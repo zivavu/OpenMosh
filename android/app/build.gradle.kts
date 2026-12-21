@@ -27,6 +27,13 @@ android {
 			isShrinkResources = true
 			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
 		}
+		/** The release build under the debug key: installs over a debug build, for judging speed. */
+		create("optimized") {
+			initWith(getByName("release"))
+			signingConfig = signingConfigs.getByName("debug")
+			matchingFallbacks += "release"
+			isProfileable = true
+		}
 	}
 	compileOptions {
 		sourceCompatibility = JavaVersion.VERSION_17

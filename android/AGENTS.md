@@ -11,6 +11,7 @@ platform 37.2:
 ./gradlew :app:testDebugUnitTest      # the app's own logic, same way
 ./gradlew :app:assembleDebug          # debug APK in app/build/outputs/apk/debug
 ./gradlew :app:installDebug           # onto a connected phone
+./gradlew :app:installOptimized       # the release build under the debug key, for judging speed
 ./gradlew lintDebug
 ```
 
