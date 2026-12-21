@@ -5,6 +5,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,5 +70,85 @@ class SubjectMaskTest {
 
 		val withPerson = SubjectMaskData(10, 10, ByteArray(100) { i -> if (i < 15) 255.toByte() else 0 })
 		assertTrue(SubjectMaskProcessor.hasSubject(withPerson))
+	}
+
+	@Test
+	fun composesSelectedSubjectsAndHitTestsAccurately() {
+		// 100x100 frame: subject 0 on left (10..30, 10..40), subject 1 on right (60..80, 50..80)
+		val left = DetectedSubject(
+			id = 0,
+			startX = 10,
+			startY = 10,
+			width = 20,
+			height = 30,
+			alpha = ByteArray(20 * 30) { 255.toByte() },
+		)
+		val right = DetectedSubject(
+			id = 1,
+			startX = 60,
+			startY = 50,
+			width = 20,
+			height = 30,
+			alpha = ByteArray(20 * 30) { 220.toByte() },
+		)
+		val seg = PhotoSegmentation(
+			maskWidth = 100,
+			maskHeight = 100,
+			combinedMask = SubjectMaskData(100, 100, ByteArray(100 * 100)),
+			subjects = listOf(left, right),
+		)
+
+		// Hit testing lands on the right subject or null on empty space.
+		assertEquals(0, SubjectMaskProcessor.hitTestSubject(seg, normX = 0.20f, normY = 0.25f))
+		assertEquals(1, SubjectMaskProcessor.hitTestSubject(seg, normX = 0.70f, normY = 0.65f))
+		assertNull(SubjectMaskProcessor.hitTestSubject(seg, normX = 0.95f, normY = 0.05f))
+
+		// Composing only subject 1 includes right box and excludes left box.
+		val onlyRight = SubjectMaskProcessor.composeSubjects(seg, selectedIds = setOf(1))
+		assertEquals(0, onlyRight.alpha[20 * 100 + 20].toInt() and 0xff)
+		assertEquals(220, onlyRight.alpha[65 * 100 + 70].toInt() and 0xff)
+
+		// Composing empty selection produces an empty mask.
+		val none = SubjectMaskProcessor.composeSubjects(seg, selectedIds = emptySet())
+		assertFalse(SubjectMaskProcessor.hasSubject(none))
+	}
+
+	@Test
+	fun extractsDisconnectedSubjectsWithSoftEdgesAndDropsSpecks() {
+		// 100x100 mask: big blob on right (20x20), smaller blob on left (10x10), plus a tiny 2x2 speck
+		val alpha = ByteArray(100 * 100)
+		fun fillRect(x0: Int, y0: Int, x1: Int, y1: Int, value: Int) {
+			for (y in y0 until y1) {
+				for (x in x0 until x1) alpha[y * 100 + x] = value.toByte()
+			}
+		}
+		// Soft 1px halo around left blob + solid interior
+		fillRect(9, 9, 21, 21, 40)
+		fillRect(10, 10, 20, 20, 255)
+		// Larger blob on right
+		fillRect(60, 40, 80, 60, 255)
+		// Tiny 2x2 noise speck
+		fillRect(2, 90, 4, 92, 255)
+
+		val subjects = SubjectMaskProcessor.extractSubjects(SubjectMaskData(100, 100, alpha))
+		assertEquals(2, subjects.size)
+		// Sorted largest first: right blob is id=0, left blob is id=1
+		assertEquals(0, subjects[0].id)
+		assertEquals(60, subjects[0].startX)
+		assertEquals(40, subjects[0].startY)
+		assertEquals(20, subjects[0].width)
+		assertEquals(20, subjects[0].height)
+
+		assertEquals(1, subjects[1].id)
+		assertEquals(9, subjects[1].startX)
+		assertEquals(9, subjects[1].startY)
+		assertEquals(12, subjects[1].width)
+		assertEquals(12, subjects[1].height)
+		// Soft halo pixel attached to left blob is preserved
+		assertEquals(40, subjects[1].alphaAt(9, 10))
+		assertEquals(255, subjects[1].alphaAt(15, 15))
+		// Speck is dropped
+		assertEquals(0, subjects[0].alphaAt(2, 90))
+		assertEquals(0, subjects[1].alphaAt(2, 90))
 	}
 }

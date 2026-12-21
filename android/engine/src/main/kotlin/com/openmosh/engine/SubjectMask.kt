@@ -2,6 +2,8 @@ package com.openmosh.engine
 
 import java.nio.ByteBuffer
 import java.nio.FloatBuffer
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** How a detected subject mask splits the source and the moshed chain output. */
@@ -40,6 +42,38 @@ class SubjectMaskData(
 	}
 }
 
+/** One individual detected subject cropped to its bounding box inside a [PhotoSegmentation]. */
+class DetectedSubject(
+	val id: Int,
+	val startX: Int,
+	val startY: Int,
+	val width: Int,
+	val height: Int,
+	/** Row-major shaped 0..255 confidence mask of size [width] * [height]. */
+	val alpha: ByteArray,
+) {
+	init {
+		require(width > 0 && height > 0) { "subject dimensions must be positive" }
+		require(alpha.size == width * height) { "subject alpha length (${alpha.size}) must equal $width*$height" }
+	}
+
+	/** Alpha value (0..255) at full-mask coordinates ([x], [y]), or 0 if outside this subject's box. */
+	fun alphaAt(x: Int, y: Int): Int {
+		val lx = x - startX
+		val ly = y - startY
+		if (lx < 0 || ly < 0 || lx >= width || ly >= height) return 0
+		return alpha[ly * width + lx].toInt() and 0xff
+	}
+}
+
+/** Static-photo segmentation output: the combined foreground mask plus optional individual subjects. */
+class PhotoSegmentation(
+	val maskWidth: Int,
+	val maskHeight: Int,
+	val combinedMask: SubjectMaskData,
+	val subjects: List<DetectedSubject> = emptyList(),
+)
+
 /**
  * Pure-Kotlin helpers for turning ML Kit foreground confidence buffers into clean,
  * orientation-matched [SubjectMaskData] masks with smooth edges and optional temporal blending.
@@ -49,7 +83,11 @@ object SubjectMaskProcessor {
 	private const val EDGE_HI = 0.65f
 	private const val DEFAULT_BLEND_ALPHA = 0.65f
 	private const val SUBJECT_PIXEL_THRESHOLD = 128
+	private const val TAP_ALPHA_THRESHOLD = 96
+	private const val COMPONENT_CORE_THRESHOLD = 96
 	private const val MIN_SUBJECT_FRACTION = 0.005f
+	private const val MIN_COMPONENT_FRACTION = 0.004f
+	private const val MAX_EXTRACTED_SUBJECTS = 16
 
 	/** Smoothstep shaping that drops faint background haze and solidifies the subject interior. */
 	fun shapeConfidence(confidence: Float): Float {
@@ -129,5 +167,231 @@ object SubjectMaskProcessor {
 			if ((bytes[i].toInt() and 0xff) >= SUBJECT_PIXEL_THRESHOLD) foreground++
 		}
 		return foreground.toFloat() / bytes.size >= MIN_SUBJECT_FRACTION
+	}
+
+	/**
+	 * Splits disconnected foreground regions in [mask] into individual [DetectedSubject]s
+	 * via 4-connected BFS, assigning soft anti-aliased edge pixels to their nearest region.
+	 */
+	fun extractSubjects(mask: SubjectMaskData): List<DetectedSubject> {
+		val w = mask.width
+		val h = mask.height
+		val total = w * h
+		val bytes = mask.alpha
+		val labels = IntArray(total)
+		val queue = IntArray(total)
+		val areas = ArrayList<Int>()
+		var nextLabel = 0
+
+		for (start in 0 until total) {
+			if (labels[start] != 0 || (bytes[start].toInt() and 0xff) < COMPONENT_CORE_THRESHOLD) continue
+			nextLabel++
+			labels[start] = nextLabel
+			var head = 0
+			var tail = 0
+			queue[tail++] = start
+			while (head < tail) {
+				val idx = queue[head++]
+				val x = idx % w
+				val y = idx / w
+				if (x > 0) {
+					val n = idx - 1
+					if (labels[n] == 0 && (bytes[n].toInt() and 0xff) >= COMPONENT_CORE_THRESHOLD) {
+						labels[n] = nextLabel
+						queue[tail++] = n
+					}
+				}
+				if (x + 1 < w) {
+					val n = idx + 1
+					if (labels[n] == 0 && (bytes[n].toInt() and 0xff) >= COMPONENT_CORE_THRESHOLD) {
+						labels[n] = nextLabel
+						queue[tail++] = n
+					}
+				}
+				if (y > 0) {
+					val n = idx - w
+					if (labels[n] == 0 && (bytes[n].toInt() and 0xff) >= COMPONENT_CORE_THRESHOLD) {
+						labels[n] = nextLabel
+						queue[tail++] = n
+					}
+				}
+				if (y + 1 < h) {
+					val n = idx + w
+					if (labels[n] == 0 && (bytes[n].toInt() and 0xff) >= COMPONENT_CORE_THRESHOLD) {
+						labels[n] = nextLabel
+						queue[tail++] = n
+					}
+				}
+			}
+			areas.add(tail)
+		}
+
+		if (nextLabel == 0) return emptyList()
+		val minArea = max(16, (total * MIN_COMPONENT_FRACTION).roundToInt())
+		val keptRawLabels = (1..nextLabel)
+			.filter { areas[it - 1] >= minArea }
+			.sortedByDescending { areas[it - 1] }
+			.take(MAX_EXTRACTED_SUBJECTS)
+		if (keptRawLabels.isEmpty()) return emptyList()
+
+		val remap = IntArray(nextLabel + 1)
+		for (i in keptRawLabels.indices) remap[keptRawLabels[i]] = i + 1
+
+		// Seed multi-source BFS with kept core pixels to claim soft edge halos cleanly.
+		var head = 0
+		var tail = 0
+		for (i in 0 until total) {
+			val mapped = remap[labels[i]]
+			labels[i] = mapped
+			if (mapped != 0) queue[tail++] = i
+		}
+		while (head < tail) {
+			val idx = queue[head++]
+			val label = labels[idx]
+			val x = idx % w
+			val y = idx / w
+			if (x > 0) {
+				val n = idx - 1
+				if (labels[n] == 0 && (bytes[n].toInt() and 0xff) > 0) {
+					labels[n] = label
+					queue[tail++] = n
+				}
+			}
+			if (x + 1 < w) {
+				val n = idx + 1
+				if (labels[n] == 0 && (bytes[n].toInt() and 0xff) > 0) {
+					labels[n] = label
+					queue[tail++] = n
+				}
+			}
+			if (y > 0) {
+				val n = idx - w
+				if (labels[n] == 0 && (bytes[n].toInt() and 0xff) > 0) {
+					labels[n] = label
+					queue[tail++] = n
+				}
+			}
+			if (y + 1 < h) {
+				val n = idx + w
+				if (labels[n] == 0 && (bytes[n].toInt() and 0xff) > 0) {
+					labels[n] = label
+					queue[tail++] = n
+				}
+			}
+		}
+
+		val count = keptRawLabels.size
+		val minX = IntArray(count) { w }
+		val minY = IntArray(count) { h }
+		val maxX = IntArray(count) { -1 }
+		val maxY = IntArray(count) { -1 }
+		for (y in 0 until h) {
+			val row = y * w
+			for (x in 0 until w) {
+				val l = labels[row + x]
+				if (l == 0) continue
+				val k = l - 1
+				if (x < minX[k]) minX[k] = x
+				if (y < minY[k]) minY[k] = y
+				if (x > maxX[k]) maxX[k] = x
+				if (y > maxY[k]) maxY[k] = y
+			}
+		}
+
+		val out = ArrayList<DetectedSubject>(count)
+		for (k in 0 until count) {
+			val sx = minX[k]
+			val sy = minY[k]
+			val sw = maxX[k] - sx + 1
+			val sh = maxY[k] - sy + 1
+			if (sw <= 0 || sh <= 0) continue
+			val subAlpha = ByteArray(sw * sh)
+			val targetLabel = k + 1
+			for (y in 0 until sh) {
+				val srcRow = (sy + y) * w + sx
+				val dstRow = y * sw
+				for (x in 0 until sw) {
+					if (labels[srcRow + x] == targetLabel) {
+						subAlpha[dstRow + x] = bytes[srcRow + x]
+					}
+				}
+			}
+			out.add(DetectedSubject(id = k, startX = sx, startY = sy, width = sw, height = sh, alpha = subAlpha))
+		}
+		return out
+	}
+
+	/** Combines only the subjects in [selectedIds] into a full-size [SubjectMaskData]. */
+	fun composeSubjects(segmentation: PhotoSegmentation, selectedIds: Set<Int>): SubjectMaskData {
+		if (segmentation.subjects.isEmpty()) return segmentation.combinedMask
+		val w = segmentation.maskWidth
+		val h = segmentation.maskHeight
+		val out = ByteArray(w * h)
+		for (subject in segmentation.subjects) {
+			if (subject.id !in selectedIds) continue
+			val x0 = max(0, subject.startX)
+			val y0 = max(0, subject.startY)
+			val x1 = min(w, subject.startX + subject.width)
+			val y1 = min(h, subject.startY + subject.height)
+			for (y in y0 until y1) {
+				val dstRow = y * w
+				val srcRow = (y - subject.startY) * subject.width
+				for (x in x0 until x1) {
+					val src = subject.alpha[srcRow + (x - subject.startX)].toInt() and 0xff
+					val dst = out[dstRow + x].toInt() and 0xff
+					if (src > dst) out[dstRow + x] = src.toByte()
+				}
+			}
+		}
+		return SubjectMaskData(w, h, out)
+	}
+
+	/**
+	 * Finds the detected subject at normalized photo coordinates ([normX], [normY]) in 0..1.
+	 * Uses a small neighborhood fallback so narrow objects are forgiving to tap on a phone screen.
+	 */
+	fun hitTestSubject(segmentation: PhotoSegmentation, normX: Float, normY: Float): Int? {
+		if (segmentation.subjects.isEmpty() || normX !in 0f..1f || normY !in 0f..1f) return null
+		val px = (normX * (segmentation.maskWidth - 1)).roundToInt().coerceIn(0, segmentation.maskWidth - 1)
+		val py = (normY * (segmentation.maskHeight - 1)).roundToInt().coerceIn(0, segmentation.maskHeight - 1)
+
+		// Direct hit first: prefer higher confidence, then smaller bounding area for nested objects.
+		var directId: Int? = null
+		var directAlpha = TAP_ALPHA_THRESHOLD - 1
+		var directArea = Int.MAX_VALUE
+		for (s in segmentation.subjects) {
+			val a = s.alphaAt(px, py)
+			val area = s.width * s.height
+			if (a >= TAP_ALPHA_THRESHOLD && (a > directAlpha || (a == directAlpha && area < directArea))) {
+				directAlpha = a
+				directArea = area
+				directId = s.id
+			}
+		}
+		if (directId != null) return directId
+
+		// Neighborhood fallback (~3% of short side) for thin edges.
+		val radius = max(2, (min(segmentation.maskWidth, segmentation.maskHeight) * 0.03f).roundToInt())
+		val step = max(1, radius / 4)
+		var bestId: Int? = null
+		var bestDistSq = Int.MAX_VALUE
+		for (s in segmentation.subjects) {
+			if (px < s.startX - radius || px > s.startX + s.width + radius) continue
+			if (py < s.startY - radius || py > s.startY + s.height + radius) continue
+			var dy = -radius
+			while (dy <= radius) {
+				var dx = -radius
+				while (dx <= radius) {
+					val d2 = dx * dx + dy * dy
+					if (d2 < bestDistSq && s.alphaAt(px + dx, py + dy) >= SUBJECT_PIXEL_THRESHOLD) {
+						bestDistSq = d2
+						bestId = s.id
+					}
+					dx += step
+				}
+				dy += step
+			}
+		}
+		return bestId
 	}
 }
