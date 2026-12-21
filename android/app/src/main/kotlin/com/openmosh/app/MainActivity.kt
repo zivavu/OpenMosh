@@ -378,10 +378,11 @@ class MainActivity : ComponentActivity() {
 					when (val result = subjectSegmenter.segmentPhoto(bmp, detector)) {
 						is PhotoMaskResult.Ready -> {
 							if (currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector) {
+								val mask = result.segmentation.combinedMask
 								segmentedPhotoBitmap = bmp
 								segmentedPhotoDetector = detector
-								view.setSubjectMask(result.mask)
-								if (!SubjectMaskProcessor.hasSubject(result.mask)) {
+								view.setSubjectMask(mask)
+								if (!SubjectMaskProcessor.hasSubject(mask)) {
 									toastMessage = if (detector == SubjectMaskDetector.PERSON) {
 										"No person found in this photo"
 									} else {
