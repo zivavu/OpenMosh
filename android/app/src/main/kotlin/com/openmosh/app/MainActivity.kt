@@ -102,6 +102,7 @@ class MainActivity : ComponentActivity() {
 	private var toastMessage by mutableStateOf<String?>(null)
 	private var resumed = false
 	private var previewSuppressesAudio = false
+	private var homeSuppressesAudio = true
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -358,8 +359,9 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			LaunchedEffect(capturedMedia != null) {
+			LaunchedEffect(capturedMedia != null, hasInput) {
 				previewSuppressesAudio = capturedMedia != null
+				homeSuppressesAudio = !hasInput
 				syncAudioSuppression()
 			}
 
@@ -1122,7 +1124,7 @@ class MainActivity : ComponentActivity() {
 	}
 
 	private fun syncAudioSuppression() {
-		audioController.setSuppressed(!resumed || previewSuppressesAudio)
+		audioController.setSuppressed(!resumed || previewSuppressesAudio || homeSuppressesAudio)
 	}
 
 	override fun onResume() {
