@@ -140,12 +140,18 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 		private var hitFloors = DoubleArray(0)
 		private val levelAuto = RollingRange()
 		private val hitsAuto = RollingRange()
+		private val rideAuto = RollingRange(
+			minSpan = MIN_RIDE_SPAN,
+			confidenceSpan = RIDE_CONFIDENCE_SPAN,
+			seedHalfSpan = 0f,
+		)
 		private var smoothed = 0f
 
 		fun reset() {
 			hitFloors.fill(-1.0)
 			levelAuto.reset()
 			hitsAuto.reset()
+			rideAuto.reset()
 			smoothed = 0f
 		}
 
@@ -183,7 +189,7 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 				val hit = hitsAuto.step(rawHits, dt)
 				val blend = body + (hit - body) * punchF
 				smoothed = follow(smoothed, blend, dt, smoothing)
-				smoothed
+				rideAuto.step(smoothed, dt)
 			}
 			return ranged.toDouble().pow(rideExponent(punch)).toFloat().coerceIn(0f, 1f)
 		}
@@ -199,29 +205,33 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 		}
 	}
 
-	private class RollingRange {
+	private class RollingRange(
+		private val minSpan: Float = MIN_SPAN,
+		private val confidenceSpan: Float = minSpan,
+		private val seedHalfSpan: Float = minSpan / 2f,
+	) {
 		private var floor = 0f
-		private var ceil = MIN_SPAN
+		private var ceil = minSpan
 		private var initialized = false
 
 		fun reset() {
 			floor = 0f
-			ceil = MIN_SPAN
+			ceil = minSpan
 			initialized = false
 		}
 
 		fun step(level: Float, dt: Double): Float {
 			if (!initialized) {
-				floor = level - MIN_SPAN / 2f
-				ceil = level + MIN_SPAN / 2f
+				floor = level - seedHalfSpan
+				ceil = level + seedHalfSpan
 				initialized = true
 			} else if (dt > 0.0) {
 				ceil = approach(ceil, level, if (level > ceil) CEIL_RISE_TAU else CEIL_DECAY_TAU, dt)
 				floor = approach(floor, level, if (level < floor) FLOOR_FALL_TAU else FLOOR_RISE_TAU, dt)
 			}
 			val span = ceil - floor
-			val pos = ((level - floor) / max(span, MIN_SPAN)).coerceIn(0f, 1f)
-			val confidence = (span / MIN_SPAN).coerceIn(0f, 1f)
+			val pos = ((level - floor) / max(span, minSpan)).coerceIn(0f, 1f)
+			val confidence = (span / confidenceSpan).coerceIn(0f, 1f)
 			return pos * confidence + level.coerceIn(0f, 1f) * (1f - confidence)
 		}
 	}
@@ -231,13 +241,15 @@ class AudioAnalyzer(private val fftSize: Int = DEFAULT_FFT_SIZE) {
 		const val SPECTRUM_MIN_DB = -100f
 		const val SPECTRUM_MAX_DB = -10f
 		const val DEFAULT_SMOOTHING = 0.32
-		const val DEFAULT_PUNCH = 0.4
+		const val DEFAULT_PUNCH = 0.65
 
 		private const val CEIL_DECAY_TAU = 2.5
 		private const val FLOOR_RISE_TAU = 4.0
 		private const val CEIL_RISE_TAU = 0.3
 		private const val FLOOR_FALL_TAU = 0.3
 		private const val MIN_SPAN = 0.06f
+		private const val MIN_RIDE_SPAN = 0.35f
+		private const val RIDE_CONFIDENCE_SPAN = 0.15f
 
 		private fun approach(current: Float, target: Float, tau: Double, dt: Double): Float =
 			(current + (target - current) * (1.0 - exp(-dt / tau))).toFloat()

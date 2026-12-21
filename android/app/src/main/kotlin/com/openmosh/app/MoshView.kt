@@ -66,6 +66,9 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	var audioSmoothing: Float = AudioAnalyzer.DEFAULT_SMOOTHING.toFloat()
 
 	@Volatile
+	var audioPunch: Float = AudioAnalyzer.DEFAULT_PUNCH.toFloat()
+
+	@Volatile
 	var latestAudioLevels: AudioLevels = AudioLevels.SILENT
 		private set
 
@@ -275,6 +278,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					dt,
 					active = ctrl.isProducingAudio,
 					smoothing = audioSmoothing.toDouble(),
+					punch = audioPunch.toDouble(),
 				).also {
 					latestAudioLevels = it.levels
 				}
