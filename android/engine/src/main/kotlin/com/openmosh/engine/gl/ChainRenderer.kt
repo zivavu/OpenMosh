@@ -23,8 +23,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** One effect in a chain, with the values it runs at. */
-data class ChainLink(val effect: Effect, val values: Map<String, Any>)
+/** One effect in a chain, with the values it runs at. A [hidden] one keeps its place but doesn't run. */
+data class ChainLink(val effect: Effect, val values: Map<String, Any>, val hidden: Boolean = false)
 
 /** A small read-back of a chain's output, RGBA rows. */
 class Sample(val rgba: ByteArray, val width: Int, val height: Int)
@@ -33,11 +33,11 @@ class Sample(val rgba: ByteArray, val width: Int, val height: Int)
 class Frame internal constructor(val fbo: Int, val texture: Int, val width: Int, val height: Int)
 
 /**
- * The links of [page], with pre-resolved uniforms and their clocks, kept while near the
+ * The links of [page] that run, with pre-resolved uniforms and their clocks, kept while near the
  * screen. Effects also in [previous] carry on from its clocks, so an edit doesn't restart them.
  */
 class RunningChain(val page: List<ChainLink>, previous: RunningChain? = null) {
-	val links: List<ChainLink> = page
+	val links: List<ChainLink> = page.filterNot { it.hidden }
 	private val resumed: List<Int?> = resumedFrom(previous)
 	val clocks: List<EffectClock> = links.mapIndexed { i, link ->
 		resumed[i]?.let { previous?.clocks?.get(it) } ?: EffectClock(link.effect.rate)
