@@ -8,6 +8,7 @@ platform 37.2:
 
 ```bash
 ./gradlew :engine:testDebugUnitTest   # engine unit tests (JVM, no device)
+./gradlew :app:testDebugUnitTest      # the app's own logic, same way
 ./gradlew :app:assembleDebug          # debug APK in app/build/outputs/apk/debug
 ./gradlew :app:installDebug           # onto a connected phone
 ./gradlew lintDebug
@@ -50,6 +51,20 @@ may run an older catalog than the web.
   so far: no pre-passes, feedback, audio, beat sync or hand-ported rules yet.
 - `CuratedMosh` ports the web's curated mosh (`editor/curated-mosh.ts`, `rollCurated`)
   and `FrameCheck` its dead frame check (`editor/frame-check.ts`). Change them together.
+
+## Tweak view
+
+- The picture keeps the feed's gestures (tap hides the controls, hold shows the original), so
+  only Done and Back leave. The feed's rail stays in the feed.
+- A row is its own slider: slide it, tap to open the effect, hold to reorder. While one moves,
+  everything else clears off the picture.
+- Colors have jobs: mint is live or selected, lilac is random, a light pill keeps the work.
+- `TweakState` holds the chain and its undo; one gesture is one step. It hands the chain on at
+  every tick but marks only the finished edit as settled, and only those are written to disk.
+- A slider's tick must not recompose rows or the activity: what changes is read while drawing
+  (`SliderRow`'s lambdas) and the chain goes to the renderer through `liveChain`.
+- `EffectParams` ports the web's `visibleWhen` rules by hand; a test fails on a new one.
+- Archivo and JetBrains Mono (`OpenMoshType`) are used in the tweak view only, so far.
 
 ## Conventions
 
