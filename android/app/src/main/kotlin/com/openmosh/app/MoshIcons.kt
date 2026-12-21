@@ -190,6 +190,60 @@ object MoshIcons {
 		}
 	}
 
+	val EyeOff: ImageVector by lazy {
+		icon("EyeOff") {
+			stroke {
+				moveTo(2.5f, 12f)
+				quadTo(12f, 4.5f, 21.5f, 12f)
+				quadTo(12f, 19.5f, 2.5f, 12f)
+				close()
+				moveTo(4.5f, 4.5f); lineTo(19.5f, 19.5f)
+			}
+			stroke { circle(12f, 12f, 2.8f) }
+		}
+	}
+
+	val Undo: ImageVector by lazy {
+		icon("Undo") {
+			stroke {
+				moveTo(8f, 5f); lineTo(4f, 9f); lineTo(8f, 13f)
+				moveTo(4f, 9f); lineTo(14f, 9f)
+				arcTo(5.5f, 5.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 14f, 20f)
+				lineTo(9f, 20f)
+			}
+		}
+	}
+
+	val Redo: ImageVector by lazy {
+		icon("Redo") {
+			stroke {
+				moveTo(16f, 5f); lineTo(20f, 9f); lineTo(16f, 13f)
+				moveTo(20f, 9f); lineTo(10f, 9f)
+				arcTo(5.5f, 5.5f, 0f, isMoreThanHalf = false, isPositiveArc = false, 10f, 20f)
+				lineTo(15f, 20f)
+			}
+		}
+	}
+
+	val Search: ImageVector by lazy {
+		icon("Search") {
+			stroke { circle(11f, 11f, 6f) }
+			stroke { moveTo(15.5f, 15.5f); lineTo(20f, 20f) }
+		}
+	}
+
+	val ChevronLeft: ImageVector by lazy {
+		icon("ChevronLeft") {
+			stroke { moveTo(14.5f, 6.5f); lineTo(9f, 12f); lineTo(14.5f, 17.5f) }
+		}
+	}
+
+	val ChevronRight: ImageVector by lazy {
+		icon("ChevronRight") {
+			stroke { moveTo(9.5f, 6.5f); lineTo(15f, 12f); lineTo(9.5f, 17.5f) }
+		}
+	}
+
 	val ChevronDown: ImageVector by lazy {
 		icon("ChevronDown") {
 			stroke {
