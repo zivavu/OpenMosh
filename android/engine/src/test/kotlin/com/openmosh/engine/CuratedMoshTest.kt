@@ -16,8 +16,9 @@ class CuratedMoshTest {
 	@Test
 	fun poolHoldsOnlyWhatAStillCanRun() {
 		assertTrue(pool.size > 30)
+		assertTrue("glow should be in curated pool", pool.any { it.id == "glow" })
 		for (e in pool) {
-			assertTrue(e.id, e.isSinglePass && e.moshable && !e.neverRolled)
+			assertTrue(e.id, e.isSupported && e.moshable && !e.neverRolled)
 			assertFalse(e.id, e.needsPlayback)
 			assertFalse(e.id, e.id in CuratedMosh.LEFT_OUT)
 		}

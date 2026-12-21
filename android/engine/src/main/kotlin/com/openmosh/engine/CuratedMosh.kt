@@ -34,7 +34,7 @@ object CuratedMosh {
 	/** Effects a roll for a still photo may pick, and the engine can run. */
 	fun pool(pack: EffectPack): List<Effect> =
 		pack.effects.filter {
-			it.isSinglePass && it.moshable && !it.neverRolled && !it.needsPlayback &&
+			it.isSupported && it.moshable && !it.neverRolled && !it.needsPlayback &&
 				it.curation != null && it.id !in LEFT_OUT
 		}
 
