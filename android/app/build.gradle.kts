@@ -44,4 +44,5 @@ dependencies {
 	implementation(libs.compose.foundation)
 	implementation(libs.compose.material3)
 	implementation(libs.activity.compose)
+	implementation(libs.mlkit.segmentation.selfie)
 }

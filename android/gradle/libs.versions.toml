@@ -5,6 +5,7 @@ compose-bom = "2026.12.00"
 activity-compose = "1.13.1"
 serialization = "1.13.0"
 junit = "4.13.2"
+mlkit-selfie = "16.0.0-beta6"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
@@ -14,6 +15,7 @@ compose-material3 = { module = "androidx.compose.material3:material3" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 junit = { module = "junit:junit", version.ref = "junit" }
+mlkit-segmentation-selfie = { module = "com.google.mlkit:segmentation-selfie", version.ref = "mlkit-selfie" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

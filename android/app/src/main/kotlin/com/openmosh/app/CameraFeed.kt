@@ -2,18 +2,23 @@ package com.openmosh.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.media.Image
+import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.util.Size
 import android.view.Surface
+import com.openmosh.engine.CameraTransform
 import kotlin.math.abs
+import kotlin.math.max
 
 /** Streams a Camera2 preview directly into [MoshView]'s [SurfaceTexture]. */
 class CameraFeed(context: Context) {
@@ -23,7 +28,11 @@ class CameraFeed(context: Context) {
 	private var device: CameraDevice? = null
 	private var session: CameraCaptureSession? = null
 	private var surface: Surface? = null
+	private var imageReader: ImageReader? = null
 	private var generation = 0
+
+	@Volatile
+	var analysisEnabled: Boolean = false
 
 	fun hasCamera(frontFacing: Boolean): Boolean = findCameraId(frontFacing) != null
 
@@ -34,6 +43,7 @@ class CameraFeed(context: Context) {
 		displayRotationDegrees: Int,
 		onConfigured: (width: Int, height: Int, sensorOrientation: Int, displayRotation: Int, frontFacing: Boolean) -> Unit,
 		onError: (String) -> Unit,
+		onAnalysisImage: ((image: Image, rotationDegrees: Int, frontFacing: Boolean) -> Unit)? = null,
 	) {
 		stop()
 		val mgr = manager ?: run {
@@ -66,6 +76,25 @@ class CameraFeed(context: Context) {
 		val outSurface = Surface(surfaceTexture)
 		surface = outSurface
 
+		val reader = if (onAnalysisImage != null) {
+			pickAnalysisSize(map?.getOutputSizes(ImageFormat.YUV_420_888).orEmpty(), chosen)?.let { sz ->
+				val rotation = CameraTransform.rotationDegrees(sensorOrientation, displayRotationDegrees, actualFront)
+				ImageReader.newInstance(sz.width, sz.height, ImageFormat.YUV_420_888, 2).apply {
+					setOnImageAvailableListener({ r ->
+						val img = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+						if (token != generation || !analysisEnabled) {
+							img.close()
+							return@setOnImageAvailableListener
+						}
+						onAnalysisImage(img, rotation, actualFront)
+					}, bgHandler)
+				}
+			}
+		} else {
+			null
+		}
+		imageReader = reader
+
 		runCatching {
 			mgr.openCamera(
 				cameraId,
@@ -76,7 +105,7 @@ class CameraFeed(context: Context) {
 							return
 						}
 						device = camera
-						openSession(camera, outSurface, bgHandler, token, onError)
+						openSession(camera, outSurface, reader?.surface, bgHandler, token, onError)
 					}
 
 					override fun onDisconnected(camera: CameraDevice) {
@@ -103,13 +132,15 @@ class CameraFeed(context: Context) {
 	private fun openSession(
 		camera: CameraDevice,
 		outSurface: Surface,
+		analysisSurface: Surface?,
 		bgHandler: Handler,
 		token: Int,
 		onError: (String) -> Unit,
 	) {
+		val targets = listOfNotNull(outSurface, analysisSurface)
 		runCatching {
 			camera.createCaptureSession(
-				listOf(outSurface),
+				targets,
 				object : CameraCaptureSession.StateCallback() {
 					override fun onConfigured(captureSession: CameraCaptureSession) {
 						if (token != generation || device !== camera) {
@@ -120,6 +151,7 @@ class CameraFeed(context: Context) {
 						runCatching {
 							val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
 								addTarget(outSurface)
+								if (analysisSurface != null) addTarget(analysisSurface)
 								set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
 								set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
 							}
@@ -130,14 +162,24 @@ class CameraFeed(context: Context) {
 					}
 
 					override fun onConfigureFailed(captureSession: CameraCaptureSession) {
-						if (token == generation) onError("Could not start camera preview.")
+						if (token != generation) return
+						if (analysisSurface != null) {
+							// Fall back to preview-only if a device refuses the second YUV stream.
+							openSession(camera, outSurface, null, bgHandler, token, onError)
+						} else {
+							onError("Could not start camera preview.")
+						}
 					}
 				},
 				bgHandler,
 			)
 		}.onFailure {
 			Log.w(TAG, "createCaptureSession failed", it)
-			if (token == generation) onError("Could not start camera preview.")
+			if (token == generation && analysisSurface != null) {
+				openSession(camera, outSurface, null, bgHandler, token, onError)
+			} else if (token == generation) {
+				onError("Could not start camera preview.")
+			}
 		}
 	}
 
@@ -149,6 +191,8 @@ class CameraFeed(context: Context) {
 		device = null
 		try { surface?.release() } catch (_: Throwable) {}
 		surface = null
+		try { imageReader?.close() } catch (_: Throwable) {}
+		imageReader = null
 		thread?.quitSafely()
 		thread = null
 		handler = null
@@ -172,6 +216,27 @@ class CameraFeed(context: Context) {
 			val longSide = maxOf(size.width, size.height)
 			val ratio = longSide.toFloat() / minOf(size.width, size.height).coerceAtLeast(1)
 			abs(longSide - 1280) + (abs(ratio - (16f / 9f)) * 400f).toInt()
+		}
+	}
+
+	/** Picks a compact YUV analysis size matching [previewSize]'s exact aspect ratio so masks align 1:1. */
+	private fun pickAnalysisSize(sizes: Array<out Size>, previewSize: Size): Size? {
+		if (sizes.isEmpty()) return null
+		val previewRatio = previewSize.width.toFloat() / max(1, previewSize.height)
+		val previewLong = maxOf(previewSize.width, previewSize.height)
+		val exactRatio = sizes.filter { size ->
+			val ratio = size.width.toFloat() / max(1, size.height)
+			abs(ratio - previewRatio) <= 0.02f && maxOf(size.width, size.height) <= previewLong
+		}
+		if (exactRatio.isNotEmpty()) {
+			val comfortable = exactRatio.filter { maxOf(it.width, it.height) >= 320 }
+			val pool = comfortable.ifEmpty { exactRatio }
+			return pool.minByOrNull { abs(maxOf(it.width, it.height) - 480) }
+		}
+		return sizes.minByOrNull { size ->
+			val ratio = size.width.toFloat() / max(1, size.height)
+			val longSide = maxOf(size.width, size.height)
+			(abs(ratio - previewRatio) * 5000f).toInt() + abs(longSide - 480)
 		}
 	}
 
