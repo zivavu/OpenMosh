@@ -48,7 +48,7 @@ class PresetTest {
 	}
 
 	@Test
-	fun clampsRangesAndSkipsUnknownOrDisabledEffects() {
+	fun clampsRangesSkipsUnknownAndHidesDisabledEffects() {
 		val preset = Preset(
 			id = "edge",
 			name = "Edge",
@@ -59,7 +59,8 @@ class PresetTest {
 			),
 		)
 		val chain = preset.toChain(pack)
-		assertEquals(1, chain.size)
+		assertEquals(listOf(false, true), chain.map { it.hidden })
+		assertEquals(chain, Preset.fromChain("edge", "Edge", chain).toChain(pack))
 		val scanlines = chain.first()
 		assertEquals("scanlines", scanlines.effect.id)
 		assertEquals(500.0, scanlines.values["count"])

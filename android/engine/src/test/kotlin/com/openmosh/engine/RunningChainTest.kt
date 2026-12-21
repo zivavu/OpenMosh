@@ -3,6 +3,7 @@ package com.openmosh.engine
 import com.openmosh.engine.gl.ChainLink
 import com.openmosh.engine.gl.RunningChain
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -10,7 +11,18 @@ import org.junit.Test
 class RunningChainTest {
 	private val pack = EffectPack.parse(File("src/main/assets/effects.json").readText())
 
-	private fun link(id: String) = pack.effect(id)!!.let { ChainLink(it, it.defaults()) }
+	private fun link(id: String, hidden: Boolean = false) =
+		pack.effect(id)!!.let { ChainLink(it, it.defaults(), hidden) }
+
+	@Test
+	fun leavesHiddenLinksOut() {
+		val page = listOf(link("wobble", hidden = true), link("bleach"))
+		val chain = RunningChain(page)
+		assertSame(page, chain.page)
+		assertEquals(listOf("bleach"), chain.links.map { it.effect.id })
+		assertEquals(-1, chain.firstAnimated)
+		assertEquals(chain.links.size, chain.clocks.size)
+	}
 
 	@Test
 	fun anEditKeepsTheClocksRunning() {
