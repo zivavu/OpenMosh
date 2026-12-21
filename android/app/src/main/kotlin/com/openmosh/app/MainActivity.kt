@@ -71,7 +71,9 @@ import com.openmosh.engine.EffectPack
 import com.openmosh.engine.Preset
 import com.openmosh.engine.StarterPresets
 import com.openmosh.engine.gl.ChainLink
+import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
 import kotlinx.coroutines.delay
@@ -841,8 +843,9 @@ class MainActivity : ComponentActivity() {
 							)
 						}
 
+						val scanningMicBpm = (audioState as? AudioSourceState.Mic)?.scanningBpm == true
 						AnimatedVisibility(
-							visible = loadingAudioKind != null && !showingAudio && !previewOpen,
+							visible = (loadingAudioKind != null || scanningMicBpm) && !showingAudio && !previewOpen,
 							enter = fadeIn(),
 							exit = fadeOut(),
 							modifier = Modifier
@@ -865,7 +868,11 @@ class MainActivity : ComponentActivity() {
 									modifier = Modifier.size(14.dp),
 								)
 								Text(
-									text = if (loadingAudioKind == LoadingAudioKind.VIDEO) "Extracting audio..." else "Loading audio...",
+									text = when {
+										loadingAudioKind == LoadingAudioKind.VIDEO -> "Extracting audio..."
+										loadingAudioKind == LoadingAudioKind.FILE -> "Loading audio..."
+										else -> "Listening for beat..."
+									},
 									color = OpenMoshColors.TextPrimary,
 									fontSize = 13.sp,
 									fontWeight = FontWeight.Medium,
@@ -902,6 +909,18 @@ class MainActivity : ComponentActivity() {
 								},
 								onTapTempo = { audioController.tapTempo() },
 								onScaleBpm = { audioController.scaleBpm(it) },
+								onStartMicBpmScan = {
+									audioController.startMicBpmScan { detected ->
+										runOnUiThread {
+											toastMessage = if (detected != null) {
+												"Detected ${formatBpmToast(detected)} BPM"
+											} else {
+												"No steady beat found"
+											}
+										}
+									}
+								},
+								onCancelMicBpmScan = { audioController.cancelMicBpmScan() },
 								onStopAudio = { audioController.stop() },
 								onReactiveModeChange = {
 									audioReactiveMode = it
@@ -1039,6 +1058,15 @@ class MainActivity : ComponentActivity() {
 
 private fun defaultNameFor(item: FeedItem): String =
 	item.title ?: item.links.firstOrNull()?.let { "${it.effect.name} Mix" } ?: "Untitled Mix"
+
+private fun formatBpmToast(bpm: Double): String {
+	val rounded = (bpm * 10.0).roundToInt() / 10.0
+	return if (abs(rounded - rounded.roundToInt()) < 0.05) {
+		rounded.roundToInt().toString()
+	} else {
+		String.format(Locale.US, "%.1f", rounded)
+	}
+}
 
 /** A roll, rolled again while it comes out dead. The last try stands either way. */
 private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, count: IntRange): List<ChainLink> {
