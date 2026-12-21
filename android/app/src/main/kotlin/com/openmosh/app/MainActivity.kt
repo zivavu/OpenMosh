@@ -22,6 +22,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,8 +67,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -78,7 +84,9 @@ import androidx.core.content.ContextCompat
 import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
+import com.openmosh.engine.PhotoSegmentation
 import com.openmosh.engine.Preset
+import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.StarterPresets
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskMode
@@ -108,6 +116,8 @@ class MainActivity : ComponentActivity() {
 	private var currentPhotoBitmap: Bitmap? = null
 	private var segmentedPhotoBitmap: Bitmap? = null
 	private var segmentedPhotoDetector: SubjectMaskDetector? = null
+	private var photoSegmentation by mutableStateOf<PhotoSegmentation?>(null)
+	private var selectedSubjectIds by mutableStateOf<Set<Int>>(emptySet())
 	private var photoRevision by mutableIntStateOf(0)
 	private var cameraFrontFacing by mutableStateOf(false)
 	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
@@ -180,6 +190,8 @@ class MainActivity : ComponentActivity() {
 						currentPhotoBitmap = bmp
 						segmentedPhotoBitmap = null
 						segmentedPhotoDetector = null
+						photoSegmentation = null
+						selectedSubjectIds = emptySet()
 						view.clearSubjectMask()
 						disableCamera()
 						view.setSource(bmp)
@@ -232,6 +244,7 @@ class MainActivity : ComponentActivity() {
 			var showingLibrary by remember { mutableStateOf(false) }
 			var showingAudio by remember { mutableStateOf(false) }
 			var showingPhotoSource by remember { mutableStateOf(false) }
+			var pickingSubjects by remember { mutableStateOf(false) }
 			var audioReactiveMode by remember { mutableStateOf(settings.audioReactiveMode) }
 			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
@@ -361,10 +374,12 @@ class MainActivity : ComponentActivity() {
 				if (subjectMaskMode == SubjectMaskMode.OFF) {
 					subjectSegmenter.resetStream()
 					photoMaskBusy = false
+					pickingSubjects = false
 					return@LaunchedEffect
 				}
 				if (cameraEnabled || takingPhoto) {
 					photoMaskBusy = false
+					pickingSubjects = false
 					return@LaunchedEffect
 				}
 				val bmp = currentPhotoBitmap ?: return@LaunchedEffect
@@ -378,11 +393,14 @@ class MainActivity : ComponentActivity() {
 					when (val result = subjectSegmenter.segmentPhoto(bmp, detector)) {
 						is PhotoMaskResult.Ready -> {
 							if (currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector) {
-								val mask = result.segmentation.combinedMask
+								val seg = result.segmentation
+								val allIds = seg.subjects.map { it.id }.toSet()
 								segmentedPhotoBitmap = bmp
 								segmentedPhotoDetector = detector
-								view.setSubjectMask(mask)
-								if (!SubjectMaskProcessor.hasSubject(mask)) {
+								photoSegmentation = seg
+								selectedSubjectIds = allIds
+								view.setSubjectMask(seg.combinedMask)
+								if (!SubjectMaskProcessor.hasSubject(seg.combinedMask)) {
 									toastMessage = if (detector == SubjectMaskDetector.PERSON) {
 										"No person found in this photo"
 									} else {
@@ -653,6 +671,8 @@ class MainActivity : ComponentActivity() {
 						currentPhotoBitmap = bmp
 						segmentedPhotoBitmap = null
 						segmentedPhotoDetector = null
+						photoSegmentation = null
+						selectedSubjectIds = emptySet()
 						view.clearSubjectMask()
 						disableCamera(persist = true)
 						view.setSource(bmp)
@@ -706,11 +726,34 @@ class MainActivity : ComponentActivity() {
 				val next = subjectMaskMode.next()
 				subjectMaskMode = next
 				settings.subjectMaskMode = next
+				if (next == SubjectMaskMode.OFF) pickingSubjects = false
 				toastMessage = when (next) {
 					SubjectMaskMode.BACKGROUND -> "Moshing background"
 					SubjectMaskMode.SUBJECT -> "Moshing subject"
 					SubjectMaskMode.OFF -> "Subject mask off"
 				}
+			}
+
+			fun toggleSubjectId(subjectId: Int) {
+				val seg = photoSegmentation ?: return
+				val next = if (subjectId in selectedSubjectIds) {
+					selectedSubjectIds - subjectId
+				} else {
+					selectedSubjectIds + subjectId
+				}
+				selectedSubjectIds = next
+				val mask = if (next.size == seg.subjects.size) {
+					seg.combinedMask
+				} else {
+					SubjectMaskProcessor.composeSubjects(seg, next)
+				}
+				view.setSubjectMask(mask)
+			}
+
+			fun selectAllSubjects() {
+				val seg = photoSegmentation ?: return
+				selectedSubjectIds = seg.subjects.map { it.id }.toSet()
+				view.setSubjectMask(seg.combinedMask)
 			}
 
 			val savedBadgeCount = savedPresets.size + StarterPresets.ALL.count { it.id in likedStarterIds }
@@ -721,14 +764,20 @@ class MainActivity : ComponentActivity() {
 				cancelTakingPhoto()
 			}
 
+			BackHandler(enabled = pickingSubjects) {
+				pickingSubjects = false
+			}
+
 			BackHandler(
-				enabled = hasInput && !takingPhoto && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingPhotoSource && !choosingCount && !isRecording,
+				enabled = hasInput && !takingPhoto && !pickingSubjects && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingPhotoSource && !choosingCount && !isRecording,
 			) {
 				disableCamera(persist = true)
 				hasPhoto = false
 				currentPhotoBitmap = null
 				segmentedPhotoBitmap = null
 				segmentedPhotoDetector = null
+				photoSegmentation = null
+				selectedSubjectIds = emptySet()
 				subjectSegmenter.resetStream()
 				view.clearSubjectMask()
 				view.clearSource()
@@ -767,14 +816,14 @@ class MainActivity : ComponentActivity() {
 							val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 							VerticalPager(
 								state = pager,
-								userScrollEnabled = !showingTweak && !previewOpen,
+								userScrollEnabled = !showingTweak && !previewOpen && !pickingSubjects,
 								modifier = Modifier.fillMaxSize(),
 							) {
 								Box(
 									Modifier
 										.fillMaxSize()
 										.then(
-											if (!showingTweak && !previewOpen) {
+											if (!showingTweak && !previewOpen && !pickingSubjects) {
 												Modifier.pointerInput(activeTab) {
 													detectTapGestures(
 														onTap = { if (!isRecording) chromeVisible = !chromeVisible },
@@ -863,10 +912,11 @@ class MainActivity : ComponentActivity() {
 							}
 						}
 
-						FeedOverlay(
-							activeTab = activeTab,
-							item = activeItem,
-							chromeVisible = chromeVisible && !showingTweak && !previewOpen,
+						if (!pickingSubjects) {
+							FeedOverlay(
+								activeTab = activeTab,
+								item = activeItem,
+								chromeVisible = chromeVisible && !showingTweak && !previewOpen,
 							peekingOriginal = peekingOriginal,
 							captureMode = captureMode,
 							isRecording = isRecording && !previewOpen,
@@ -979,7 +1029,29 @@ class MainActivity : ComponentActivity() {
 									)
 								}
 							},
-						)
+							)
+						}
+
+						val activeSeg = photoSegmentation
+						if (pickingSubjects && activeSeg != null && activeSeg.subjects.isNotEmpty() && !previewOpen) {
+							SubjectPickerOverlay(
+								segmentation = activeSeg,
+								selectedIds = selectedSubjectIds,
+								maskMode = subjectMaskMode,
+								onToggleSubject = ::toggleSubjectId,
+								onSelectAll = ::selectAllSubjects,
+								onToggleMaskSide = {
+									val next = if (subjectMaskMode == SubjectMaskMode.BACKGROUND) {
+										SubjectMaskMode.SUBJECT
+									} else {
+										SubjectMaskMode.BACKGROUND
+									}
+									subjectMaskMode = next
+									settings.subjectMaskMode = next
+								},
+								onDone = { pickingSubjects = false },
+							)
+						}
 
 						if (showingPhotoSource) {
 							PhotoSourceSheet(
@@ -1055,6 +1127,7 @@ class MainActivity : ComponentActivity() {
 								hasPhoto &&
 								subjectMaskMode != SubjectMaskMode.OFF &&
 								chromeVisible &&
+								!pickingSubjects &&
 								!showingTweak &&
 								!previewOpen &&
 								!isRecording &&
@@ -1068,16 +1141,53 @@ class MainActivity : ComponentActivity() {
 								.safeDrawingPadding()
 								.padding(top = 62.dp),
 						) {
-							SubjectDetectorPill(
-								selected = subjectMaskDetector,
-								accent = if (subjectMaskMode == SubjectMaskMode.BACKGROUND) OpenMoshColors.Live else OpenMoshColors.Mosh,
-								onSelect = { next ->
-									if (next != subjectMaskDetector) {
-										subjectMaskDetector = next
-										settings.subjectMaskDetector = next
+							val subjects = photoSegmentation?.subjects.orEmpty()
+							val showPick = subjectMaskDetector == SubjectMaskDetector.ANY && subjects.isNotEmpty()
+							val maskAccent = if (subjectMaskMode == SubjectMaskMode.BACKGROUND) {
+								OpenMoshColors.Live
+							} else {
+								OpenMoshColors.Mosh
+							}
+							Row(
+								horizontalArrangement = Arrangement.spacedBy(8.dp),
+								verticalAlignment = Alignment.CenterVertically,
+							) {
+								SubjectDetectorPill(
+									selected = subjectMaskDetector,
+									accent = maskAccent,
+									onSelect = { next ->
+										if (next != subjectMaskDetector) {
+											subjectMaskDetector = next
+											settings.subjectMaskDetector = next
+											if (next == SubjectMaskDetector.PERSON) pickingSubjects = false
+										}
+									},
+								)
+								if (showPick) {
+									val subsetActive = selectedSubjectIds.size < subjects.size
+									val label = when {
+										subsetActive -> "Pick (${selectedSubjectIds.size}/${subjects.size})"
+										subjects.size > 1 -> "Pick (${subjects.size})"
+										else -> "Pick"
 									}
-								},
-							)
+									Text(
+										text = label,
+										color = if (subsetActive) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
+										fontSize = 12.sp,
+										fontWeight = FontWeight.SemiBold,
+										modifier = Modifier
+											.clip(RoundedCornerShape(999.dp))
+											.background(if (subsetActive) maskAccent else OpenMoshColors.ScrimGlass)
+											.border(
+												1.dp,
+												if (subsetActive) maskAccent else OpenMoshColors.LineStrong,
+												RoundedCornerShape(999.dp),
+											)
+											.clickable { pickingSubjects = true }
+											.padding(horizontal = 12.dp, vertical = 8.dp),
+									)
+								}
+							}
 						}
 
 						AnimatedVisibility(
@@ -1232,6 +1342,8 @@ class MainActivity : ComponentActivity() {
 		if (persist) feedSettings.cameraEnabled = true
 		segmentedPhotoBitmap = null
 		segmentedPhotoDetector = null
+		photoSegmentation = null
+		selectedSubjectIds = emptySet()
 		subjectSegmenter.resetStream()
 		view.clearSubjectMask()
 		cameraFeed.analysisEnabled = !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
@@ -1250,6 +1362,8 @@ class MainActivity : ComponentActivity() {
 		if (wasCamera) {
 			segmentedPhotoBitmap = null
 			segmentedPhotoDetector = null
+			photoSegmentation = null
+			selectedSubjectIds = emptySet()
 			subjectSegmenter.resetStream()
 			view.clearSubjectMask()
 			if (hasPhoto) photoRevision++
@@ -1360,6 +1474,194 @@ private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, 
 		links = CuratedMosh.roll(pack, random, count)
 	}
 	return links
+}
+
+@Composable
+private fun SubjectPickerOverlay(
+	segmentation: PhotoSegmentation,
+	selectedIds: Set<Int>,
+	maskMode: SubjectMaskMode,
+	onToggleSubject: (Int) -> Unit,
+	onSelectAll: () -> Unit,
+	onToggleMaskSide: () -> Unit,
+	onDone: () -> Unit,
+) {
+	val accent = if (maskMode == SubjectMaskMode.BACKGROUND) OpenMoshColors.Live else OpenMoshColors.Mosh
+	Box(Modifier.fillMaxSize()) {
+		Canvas(
+			modifier = Modifier
+				.fillMaxSize()
+				.pointerInput(segmentation) {
+					detectTapGestures { offset ->
+						val (fitW, fitH) = RenderSizing.fitSize(
+							segmentation.maskWidth,
+							segmentation.maskHeight,
+							size.width,
+							size.height,
+						)
+						if (fitW <= 0 || fitH <= 0) return@detectTapGestures
+						val left = (size.width - fitW) / 2f
+						val top = (size.height - fitH) / 2f
+						val normX = (offset.x - left) / fitW
+						val normY = (offset.y - top) / fitH
+						SubjectMaskProcessor.hitTestSubject(segmentation, normX, normY)?.let(onToggleSubject)
+					}
+				},
+		) {
+			val (fitW, fitH) = RenderSizing.fitSize(
+				segmentation.maskWidth,
+				segmentation.maskHeight,
+				size.width.roundToInt(),
+				size.height.roundToInt(),
+			)
+			if (fitW <= 0 || fitH <= 0) return@Canvas
+			val imgLeft = (size.width - fitW) / 2f
+			val imgTop = (size.height - fitH) / 2f
+			val cornerR = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+			val badgeR = 14.dp.toPx()
+			val glyphHalf = 5.dp.toPx()
+			val glyphStroke = 2.2.dp.toPx()
+
+			for (subject in segmentation.subjects) {
+				val included = subject.id in selectedIds
+				val x = imgLeft + (subject.startX.toFloat() / segmentation.maskWidth) * fitW
+				val y = imgTop + (subject.startY.toFloat() / segmentation.maskHeight) * fitH
+				val w = (subject.width.toFloat() / segmentation.maskWidth) * fitW
+				val h = (subject.height.toFloat() / segmentation.maskHeight) * fitH
+
+				drawRoundRect(
+					color = if (included) accent.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.4f),
+					topLeft = Offset(x, y),
+					size = Size(w, h),
+					cornerRadius = cornerR,
+					style = Stroke(width = if (included) 2.dp.toPx() else 1.4.dp.toPx()),
+				)
+
+				val cx = x + w * 0.5f
+				val cy = y + h * 0.5f
+				drawCircle(
+					color = if (included) accent else OpenMoshColors.Ink.copy(alpha = 0.78f),
+					radius = badgeR,
+					center = Offset(cx, cy),
+				)
+				if (!included) {
+					drawCircle(
+						color = Color.White.copy(alpha = 0.85f),
+						radius = badgeR,
+						center = Offset(cx, cy),
+						style = Stroke(width = 1.5.dp.toPx()),
+					)
+				}
+				val glyphColor = if (included) OpenMoshColors.Ink else Color.White
+				// Horizontal bar (minus when included, plus when excluded)
+				drawLine(
+					color = glyphColor,
+					start = Offset(cx - glyphHalf, cy),
+					end = Offset(cx + glyphHalf, cy),
+					strokeWidth = glyphStroke,
+					cap = StrokeCap.Round,
+				)
+				if (!included) {
+					drawLine(
+						color = glyphColor,
+						start = Offset(cx, cy - glyphHalf),
+						end = Offset(cx, cy + glyphHalf),
+						strokeWidth = glyphStroke,
+						cap = StrokeCap.Round,
+					)
+				}
+			}
+		}
+
+		// Top bar
+		Box(
+			Modifier
+				.fillMaxWidth()
+				.height(112.dp)
+				.align(Alignment.TopCenter)
+				.background(Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent))),
+		)
+		Row(
+			verticalAlignment = Alignment.CenterVertically,
+			modifier = Modifier
+				.fillMaxWidth()
+				.align(Alignment.TopCenter)
+				.safeDrawingPadding()
+				.padding(horizontal = 14.dp, vertical = 10.dp),
+		) {
+			Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
+				if (selectedIds.size < segmentation.subjects.size) {
+					Text(
+						text = "All",
+						color = OpenMoshColors.TextPrimary,
+						fontSize = 13.sp,
+						fontWeight = FontWeight.SemiBold,
+						modifier = Modifier
+							.clip(RoundedCornerShape(999.dp))
+							.background(OpenMoshColors.ScrimGlass)
+							.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+							.clickable(onClick = onSelectAll)
+							.padding(horizontal = 14.dp, vertical = 8.dp),
+					)
+				}
+			}
+			Text(
+				text = "Tap subjects to toggle",
+				color = OpenMoshColors.TextPrimary,
+				fontSize = 14.sp,
+				fontWeight = FontWeight.SemiBold,
+			)
+			Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.weight(1f)) {
+				TopIconButton(
+					icon = MoshIcons.Check,
+					contentDescription = "Done",
+					tint = accent,
+					active = true,
+					onClick = onDone,
+				)
+			}
+		}
+
+		// Bottom status + mask side toggle
+		Box(
+			Modifier
+				.fillMaxWidth()
+				.height(120.dp)
+				.align(Alignment.BottomCenter)
+				.background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xC0000000)))),
+		)
+		Row(
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(10.dp),
+			modifier = Modifier
+				.align(Alignment.BottomCenter)
+				.safeDrawingPadding()
+				.padding(bottom = 24.dp),
+		) {
+			Text(
+				text = "${selectedIds.size} of ${segmentation.subjects.size} selected",
+				color = OpenMoshColors.TextPrimary,
+				fontSize = 13.sp,
+				fontWeight = FontWeight.Medium,
+				modifier = Modifier
+					.clip(RoundedCornerShape(999.dp))
+					.background(OpenMoshColors.ScrimGlass)
+					.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+					.padding(horizontal = 14.dp, vertical = 8.dp),
+			)
+			Text(
+				text = if (maskMode == SubjectMaskMode.BACKGROUND) "Mosh: BG" else "Mosh: Subject",
+				color = OpenMoshColors.Ink,
+				fontSize = 13.sp,
+				fontWeight = FontWeight.SemiBold,
+				modifier = Modifier
+					.clip(RoundedCornerShape(999.dp))
+					.background(accent)
+					.clickable(onClick = onToggleMaskSide)
+					.padding(horizontal = 14.dp, vertical = 8.dp),
+			)
+		}
+	}
 }
 
 @Composable
