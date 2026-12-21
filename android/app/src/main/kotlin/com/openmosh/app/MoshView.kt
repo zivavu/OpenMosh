@@ -89,6 +89,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		FrameStats { refreshNanos }.takeIf { context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 }
 	private val checks = ConcurrentLinkedQueue<Pair<List<ChainLink>, (Boolean) -> Unit>>()
 	private val captures = ConcurrentLinkedQueue<Pair<Int, (Bitmap?) -> Unit>>()
+	private val sourceCaptures = ConcurrentLinkedQueue<(Bitmap?) -> Unit>()
 	private val renderer = Renderer(pack)
 	private val displayManager = context.getSystemService(DisplayManager::class.java)
 	private val displayListener = object : DisplayManager.DisplayListener {
@@ -171,6 +172,12 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	suspend fun capturePage(index: Int): Bitmap? =
 		suspendCancellableCoroutine { done ->
 			captures += index to { bmp -> if (done.isActive) done.resume(bmp) }
+		}
+
+	/** Captures the current unmoshed upright source texture (e.g. live camera) as a [Bitmap]. */
+	suspend fun captureSource(): Bitmap? =
+		suspendCancellableCoroutine { done ->
+			sourceCaptures += { bmp -> if (done.isActive) done.resume(bmp) }
 		}
 
 	/** Begins recording the live moshed output into [outputFile], optionally with AAC audio. */
@@ -293,6 +300,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			if (cameraFrameDirty) {
 				if (cameraActive) updateCameraFrame() else drainStaleCameraFrame()
 			}
+			drainSourceCaptures()
 			val now = System.nanoTime()
 			val frameNanos = if (lastNanos == 0L) 0L else now - lastNanos
 			val dt = if (frameNanos == 0L) 0.0 else (frameNanos / 1e9).coerceAtMost(0.1)
@@ -483,6 +491,21 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				page.prefixRedraw = true
 			}
 			if (!wasReady) post { onCameraReadyChanged?.invoke(true) }
+		}
+
+		private fun drainSourceCaptures() {
+			while (true) {
+				val done = sourceCaptures.poll() ?: return
+				if (source == 0) {
+					done(null)
+					continue
+				}
+				val captured = runCatching {
+					chains.readTextureToBitmap(source, sourceW, sourceH)
+				}.getOrNull()
+				pacer.ignoreNextFrames(2)
+				done(captured)
+			}
 		}
 
 		private fun drainCaptures(

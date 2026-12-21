@@ -2,6 +2,7 @@ package com.openmosh.engine
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -49,6 +50,16 @@ class SubjectMaskTest {
 
 		val resized = SubjectMaskData(1, 2, byteArrayOf(255.toByte(), 0))
 		assertEquals(resized, SubjectMaskProcessor.blend(prev, resized, alpha = 0.5f))
+	}
+
+	@Test
+	fun readsConfidenceFromFloatBuffer() {
+		val floats = FloatBuffer.wrap(floatArrayOf(0.05f, 0.4f, 0.85f, 1.0f))
+		val mask = SubjectMaskProcessor.fromConfidenceFloats(floats, width = 2, height = 2)
+		assertEquals(0, mask.alpha[0].toInt() and 0xff)
+		assertEquals(128, mask.alpha[1].toInt() and 0xff)
+		assertEquals(255, mask.alpha[2].toInt() and 0xff)
+		assertEquals(255, mask.alpha[3].toInt() and 0xff)
 	}
 
 	@Test
