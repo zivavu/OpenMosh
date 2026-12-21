@@ -104,4 +104,64 @@ class TempoEstimatorTest {
 		freeClock.advance(dt = 0.5, values = mapOf("sync" to "beat", "division" to "2", "speed" to 3.0), beat = null)
 		assertEquals(1.5, freeClock.time, 1e-9)
 	}
+
+	@Test
+	fun micScannerDetectsBpmAndPhaseFromShortQuietNoisyClip() {
+		val sampleRate = 48000
+		val cases = listOf(96.0, 128.0, 168.0)
+		val offset = 0.19
+		val startWallNanos = 10_000_000_000L
+
+		for (bpm in cases) {
+			val raw = beatTrack(bpm, sampleRate, seconds = 7, offset = offset)
+			val rng = Random(bpm.toInt())
+			// Simulate quiet room mic with mild ambient noise and DC bias.
+			val pcm = ShortArray(raw.size) { i ->
+				val room = raw[i] * 0.05f + (rng.nextFloat() - 0.5f) * 0.006f + 0.015f
+				(room.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+			}
+			val scanner = MicBpmScanner(
+				inputSampleRate = sampleRate,
+				scanSeconds = MicBpmScanner.DEFAULT_SCAN_SECONDS,
+				captureLatencyNanos = 0L,
+			)
+			val chunk = 256
+			var pos = 0
+			var done = false
+			while (pos + chunk <= pcm.size && !done) {
+				val slice = pcm.copyOfRange(pos, pos + chunk)
+				val chunkEndNanos = startWallNanos + ((pos + chunk) * 1_000_000_000L / sampleRate)
+				done = scanner.pushPcm(slice, slice.size, channels = 1, nowNanos = chunkEndNanos)
+				pos += chunk
+			}
+			assertTrue("scanner should complete within 7s for $bpm BPM", done)
+			assertEquals(1f, scanner.progress, 1e-5f)
+
+			val result = scanner.estimate()
+			assertNotNull("should detect $bpm BPM from quiet noisy mic clip", result)
+			result!!
+			assertTrue("got ${result.bpm}, expected $bpm", abs(result.bpm - bpm) < 0.6)
+
+			val beat = 60.0 / bpm
+			val measuredOffset = ((result.beatOriginNanos - startWallNanos) / 1e9) % beat
+			val normalizedOffset = if (measuredOffset < 0.0) measuredOffset + beat else measuredOffset
+			val gap = abs(normalizedOffset - (offset % beat))
+			assertTrue("phase gap $gap too large for $bpm BPM", min(gap, beat - gap) < 0.04)
+		}
+	}
+
+	@Test
+	fun micScannerRejectsSilenceAndSteadyNoise() {
+		val sampleRate = 48000
+		val silentScanner = MicBpmScanner(sampleRate, scanSeconds = 6.0, captureLatencyNanos = 0L)
+		val zeros = ShortArray(sampleRate * 6)
+		silentScanner.pushPcm(zeros, zeros.size, channels = 1, nowNanos = 6_000_000_000L)
+		assertNull(silentScanner.estimate())
+
+		val rng = Random(7)
+		val noise = ShortArray(sampleRate * 6) { ((rng.nextDouble() - 0.5) * 4000.0).toInt().toShort() }
+		val noiseScanner = MicBpmScanner(sampleRate, scanSeconds = 6.0, captureLatencyNanos = 0L)
+		noiseScanner.pushPcm(noise, noise.size, channels = 1, nowNanos = 6_000_000_000L)
+		assertNull(noiseScanner.estimate())
+	}
 }
