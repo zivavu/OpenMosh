@@ -80,6 +80,7 @@ import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.Preset
 import com.openmosh.engine.StarterPresets
+import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskMode
 import com.openmosh.engine.SubjectMaskProcessor
 import com.openmosh.engine.gl.ChainLink
@@ -106,9 +107,11 @@ class MainActivity : ComponentActivity() {
 	private var hasPhoto by mutableStateOf(false)
 	private var currentPhotoBitmap: Bitmap? = null
 	private var segmentedPhotoBitmap: Bitmap? = null
+	private var segmentedPhotoDetector: SubjectMaskDetector? = null
 	private var photoRevision by mutableIntStateOf(0)
 	private var cameraFrontFacing by mutableStateOf(false)
 	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
+	private var subjectMaskDetector by mutableStateOf(SubjectMaskDetector.ANY)
 	private var isRecording by mutableStateOf(false)
 	private var audioState by mutableStateOf<AudioSourceState>(AudioSourceState.Off)
 	private var toastMessage by mutableStateOf<String?>(null)
@@ -137,6 +140,7 @@ class MainActivity : ComponentActivity() {
 		}
 		val settings = FeedSettings(this).also { feedSettings = it }
 		subjectMaskMode = settings.subjectMaskMode
+		subjectMaskDetector = settings.subjectMaskDetector
 		view.subjectMaskMode = subjectMaskMode
 		val store = PresetStore(this)
 		val hasBackCamera = cameraFeed.hasCamera(frontFacing = false)
@@ -175,6 +179,7 @@ class MainActivity : ComponentActivity() {
 					PhotoLoader.load(contentResolver, uri)?.let { bmp ->
 						currentPhotoBitmap = bmp
 						segmentedPhotoBitmap = null
+						segmentedPhotoDetector = null
 						view.clearSubjectMask()
 						disableCamera()
 						view.setSource(bmp)
@@ -232,6 +237,7 @@ class MainActivity : ComponentActivity() {
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
 			var audioPunch by remember { mutableFloatStateOf(settings.audioPunch) }
 			var photoMaskBusy by remember { mutableStateOf(false) }
+			var maskRetrySeq by remember { mutableIntStateOf(0) }
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var bookmarkBurst by remember { mutableStateOf(false) }
@@ -349,7 +355,7 @@ class MainActivity : ComponentActivity() {
 				view.audioPunch = audioPunch
 			}
 
-			LaunchedEffect(cameraEnabled, takingPhoto, hasPhoto, photoRevision, subjectMaskMode) {
+			LaunchedEffect(cameraEnabled, takingPhoto, hasPhoto, photoRevision, subjectMaskMode, subjectMaskDetector, maskRetrySeq) {
 				view.subjectMaskMode = subjectMaskMode
 				cameraFeed.analysisEnabled = cameraEnabled && !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
 				if (subjectMaskMode == SubjectMaskMode.OFF) {
@@ -362,19 +368,44 @@ class MainActivity : ComponentActivity() {
 					return@LaunchedEffect
 				}
 				val bmp = currentPhotoBitmap ?: return@LaunchedEffect
-				if (!hasPhoto || segmentedPhotoBitmap === bmp) return@LaunchedEffect
+				val detector = subjectMaskDetector
+				if (!hasPhoto || (segmentedPhotoBitmap === bmp && segmentedPhotoDetector == detector)) {
+					return@LaunchedEffect
+				}
 				photoMaskBusy = true
+				var retryDownload = false
 				try {
-					val mask = subjectSegmenter.segmentPhoto(bmp)
-					if (mask != null && currentPhotoBitmap === bmp && !cameraEnabled) {
-						segmentedPhotoBitmap = bmp
-						view.setSubjectMask(mask)
-						if (!SubjectMaskProcessor.hasSubject(mask)) {
-							toastMessage = "No person found in this photo"
+					when (val result = subjectSegmenter.segmentPhoto(bmp, detector)) {
+						is PhotoMaskResult.Ready -> {
+							if (currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector) {
+								segmentedPhotoBitmap = bmp
+								segmentedPhotoDetector = detector
+								view.setSubjectMask(result.mask)
+								if (!SubjectMaskProcessor.hasSubject(result.mask)) {
+									toastMessage = if (detector == SubjectMaskDetector.PERSON) {
+										"No person found in this photo"
+									} else {
+										"No subject found in this photo"
+									}
+								}
+							}
+						}
+						PhotoMaskResult.ModelDownloading -> {
+							toastMessage = "Downloading subject model..."
+							retryDownload = true
+						}
+						PhotoMaskResult.Failed -> {
+							toastMessage = "Could not detect subject"
 						}
 					}
 				} finally {
 					photoMaskBusy = false
+				}
+				if (retryDownload) {
+					delay(3500)
+					if (currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector) {
+						maskRetrySeq++
+					}
 				}
 			}
 
@@ -620,6 +651,7 @@ class MainActivity : ComponentActivity() {
 						cameraWasLiveBeforeTakePhoto = false
 						currentPhotoBitmap = bmp
 						segmentedPhotoBitmap = null
+						segmentedPhotoDetector = null
 						view.clearSubjectMask()
 						disableCamera(persist = true)
 						view.setSource(bmp)
@@ -695,6 +727,7 @@ class MainActivity : ComponentActivity() {
 				hasPhoto = false
 				currentPhotoBitmap = null
 				segmentedPhotoBitmap = null
+				segmentedPhotoDetector = null
 				subjectSegmenter.resetStream()
 				view.clearSubjectMask()
 				view.clearSource()
@@ -1014,8 +1047,40 @@ class MainActivity : ComponentActivity() {
 						}
 
 						val scanningMicBpm = (audioState as? AudioSourceState.Mic)?.scanningBpm == true
+						val statusPillVisible = (loadingAudioKind != null || scanningMicBpm || photoMaskBusy) && !showingAudio && !previewOpen
+
 						AnimatedVisibility(
-							visible = (loadingAudioKind != null || scanningMicBpm || photoMaskBusy) && !showingAudio && !previewOpen,
+							visible = !cameraEnabled &&
+								hasPhoto &&
+								subjectMaskMode != SubjectMaskMode.OFF &&
+								chromeVisible &&
+								!showingTweak &&
+								!previewOpen &&
+								!isRecording &&
+								!peekingOriginal &&
+								toastMessage == null &&
+								!statusPillVisible,
+							enter = fadeIn(),
+							exit = fadeOut(),
+							modifier = Modifier
+								.align(Alignment.TopCenter)
+								.safeDrawingPadding()
+								.padding(top = 62.dp),
+						) {
+							SubjectDetectorPill(
+								selected = subjectMaskDetector,
+								accent = if (subjectMaskMode == SubjectMaskMode.BACKGROUND) OpenMoshColors.Live else OpenMoshColors.Mosh,
+								onSelect = { next ->
+									if (next != subjectMaskDetector) {
+										subjectMaskDetector = next
+										settings.subjectMaskDetector = next
+									}
+								},
+							)
+						}
+
+						AnimatedVisibility(
+							visible = statusPillVisible,
 							enter = fadeIn(),
 							exit = fadeOut(),
 							modifier = Modifier
@@ -1165,6 +1230,7 @@ class MainActivity : ComponentActivity() {
 		cameraEnabled = true
 		if (persist) feedSettings.cameraEnabled = true
 		segmentedPhotoBitmap = null
+		segmentedPhotoDetector = null
 		subjectSegmenter.resetStream()
 		view.clearSubjectMask()
 		cameraFeed.analysisEnabled = !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
@@ -1182,6 +1248,7 @@ class MainActivity : ComponentActivity() {
 		cameraFeed.stop()
 		if (wasCamera) {
 			segmentedPhotoBitmap = null
+			segmentedPhotoDetector = null
 			subjectSegmenter.resetStream()
 			view.clearSubjectMask()
 			if (hasPhoto) photoRevision++
@@ -1292,6 +1359,42 @@ private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, 
 		links = CuratedMosh.roll(pack, random, count)
 	}
 	return links
+}
+
+@Composable
+private fun SubjectDetectorPill(
+	selected: SubjectMaskDetector,
+	accent: Color,
+	onSelect: (SubjectMaskDetector) -> Unit,
+) {
+	Row(
+		horizontalArrangement = Arrangement.spacedBy(2.dp),
+		verticalAlignment = Alignment.CenterVertically,
+		modifier = Modifier
+			.clip(RoundedCornerShape(999.dp))
+			.background(OpenMoshColors.ScrimGlass)
+			.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+			.padding(3.dp),
+	) {
+		val options = listOf(
+			SubjectMaskDetector.ANY to "Any subject",
+			SubjectMaskDetector.PERSON to "Person",
+		)
+		for ((detector, label) in options) {
+			val active = detector == selected
+			Text(
+				text = label,
+				color = if (active) OpenMoshColors.Ink else OpenMoshColors.TextSecondary,
+				fontSize = 12.sp,
+				fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+				modifier = Modifier
+					.clip(RoundedCornerShape(999.dp))
+					.background(if (active) accent else Color.Transparent)
+					.clickable { onSelect(detector) }
+					.padding(horizontal = 12.dp, vertical = 5.dp),
+			)
+		}
+	}
 }
 
 @Composable
