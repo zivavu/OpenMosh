@@ -81,8 +81,8 @@ object StarterPresets {
 			id = "starter-ring-echo",
 			name = "Ring Echo",
 			author = "@kinetik",
-			fx("ring-warp", "rings" to 5.5, "offset" to 0.15, "sync" to "free", "speed" to 0.35, "mode" to "double", "xSmear" to 0.2, "ySmear" to 0.2),
-			fx("rgb-burst", "amplitude" to 4.5, "decay" to 0.4, "sync" to "free", "speed" to 1.1),
+			fx("ring-warp", "rings" to 5.5, "offset" to 0.15, "sync" to "beat", "division" to "0.5", "speed" to 0.35, "mode" to "double", "xSmear" to 0.2, "ySmear" to 0.2),
+			fx("rgb-burst", "amplitude" to 4.5, "decay" to 0.4, "sync" to "beat", "division" to "1", "speed" to 1.1),
 			fx("vignette", "amount" to 0.45, "feather" to 0.9),
 		),
 		preset(

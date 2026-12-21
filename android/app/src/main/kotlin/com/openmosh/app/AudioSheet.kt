@@ -73,6 +73,7 @@ fun AudioSheet(
 	reactiveMode: AudioReactiveMode,
 	reactiveIntensity: Float,
 	audioSmoothing: Float,
+	audioPunch: Float,
 	hasAudioBarsInChain: Boolean,
 	readLevels: () -> AudioLevels,
 	readBeatPhase: () -> Double?,
@@ -90,6 +91,7 @@ fun AudioSheet(
 	onReactiveModeChange: (AudioReactiveMode) -> Unit,
 	onReactiveIntensityChange: (Float) -> Unit,
 	onAudioSmoothingChange: (Float) -> Unit,
+	onAudioPunchChange: (Float) -> Unit,
 	onAddAudioBars: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
@@ -221,6 +223,11 @@ fun AudioSheet(
 			HorizontalDivider(color = OpenMoshColors.Line)
 			Spacer(Modifier.height(14.dp))
 
+			val activeBpm = when (sourceState) {
+				is AudioSourceState.Track -> sourceState.bpm
+				is AudioSourceState.Mic -> sourceState.bpm
+				AudioSourceState.Off -> null
+			}
 			Row(
 				verticalAlignment = Alignment.CenterVertically,
 				horizontalArrangement = Arrangement.SpaceBetween,
@@ -234,9 +241,10 @@ fun AudioSheet(
 				)
 				Text(
 					text = when (reactiveMode) {
-						AudioReactiveMode.AUTO -> "Split by effect"
-						AudioReactiveMode.BASS -> "Kick and bass"
-						AudioReactiveMode.FULL -> "Overall loudness"
+						AudioReactiveMode.AUTO -> "Split by frequency"
+						AudioReactiveMode.BASS -> "Kicks and low end"
+						AudioReactiveMode.BEAT -> if (activeBpm != null) "Pulses on the BPM" else "Pulses on BPM (set BPM)"
+						AudioReactiveMode.FULL -> "Overall volume"
 						AudioReactiveMode.OFF -> "Effects stay steady"
 					},
 					color = OpenMoshColors.TextSecondary,
@@ -247,12 +255,13 @@ fun AudioSheet(
 			Spacer(Modifier.height(10.dp))
 
 			Row(
-				horizontalArrangement = Arrangement.spacedBy(8.dp),
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
 				modifier = Modifier.fillMaxWidth(),
 			) {
 				val options = listOf(
 					AudioReactiveMode.AUTO to "Auto",
 					AudioReactiveMode.BASS to "Bass",
+					AudioReactiveMode.BEAT to "Beat",
 					AudioReactiveMode.FULL to "Full",
 					AudioReactiveMode.OFF to "Off",
 				)
@@ -275,8 +284,9 @@ fun AudioSheet(
 						Text(
 							text = label,
 							color = if (selected) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
-							fontSize = 13.sp,
+							fontSize = 12.sp,
 							fontWeight = FontWeight.SemiBold,
+							maxLines = 1,
 						)
 					}
 				}
@@ -292,8 +302,16 @@ fun AudioSheet(
 				)
 				Spacer(Modifier.height(6.dp))
 				ReactiveSliderRow(
+					label = "Punch",
+					hint = "Low follows loudness, high isolates kicks and hits",
+					value = audioPunch,
+					valueRange = 0f..1f,
+					onValueChange = onAudioPunchChange,
+				)
+				Spacer(Modifier.height(6.dp))
+				ReactiveSliderRow(
 					label = "Smoothing",
-					hint = "Low snaps on hits, high eases in and out",
+					hint = "Low reacts fast, high glides smoothly",
 					value = audioSmoothing,
 					valueRange = 0f..1f,
 					onValueChange = onAudioSmoothingChange,
