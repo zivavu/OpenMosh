@@ -53,6 +53,7 @@ import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -295,29 +296,39 @@ class MainActivity : ComponentActivity() {
 				mutableStateListOf<Preset>().apply { addAll(store.loadSaved()) }
 			}
 			var likedStarterIds by remember { mutableStateOf(store.loadLikedIds()) }
-			val savedRollIds = remember { mutableStateMapOf<String, String>() }
+			// The saved copy of a roll or a tweaked starter, by the item's id.
+			val savedCopyIds = remember { mutableStateMapOf<String, String>() }
 			val tweakedPresetChains = remember { mutableStateMapOf<String, List<ChainLink>>() }
 
-			val allPresets = savedPresets.toList() + StarterPresets.ALL
-			val presetChains = remember(pack, savedPresets.toList()) {
-				allPresets.associate { it.id to it.toChain(pack) }
+			val presetChains by remember(pack) {
+				derivedStateOf { (savedPresets + StarterPresets.ALL).associateWith { it.toChain(pack) } }
 			}
-			val presetItems = remember(presetChains, tweakedPresetChains.toMap()) {
-				allPresets.mapNotNull { preset ->
-					val tweaked = tweakedPresetChains[preset.id]
-					val chain = tweaked ?: presetChains.getValue(preset.id)
-					// One tweaked down to nothing stays, or the feed would move on under the tweak view.
-					if (tweaked == null && chain.isEmpty()) null
-					else FeedItem(
-						id = preset.id,
-						links = chain,
-						title = preset.name,
-						author = preset.author ?: "You",
-						presetId = preset.id,
-					)
+			val presetItems by remember(pack) {
+				derivedStateOf {
+					presetChains.mapNotNull { (preset, stored) ->
+						val tweaked = tweakedPresetChains[preset.id]
+						// One tweaked down to nothing stays, or the feed would move on under the tweak view.
+						if (tweaked == null && stored.isEmpty()) null
+						else FeedItem(
+							id = preset.id,
+							links = tweaked ?: stored,
+							title = preset.name,
+							author = preset.author ?: "You",
+							presetId = preset.id,
+						)
+					}
 				}
 			}
 			val presetsPager = rememberPagerState(pageCount = { presetItems.size.coerceAtLeast(1) })
+
+			/** Changes and stores the saved presets, with the Presets feed staying on its item as others shift. */
+			fun changeSaved(change: MutableList<Preset>.() -> Unit) {
+				val shown = presetItems.getOrNull(presetsPager.currentPage)?.id
+				savedPresets.change()
+				store.saveAll(savedPresets.toList())
+				val at = presetItems.indexOfFirst { it.id == shown }
+				if (at >= 0 && at != presetsPager.currentPage) presetsPager.requestScrollToPage(at)
+			}
 
 			val hasInput = cameraEnabled || hasPhoto
 
@@ -341,7 +352,7 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			LaunchedEffect(view, activeTab, presetItems) {
+			LaunchedEffect(view, activeTab) {
 				snapshotFlow {
 					val live = liveChain.value
 					val items = if (activeTab == FeedTab.RANDOM) randomItems else presetItems
@@ -482,60 +493,46 @@ class MainActivity : ComponentActivity() {
 				FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
 			}
 
+			fun savedCopyOf(item: FeedItem): Preset? =
+				savedCopyIds[item.id]?.let { id -> savedPresets.find { it.id == id } }
+
+			fun isUntouchedStarter(item: FeedItem): Boolean =
+				presetChains.any { (preset, stored) -> preset.id == item.presetId && stored == item.links }
+
 			fun isSaved(item: FeedItem?): Boolean {
 				if (item == null) return false
-				val pid = item.presetId
-				if (pid != null) {
-					return savedPresets.any { it.id == pid } || pid in likedStarterIds
-				}
-				val savedId = savedRollIds[item.id] ?: return false
-				return savedPresets.any { it.id == savedId }
+				return savedPresets.any { it.id == item.presetId } ||
+					savedCopyOf(item) != null ||
+					item.presetId in likedStarterIds && isUntouchedStarter(item)
 			}
 
 			fun saveCustomPreset(name: String, links: List<ChainLink>, sourceItemId: String? = null) {
 				if (links.isEmpty()) return
 				val id = "user-${UUID.randomUUID().toString().take(8)}"
 				val preset = Preset.fromChain(id = id, name = name, links = links, author = null)
-				savedPresets.add(0, preset)
-				store.saveAll(savedPresets.toList())
-				if (sourceItemId != null) savedRollIds[sourceItemId] = id
+				changeSaved { add(0, preset) }
+				if (sourceItemId != null) savedCopyIds[sourceItemId] = id
 				toastMessage = "Saved \"$name\""
 			}
 
 			fun toggleSave(item: FeedItem?, onlyAdd: Boolean = false) {
 				if (item == null || item.links.isEmpty()) return
 				val pid = item.presetId
-				if (pid != null) {
-					val customIdx = savedPresets.indexOfFirst { it.id == pid }
-					if (customIdx >= 0) {
-						if (!onlyAdd) {
-							savedPresets.removeAt(customIdx)
-							store.saveAll(savedPresets.toList())
-							toastMessage = "Removed from saved"
-						}
-						return
-					}
-					if (pid in likedStarterIds) {
-						if (!onlyAdd) {
-							likedStarterIds = likedStarterIds - pid
-							store.saveLikedIds(likedStarterIds)
-							toastMessage = "Removed from saved"
-						}
-					} else {
-						likedStarterIds = likedStarterIds + pid
-						store.saveLikedIds(likedStarterIds)
-						toastMessage = "Saved to library"
+				val stored = savedPresets.find { it.id == pid } ?: savedCopyOf(item)
+				if (stored != null) {
+					if (!onlyAdd) {
+						changeSaved { remove(stored) }
+						savedCopyIds.remove(item.id)
+						toastMessage = "Removed from saved"
 					}
 					return
 				}
-				val existingId = savedRollIds[item.id]
-				if (existingId != null && savedPresets.any { it.id == existingId }) {
-					if (!onlyAdd) {
-						savedPresets.removeAll { it.id == existingId }
-						savedRollIds.remove(item.id)
-						store.saveAll(savedPresets.toList())
-						toastMessage = "Removed from saved"
-					}
+				if (pid != null && isUntouchedStarter(item)) {
+					val liked = pid in likedStarterIds
+					if (liked && onlyAdd) return
+					likedStarterIds = if (liked) likedStarterIds - pid else likedStarterIds + pid
+					store.saveLikedIds(likedStarterIds)
+					toastMessage = if (liked) "Removed from saved" else "Saved to library"
 					return
 				}
 				saveCustomPreset(defaultNameFor(item), item.links, sourceItemId = item.id)
@@ -557,12 +554,17 @@ class MainActivity : ComponentActivity() {
 						val idx = randomPager.currentPage
 						val current = randomItems.getOrNull(idx) ?: return
 						randomItems[idx] = current.copy(links = updated)
-						store(savedRollIds[current.id])
+						store(savedCopyIds[current.id])
 					}
 					FeedTab.PRESETS -> {
 						val current = presetItems.getOrNull(presetsPager.currentPage) ?: return
 						val pid = current.presetId ?: return
-						if (store(pid)) tweakedPresetChains.remove(pid) else tweakedPresetChains[pid] = updated
+						if (store(pid)) {
+							tweakedPresetChains.remove(pid)
+						} else {
+							tweakedPresetChains[pid] = updated
+							store(savedCopyIds[pid])
+						}
 					}
 				}
 			}
@@ -1133,8 +1135,7 @@ class MainActivity : ComponentActivity() {
 									}
 								},
 								onDeleteSaved = { preset ->
-									savedPresets.removeAll { it.id == preset.id }
-									store.saveAll(savedPresets.toList())
+									changeSaved { removeAll { it.id == preset.id } }
 									toastMessage = "Removed \"${preset.name}\""
 								},
 								onUnlikeStarter = { preset ->
