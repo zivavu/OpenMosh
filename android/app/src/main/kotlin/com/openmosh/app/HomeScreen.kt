@@ -34,12 +34,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Entry screen for picking between live camera input and a photo from the gallery. */
+/** Entry screen for picking between live camera, taking a still photo, or picking from the gallery. */
 @Composable
 fun HomeScreen(
 	hasCamera: Boolean,
 	toast: String?,
 	onOpenCamera: () -> Unit,
+	onTakePhoto: () -> Unit,
 	onOpenGallery: () -> Unit,
 ) {
 	Box(
@@ -89,10 +90,18 @@ fun HomeScreen(
 					InputSourceCard(
 						icon = MoshIcons.Camera,
 						accent = OpenMoshColors.Live,
-						title = "Camera",
-						subtitle = "Mosh live video and capture photos or clips",
+						title = "Live camera",
+						subtitle = "Mosh live video and record clips",
 						highlighted = true,
 						onClick = onOpenCamera,
+					)
+					InputSourceCard(
+						icon = MoshIcons.Shutter,
+						accent = OpenMoshColors.TextPrimary,
+						title = "Take a photo",
+						subtitle = "Snap a picture to mosh and mask any subject",
+						highlighted = false,
+						onClick = onTakePhoto,
 					)
 				}
 				InputSourceCard(

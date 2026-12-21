@@ -24,17 +24,24 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,7 +66,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -91,6 +100,9 @@ class MainActivity : ComponentActivity() {
 
 	private var cameraEnabled by mutableStateOf(false)
 	private var cameraReady by mutableStateOf(false)
+	private var takingPhoto by mutableStateOf(false)
+	private var cameraWasLiveBeforeTakePhoto = false
+	private var pendingTakePhotoAfterPermission = false
 	private var hasPhoto by mutableStateOf(false)
 	private var currentPhotoBitmap: Bitmap? = null
 	private var segmentedPhotoBitmap: Bitmap? = null
@@ -182,10 +194,16 @@ class MainActivity : ComponentActivity() {
 			val requestCameraPermission = rememberLauncherForActivityResult(
 				ActivityResultContracts.RequestPermission(),
 			) { granted ->
+				val forTakePhoto = pendingTakePhotoAfterPermission
+				pendingTakePhotoAfterPermission = false
 				if (granted) {
-					enableCamera()
+					if (forTakePhoto) {
+						beginTakingPhoto()
+					} else {
+						enableCamera()
+					}
 				} else {
-					toastMessage = "Camera permission is needed for live input"
+					toastMessage = "Camera permission is needed"
 				}
 			}
 			val requestMicPermission = rememberLauncherForActivityResult(
@@ -208,6 +226,7 @@ class MainActivity : ComponentActivity() {
 			var showingTweak by remember { mutableStateOf(false) }
 			var showingLibrary by remember { mutableStateOf(false) }
 			var showingAudio by remember { mutableStateOf(false) }
+			var showingPhotoSource by remember { mutableStateOf(false) }
 			var audioReactiveMode by remember { mutableStateOf(settings.audioReactiveMode) }
 			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
@@ -310,8 +329,8 @@ class MainActivity : ComponentActivity() {
 					.collect { view.position = it }
 			}
 
-			LaunchedEffect(peekingOriginal) {
-				view.showOriginal = peekingOriginal
+			LaunchedEffect(peekingOriginal, takingPhoto) {
+				view.showOriginal = peekingOriginal || takingPhoto
 			}
 
 			LaunchedEffect(audioReactiveMode) {
@@ -330,15 +349,15 @@ class MainActivity : ComponentActivity() {
 				view.audioPunch = audioPunch
 			}
 
-			LaunchedEffect(cameraEnabled, hasPhoto, photoRevision, subjectMaskMode) {
+			LaunchedEffect(cameraEnabled, takingPhoto, hasPhoto, photoRevision, subjectMaskMode) {
 				view.subjectMaskMode = subjectMaskMode
-				cameraFeed.analysisEnabled = cameraEnabled && subjectMaskMode != SubjectMaskMode.OFF
+				cameraFeed.analysisEnabled = cameraEnabled && !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
 				if (subjectMaskMode == SubjectMaskMode.OFF) {
 					subjectSegmenter.resetStream()
 					photoMaskBusy = false
 					return@LaunchedEffect
 				}
-				if (cameraEnabled) {
+				if (cameraEnabled || takingPhoto) {
 					photoMaskBusy = false
 					return@LaunchedEffect
 				}
@@ -359,9 +378,9 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			LaunchedEffect(capturedMedia != null, hasInput) {
+			LaunchedEffect(capturedMedia != null, hasInput, takingPhoto) {
 				previewSuppressesAudio = capturedMedia != null
-				homeSuppressesAudio = !hasInput
+				homeSuppressesAudio = !hasInput || takingPhoto
 				syncAudioSuppression()
 			}
 
@@ -576,6 +595,42 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			fun requestTakePhoto() {
+				if (!hasAnyCamera) return
+				if (
+					ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) ==
+					PackageManager.PERMISSION_GRANTED
+				) {
+					beginTakingPhoto()
+				} else {
+					pendingTakePhotoAfterPermission = true
+					requestCameraPermission.launch(Manifest.permission.CAMERA)
+				}
+			}
+
+			fun snapPhotoFromViewfinder() {
+				if (captureBusy || !cameraReady) return
+				captureBusy = true
+				shutterFlash = true
+				scope.launch {
+					val bmp = view.captureSource()
+					captureBusy = false
+					if (bmp != null) {
+						takingPhoto = false
+						cameraWasLiveBeforeTakePhoto = false
+						currentPhotoBitmap = bmp
+						segmentedPhotoBitmap = null
+						view.clearSubjectMask()
+						disableCamera(persist = true)
+						view.setSource(bmp)
+						hasPhoto = true
+						photoRevision++
+					} else {
+						toastMessage = "Camera is still starting"
+					}
+				}
+			}
+
 			fun toggleCamera() {
 				if (cameraEnabled) {
 					disableCamera()
@@ -585,6 +640,7 @@ class MainActivity : ComponentActivity() {
 				) {
 					enableCamera()
 				} else {
+					pendingTakePhotoAfterPermission = false
 					requestCameraPermission.launch(Manifest.permission.CAMERA)
 				}
 			}
@@ -628,8 +684,12 @@ class MainActivity : ComponentActivity() {
 			val activeSaved = isSaved(activeItem)
 			val previewOpen = capturedMedia != null
 
+			BackHandler(enabled = takingPhoto) {
+				cancelTakingPhoto()
+			}
+
 			BackHandler(
-				enabled = hasInput && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !choosingCount && !isRecording,
+				enabled = hasInput && !takingPhoto && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingPhotoSource && !choosingCount && !isRecording,
 			) {
 				disableCamera(persist = true)
 				hasPhoto = false
@@ -648,11 +708,22 @@ class MainActivity : ComponentActivity() {
 				) {
 					AndroidView(modifier = Modifier.fillMaxSize(), factory = { view })
 
-					if (!hasInput) {
+					if (takingPhoto) {
+						PhotoCaptureOverlay(
+							cameraReady = cameraReady,
+							canFlipCamera = canFlipCamera,
+							busy = captureBusy,
+							shutterFlash = shutterFlash,
+							onFlipCamera = ::flipCamera,
+							onShutter = ::snapPhotoFromViewfinder,
+							onCancel = ::cancelTakingPhoto,
+						)
+					} else if (!hasInput) {
 						HomeScreen(
 							hasCamera = hasAnyCamera,
 							toast = toastMessage,
 							onOpenCamera = ::toggleCamera,
+							onTakePhoto = ::requestTakePhoto,
 							onOpenGallery = {
 								pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
 							},
@@ -795,9 +866,13 @@ class MainActivity : ComponentActivity() {
 									)
 									TopIconButton(
 										icon = MoshIcons.Photo,
-										contentDescription = "Pick a photo",
+										contentDescription = "Photo source",
 										onClick = {
-											pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+											if (hasAnyCamera) {
+												showingPhotoSource = true
+											} else {
+												pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+											}
 										},
 									)
 								}
@@ -871,6 +946,20 @@ class MainActivity : ComponentActivity() {
 								}
 							},
 						)
+
+						if (showingPhotoSource) {
+							PhotoSourceSheet(
+								onTakePhoto = {
+									showingPhotoSource = false
+									requestTakePhoto()
+								},
+								onPickGallery = {
+									showingPhotoSource = false
+									pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+								},
+								onDismiss = { showingPhotoSource = false },
+							)
+						}
 
 						if (choosingCount) {
 							CountSheet(
@@ -1047,14 +1136,38 @@ class MainActivity : ComponentActivity() {
 		}
 	}
 
-	private fun enableCamera() {
+	private fun beginTakingPhoto() {
+		cameraWasLiveBeforeTakePhoto = cameraEnabled && !takingPhoto
+		takingPhoto = true
+		if (!cameraEnabled) {
+			enableCamera(persist = false)
+		} else {
+			cameraFeed.analysisEnabled = false
+		}
+		syncAudioSuppression()
+	}
+
+	private fun cancelTakingPhoto() {
+		if (!takingPhoto) return
+		val restoreLive = cameraWasLiveBeforeTakePhoto
+		takingPhoto = false
+		cameraWasLiveBeforeTakePhoto = false
+		if (!restoreLive) {
+			disableCamera(persist = false)
+		} else {
+			cameraFeed.analysisEnabled = subjectMaskMode != SubjectMaskMode.OFF
+		}
+		syncAudioSuppression()
+	}
+
+	private fun enableCamera(persist: Boolean = true) {
 		cameraReady = false
 		cameraEnabled = true
-		feedSettings.cameraEnabled = true
+		if (persist) feedSettings.cameraEnabled = true
 		segmentedPhotoBitmap = null
 		subjectSegmenter.resetStream()
 		view.clearSubjectMask()
-		cameraFeed.analysisEnabled = subjectMaskMode != SubjectMaskMode.OFF
+		cameraFeed.analysisEnabled = !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
 		view.setCameraActive(true)
 		val st = view.cameraSurfaceTexture
 		if (st != null && resumed) startCameraOn(st)
@@ -1086,7 +1199,7 @@ class MainActivity : ComponentActivity() {
 	}
 
 	private fun startCameraOn(surfaceTexture: SurfaceTexture) {
-		cameraFeed.analysisEnabled = subjectMaskMode != SubjectMaskMode.OFF
+		cameraFeed.analysisEnabled = !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
 		cameraFeed.start(
 			surfaceTexture = surfaceTexture,
 			frontFacing = cameraFrontFacing,
@@ -1179,6 +1292,224 @@ private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, 
 		links = CuratedMosh.roll(pack, random, count)
 	}
 	return links
+}
+
+@Composable
+private fun PhotoCaptureOverlay(
+	cameraReady: Boolean,
+	canFlipCamera: Boolean,
+	busy: Boolean,
+	shutterFlash: Boolean,
+	onFlipCamera: () -> Unit,
+	onShutter: () -> Unit,
+	onCancel: () -> Unit,
+) {
+	Box(Modifier.fillMaxSize()) {
+		Box(
+			Modifier
+				.fillMaxWidth()
+				.height(120.dp)
+				.align(Alignment.TopCenter)
+				.background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent))),
+		)
+		Box(
+			Modifier
+				.fillMaxWidth()
+				.height(180.dp)
+				.align(Alignment.BottomCenter)
+				.background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
+		)
+
+		Row(
+			verticalAlignment = Alignment.CenterVertically,
+			modifier = Modifier
+				.fillMaxWidth()
+				.align(Alignment.TopCenter)
+				.safeDrawingPadding()
+				.padding(horizontal = 14.dp, vertical = 10.dp),
+		) {
+			Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
+				TopIconButton(
+					icon = MoshIcons.Close,
+					contentDescription = "Cancel",
+					onClick = onCancel,
+				)
+			}
+			Text(
+				text = "Take a photo",
+				color = OpenMoshColors.TextPrimary,
+				fontSize = 16.sp,
+				fontWeight = FontWeight.SemiBold,
+			)
+			Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.weight(1f)) {
+				if (canFlipCamera) {
+					TopIconButton(
+						icon = MoshIcons.FlipCamera,
+						contentDescription = "Flip camera",
+						onClick = onFlipCamera,
+					)
+				}
+			}
+		}
+
+		AnimatedVisibility(
+			visible = !cameraReady,
+			enter = fadeIn(),
+			exit = fadeOut(),
+			modifier = Modifier.align(Alignment.Center),
+		) {
+			Row(
+				verticalAlignment = Alignment.CenterVertically,
+				horizontalArrangement = Arrangement.spacedBy(10.dp),
+				modifier = Modifier
+					.clip(RoundedCornerShape(999.dp))
+					.background(OpenMoshColors.ScrimGlass)
+					.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
+					.padding(horizontal = 16.dp, vertical = 10.dp),
+			) {
+				CircularProgressIndicator(
+					color = OpenMoshColors.Live,
+					strokeWidth = 2.dp,
+					modifier = Modifier.size(16.dp),
+				)
+				Text(
+					text = "Starting camera...",
+					color = OpenMoshColors.TextPrimary,
+					fontSize = 13.sp,
+					fontWeight = FontWeight.Medium,
+				)
+			}
+		}
+
+		Box(
+			contentAlignment = Alignment.Center,
+			modifier = Modifier
+				.align(Alignment.BottomCenter)
+				.safeDrawingPadding()
+				.padding(bottom = 28.dp)
+				.size(68.dp)
+				.clip(CircleShape)
+				.border(3.dp, Color.White.copy(alpha = if (cameraReady) 0.9f else 0.4f), CircleShape)
+				.clickable(
+					enabled = cameraReady && !busy,
+					interactionSource = remember { MutableInteractionSource() },
+					indication = null,
+					onClick = onShutter,
+				),
+		) {
+			Box(
+				Modifier
+					.size(52.dp)
+					.clip(CircleShape)
+					.background(Color.White.copy(alpha = if (cameraReady) 1f else 0.45f)),
+			)
+		}
+
+		AnimatedVisibility(
+			visible = shutterFlash,
+			enter = fadeIn(),
+			exit = fadeOut(),
+			modifier = Modifier.fillMaxSize(),
+		) {
+			Box(
+				Modifier
+					.fillMaxSize()
+					.background(Color.White.copy(alpha = 0.65f)),
+			)
+		}
+	}
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhotoSourceSheet(
+	onTakePhoto: () -> Unit,
+	onPickGallery: () -> Unit,
+	onDismiss: () -> Unit,
+) {
+	ModalBottomSheet(
+		onDismissRequest = onDismiss,
+		containerColor = OpenMoshColors.Surface,
+	) {
+		Column(
+			verticalArrangement = Arrangement.spacedBy(10.dp),
+			modifier = Modifier
+				.fillMaxWidth()
+				.padding(horizontal = 16.dp)
+				.padding(bottom = 28.dp),
+		) {
+			Text(
+				text = "Photo source",
+				color = OpenMoshColors.TextPrimary,
+				fontSize = 18.sp,
+				fontWeight = FontWeight.SemiBold,
+			)
+			Spacer(Modifier.height(2.dp))
+			PhotoSourceRow(
+				icon = MoshIcons.Shutter,
+				accent = OpenMoshColors.Live,
+				title = "Take a photo",
+				subtitle = "Snap a picture with your camera",
+				onClick = onTakePhoto,
+			)
+			PhotoSourceRow(
+				icon = MoshIcons.Photo,
+				accent = OpenMoshColors.Mosh,
+				title = "Choose from gallery",
+				subtitle = "Pick a photo from your device",
+				onClick = onPickGallery,
+			)
+		}
+	}
+}
+
+@Composable
+private fun PhotoSourceRow(
+	icon: ImageVector,
+	accent: Color,
+	title: String,
+	subtitle: String,
+	onClick: () -> Unit,
+) {
+	Row(
+		verticalAlignment = Alignment.CenterVertically,
+		modifier = Modifier
+			.fillMaxWidth()
+			.clip(RoundedCornerShape(14.dp))
+			.background(OpenMoshColors.Raised)
+			.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(14.dp))
+			.clickable(onClick = onClick)
+			.padding(horizontal = 14.dp, vertical = 14.dp),
+	) {
+		Box(
+			contentAlignment = Alignment.Center,
+			modifier = Modifier
+				.size(40.dp)
+				.clip(CircleShape)
+				.background(accent.copy(alpha = 0.16f)),
+		) {
+			Icon(
+				imageVector = icon,
+				contentDescription = null,
+				tint = accent,
+				modifier = Modifier.size(20.dp),
+			)
+		}
+		Spacer(Modifier.width(12.dp))
+		Column(Modifier.weight(1f)) {
+			Text(
+				text = title,
+				color = OpenMoshColors.TextPrimary,
+				fontSize = 15.sp,
+				fontWeight = FontWeight.Medium,
+			)
+			Text(
+				text = subtitle,
+				color = OpenMoshColors.TextSecondary,
+				fontSize = 12.sp,
+			)
+		}
+	}
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
