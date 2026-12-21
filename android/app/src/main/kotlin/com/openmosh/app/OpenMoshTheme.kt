@@ -12,6 +12,10 @@ object OpenMoshColors {
 	val Raised = Color(0xFF17171D)
 	val Sunken = Color(0xFF08080A)
 
+	/** A control on a [Surface], and the part of a slider that is on. */
+	val Control = Color(0xFF1B1B22)
+	val ControlFill = Color(0xFF363642)
+
 	val Line = Color(0x14FFFFFF)
 	val LineStrong = Color(0x2EFFFFFF)
 
