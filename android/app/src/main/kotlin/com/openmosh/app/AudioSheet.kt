@@ -87,6 +87,8 @@ fun AudioSheet(
 	onLoopRangeChange: (startSec: Double, endSec: Double, seekToStart: Boolean) -> Unit,
 	onTapTempo: () -> Unit,
 	onScaleBpm: (Double) -> Unit,
+	onStartMicBpmScan: () -> Unit,
+	onCancelMicBpmScan: () -> Unit,
 	onStopAudio: () -> Unit,
 	onReactiveModeChange: (AudioReactiveMode) -> Unit,
 	onReactiveIntensityChange: (Float) -> Unit,
@@ -185,6 +187,8 @@ fun AudioSheet(
 					onLoopRangeChange = onLoopRangeChange,
 					onTapTempo = onTapTempo,
 					onScaleBpm = onScaleBpm,
+					onStartMicBpmScan = onStartMicBpmScan,
+					onCancelMicBpmScan = onCancelMicBpmScan,
 				)
 				Spacer(Modifier.height(12.dp))
 			}
@@ -409,13 +413,19 @@ private fun ActiveAudioCard(
 	onLoopRangeChange: (startSec: Double, endSec: Double, seekToStart: Boolean) -> Unit,
 	onTapTempo: () -> Unit,
 	onScaleBpm: (Double) -> Unit,
+	onStartMicBpmScan: () -> Unit,
+	onCancelMicBpmScan: () -> Unit,
 ) {
 	val bpm = when (sourceState) {
 		is AudioSourceState.Track -> sourceState.bpm
 		is AudioSourceState.Mic -> sourceState.bpm
 		AudioSourceState.Off -> null
 	}
-	val detectingBpm = sourceState is AudioSourceState.Track && sourceState.detectingBpm
+	val detectingBpm = when (sourceState) {
+		is AudioSourceState.Track -> sourceState.detectingBpm
+		is AudioSourceState.Mic -> sourceState.scanningBpm
+		AudioSourceState.Off -> false
+	}
 	Column(
 		modifier = Modifier
 			.fillMaxWidth()
@@ -527,20 +537,65 @@ private fun ActiveAudioCard(
 			)
 			Text(
 				text = when {
+					sourceState is AudioSourceState.Mic && sourceState.scanningBpm -> "Listening for beat..."
 					detectingBpm -> "Measuring BPM..."
 					bpm != null -> "${formatBpm(bpm)} BPM"
+					sourceState is AudioSourceState.Mic && sourceState.scanFailed -> "No steady beat found"
+					sourceState is AudioSourceState.Mic -> "No BPM set"
 					else -> "Tap to set BPM"
 				},
-				color = if (bpm != null) OpenMoshColors.TextPrimary else OpenMoshColors.TextSecondary,
+				color = if (bpm != null || detectingBpm) OpenMoshColors.TextPrimary else OpenMoshColors.TextSecondary,
 				fontSize = 13.sp,
 				fontWeight = FontWeight.Medium,
 				modifier = Modifier.weight(1f),
 			)
-			if (bpm != null) {
+			if (bpm != null && !detectingBpm) {
 				TempoChip("÷2", onClick = { onScaleBpm(0.5) })
 				TempoChip("×2", onClick = { onScaleBpm(2.0) })
 			}
-			TempoChip("Tap", highlighted = bpm == null && !detectingBpm, onClick = onTapTempo)
+			if (sourceState is AudioSourceState.Track) {
+				TempoChip("Tap", highlighted = bpm == null && !detectingBpm, onClick = onTapTempo)
+			}
+		}
+
+		if (sourceState is AudioSourceState.Mic) {
+			if (sourceState.scanningBpm) {
+				Spacer(Modifier.height(8.dp))
+				LinearProgressIndicator(
+					progress = { sourceState.scanProgress },
+					color = OpenMoshColors.Live,
+					trackColor = OpenMoshColors.Sunken,
+					modifier = Modifier
+						.fillMaxWidth()
+						.height(3.dp)
+						.clip(RoundedCornerShape(999.dp)),
+				)
+			} else if (sourceState.scanFailed && bpm != null) {
+				Spacer(Modifier.height(4.dp))
+				Text(
+					text = "No steady beat found, kept previous BPM",
+					color = OpenMoshColors.TextMuted,
+					fontSize = 11.sp,
+				)
+			}
+			Spacer(Modifier.height(10.dp))
+			Row(
+				horizontalArrangement = Arrangement.spacedBy(8.dp),
+				modifier = Modifier.fillMaxWidth(),
+			) {
+				TempoActionButton(
+					label = if (sourceState.scanningBpm) "Cancel" else "Detect BPM",
+					highlighted = !sourceState.scanningBpm && bpm == null,
+					onClick = if (sourceState.scanningBpm) onCancelMicBpmScan else onStartMicBpmScan,
+					modifier = Modifier.weight(1f),
+				)
+				TempoActionButton(
+					label = "Tap tempo",
+					highlighted = false,
+					onClick = onTapTempo,
+					modifier = Modifier.weight(1f),
+				)
+			}
 		}
 	}
 }
@@ -840,6 +895,36 @@ private fun formatTrackTime(seconds: Double): String {
 	val mins = total / 60
 	val secs = total % 60
 	return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+@Composable
+private fun TempoActionButton(
+	label: String,
+	highlighted: Boolean,
+	onClick: () -> Unit,
+	modifier: Modifier = Modifier,
+) {
+	Box(
+		contentAlignment = Alignment.Center,
+		modifier = modifier
+			.height(34.dp)
+			.clip(RoundedCornerShape(999.dp))
+			.background(if (highlighted) OpenMoshColors.Live else OpenMoshColors.Surface)
+			.border(
+				1.dp,
+				if (highlighted) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+				RoundedCornerShape(999.dp),
+			)
+			.clickable(onClick = onClick),
+	) {
+		Text(
+			text = label,
+			color = if (highlighted) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
+			fontSize = 12.sp,
+			fontWeight = FontWeight.SemiBold,
+			maxLines = 1,
+		)
+	}
 }
 
 @Composable

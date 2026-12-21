@@ -17,6 +17,7 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.openmosh.engine.AudioAnalyzer
 import com.openmosh.engine.BeatState
+import com.openmosh.engine.MicBpmScanner
 import com.openmosh.engine.SongProfile
 import com.openmosh.engine.SongProfileBuilder
 import com.openmosh.engine.TapTempo
@@ -37,7 +38,12 @@ import kotlinx.coroutines.withContext
 
 sealed interface AudioSourceState {
 	data object Off : AudioSourceState
-	data class Mic(val bpm: Double? = null) : AudioSourceState
+	data class Mic(
+		val bpm: Double? = null,
+		val scanningBpm: Boolean = false,
+		val scanProgress: Float = 0f,
+		val scanFailed: Boolean = false,
+	) : AudioSourceState
 	data class Track(
 		val title: String,
 		val fromVideo: Boolean,
@@ -78,6 +84,7 @@ class AudioSourceController(private val context: Context) {
 	private val workerRunning = AtomicBoolean(false)
 	private val trackPaused = AtomicBoolean(false)
 	private val pendingSeekSec = AtomicReference<Double?>(null)
+	private val activeMicScan = AtomicReference<ActiveMicScan?>(null)
 	private val bpmGeneration = AtomicInteger(0)
 	private val stateLock = Any()
 	private val tapLock = Any()
@@ -184,14 +191,15 @@ class AudioSourceController(private val context: Context) {
 					}
 				}
 				is AudioSourceState.Mic -> {
+					activeMicScan.set(null)
+					bpmGeneration.incrementAndGet()
 					micBeatOriginNanos = nowNanos
 					val bpm = measured ?: micBpm
 					if (bpm != null) {
 						micBpm = bpm
-						synchronized(stateLock) {
-							val live = state as? AudioSourceState.Mic ?: return@synchronized
-							updateState(live.copy(bpm = bpm))
-						}
+						updateMicState { it.copy(bpm = bpm, scanningBpm = false, scanProgress = 0f, scanFailed = false) }
+					} else {
+						updateMicState { it.copy(scanningBpm = false, scanProgress = 0f, scanFailed = false) }
 					}
 				}
 				AudioSourceState.Off -> Unit
@@ -217,10 +225,7 @@ class AudioSourceController(private val context: Context) {
 					val bpm = micBpm ?: return
 					val next = TapTempo.scaledBpm(bpm, factor)
 					micBpm = next
-					synchronized(stateLock) {
-						val live = state as? AudioSourceState.Mic ?: return@synchronized
-						updateState(live.copy(bpm = next))
-					}
+					updateMicState { it.copy(bpm = next, scanFailed = false) }
 				}
 				AudioSourceState.Off -> Unit
 			}
@@ -288,7 +293,56 @@ class AudioSourceController(private val context: Context) {
 	fun setSuppressed(value: Boolean) {
 		if (suppressed == value) return
 		suppressed = value
-		if (value) analyzer.reset()
+		if (value) {
+			if (activeMicScan.get() != null) cancelMicBpmScan()
+			analyzer.reset()
+		}
+	}
+
+	/**
+	 * Captures a short window of live microphone audio once and estimates the song's BPM
+	 * and beat phase. Invokes [onResult] with the detected BPM, or null if no beat was found.
+	 */
+	fun startMicBpmScan(onResult: ((Double?) -> Unit)? = null) {
+		if (suppressed || state !is AudioSourceState.Mic) return
+		val gen = bpmGeneration.incrementAndGet()
+		val scan = ActiveMicScan(gen, MicBpmScanner(micSampleRate), onResult)
+		activeMicScan.set(scan)
+		updateMicState { it.copy(scanningBpm = true, scanProgress = 0f, scanFailed = false) }
+	}
+
+	/** Cancels any in-flight microphone BPM scan without changing the current BPM. */
+	fun cancelMicBpmScan() {
+		activeMicScan.set(null)
+		bpmGeneration.incrementAndGet()
+		updateMicState {
+			if (it.scanningBpm || it.scanProgress != 0f || it.scanFailed) {
+				it.copy(scanningBpm = false, scanProgress = 0f, scanFailed = false)
+			} else {
+				it
+			}
+		}
+	}
+
+	private fun finishMicBpmScan(scan: ActiveMicScan) {
+		updateMicState { if (it.scanningBpm) it.copy(scanProgress = 1f) else it }
+		Thread({
+			val result = runCatching { scan.scanner.estimate() }.getOrNull()
+			val delivered: Double?
+			synchronized(tapLock) {
+				if (bpmGeneration.get() != scan.gen || state !is AudioSourceState.Mic) return@Thread
+				if (result != null) {
+					micBpm = result.bpm
+					micBeatOriginNanos = result.beatOriginNanos
+					updateMicState { it.copy(bpm = result.bpm, scanningBpm = false, scanProgress = 0f, scanFailed = false) }
+					delivered = result.bpm
+				} else {
+					updateMicState { it.copy(scanningBpm = false, scanProgress = 0f, scanFailed = true) }
+					delivered = null
+				}
+			}
+			scan.onResult?.invoke(delivered)
+		}, "OpenMosh-MicBpm").start()
 	}
 
 	/** Starts live microphone capture (caller must hold RECORD_AUDIO permission). */
@@ -310,6 +364,7 @@ class AudioSourceController(private val context: Context) {
 			?: createMicRecord(MediaRecorder.AudioSource.MIC, sr, bufferBytes)
 			?: return false
 		micSampleRate = sr
+		activeMicScan.set(null)
 		bpmGeneration.incrementAndGet()
 		resetTapState()
 		trackBpm = null
@@ -323,6 +378,7 @@ class AudioSourceController(private val context: Context) {
 			quietly { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
 			val buf = ShortArray(MIC_CHUNK_FRAMES)
 			var recording = false
+			var lastScanProgressNanos = 0L
 			try {
 				while (workerRunning.get()) {
 					if (suppressed) {
@@ -339,8 +395,22 @@ class AudioSourceController(private val context: Context) {
 					}
 					val read = record.read(buf, 0, buf.size, AudioRecord.READ_BLOCKING)
 					if (read > 0) {
+						val nowNanos = System.nanoTime()
 						analyzer.pushPcm(buf, read, sr, channels = 1)
 						pcmSink?.invoke(buf, read, 1)
+						val scan = activeMicScan.get()
+						if (scan != null) {
+							val complete = scan.scanner.pushPcm(buf, read, channels = 1, nowNanos = nowNanos)
+							if (complete) {
+								if (activeMicScan.compareAndSet(scan, null)) {
+									finishMicBpmScan(scan)
+								}
+							} else if (nowNanos - lastScanProgressNanos >= SCAN_PROGRESS_INTERVAL_NS) {
+								lastScanProgressNanos = nowNanos
+								val p = scan.scanner.progress
+								updateMicState { if (it.scanningBpm) it.copy(scanProgress = p) else it }
+							}
+						}
 					} else if (read < 0) {
 						Thread.sleep(10)
 					}
@@ -424,6 +494,7 @@ class AudioSourceController(private val context: Context) {
 		trackBpm = null
 		trackBeatOffsetSec = 0.0
 		bpmOverriddenByUser = false
+		activeMicScan.set(null)
 		val gen = bpmGeneration.incrementAndGet()
 
 		val trackState = AudioSourceState.Track(
@@ -673,6 +744,7 @@ class AudioSourceController(private val context: Context) {
 	}
 
 	fun stop() {
+		activeMicScan.set(null)
 		bpmGeneration.incrementAndGet()
 		stopWorker()
 		activeTrackFile?.delete()
@@ -703,6 +775,13 @@ class AudioSourceController(private val context: Context) {
 		if (t != null && t !== Thread.currentThread()) {
 			t.interrupt()
 			quietly { t.join(500) }
+		}
+	}
+
+	private fun updateMicState(transform: (AudioSourceState.Mic) -> AudioSourceState.Mic) {
+		synchronized(stateLock) {
+			val cur = state as? AudioSourceState.Mic ?: return
+			updateState(transform(cur))
 		}
 	}
 
@@ -1094,6 +1173,12 @@ class AudioSourceController(private val context: Context) {
 		}
 	}
 
+	private class ActiveMicScan(
+		val gen: Int,
+		val scanner: MicBpmScanner,
+		val onResult: ((Double?) -> Unit)?,
+	)
+
 	private companion object {
 		const val TAG = "AudioSourceController"
 		const val DEFAULT_MIC_SAMPLE_RATE = 48000
@@ -1104,5 +1189,6 @@ class AudioSourceController(private val context: Context) {
 		const val TEMPO_TARGET_RATE = 22050
 		const val TEMPO_MAX_SECONDS = 45
 		const val TAP_RESET_MS = 2000.0
+		const val SCAN_PROGRESS_INTERVAL_NS = 75_000_000L
 	}
 }
