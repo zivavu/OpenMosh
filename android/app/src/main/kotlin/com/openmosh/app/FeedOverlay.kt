@@ -4,6 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -160,6 +162,7 @@ fun FeedOverlay(
 							verticalArrangement = Arrangement.spacedBy(6.dp),
 						) {
 							item.links.forEachIndexed { idx, link ->
+								if (link.hidden) return@forEachIndexed
 								val clickable = onEffectChipClick != null
 								Text(
 									text = link.effect.name,
@@ -193,7 +196,11 @@ fun FeedOverlay(
 						modifier = Modifier
 							.align(Alignment.BottomEnd)
 							.safeDrawingPadding()
-							.padding(end = 14.dp, bottom = 104.dp),
+							.padding(end = 14.dp, bottom = 104.dp)
+							.animateEnterExit(
+								enter = slideInHorizontally { it * 2 },
+								exit = slideOutHorizontally { it * 2 },
+							),
 					) {
 						railContent()
 					}

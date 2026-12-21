@@ -239,8 +239,11 @@ class MainActivity : ComponentActivity() {
 			var captureMode by remember { mutableStateOf(CaptureMode.PHOTO) }
 			var count by remember { mutableStateOf(settings.count) }
 			var choosingCount by remember { mutableStateOf(false) }
-			var tweakingAt by remember { mutableStateOf<Int?>(null) }
-			var showingTweak by remember { mutableStateOf(false) }
+			var tweak by remember { mutableStateOf<TweakState?>(null) }
+			val showingTweak = tweak != null
+			// The tweaked item's id and chain. Only the renderer reads it, so a slider's ticks
+			// don't recompose the screen.
+			val liveChain = remember { mutableStateOf<Pair<String, List<ChainLink>>?>(null) }
 			var showingLibrary by remember { mutableStateOf(false) }
 			var showingAudio by remember { mutableStateOf(false) }
 			var showingPhotoSource by remember { mutableStateOf(false) }
@@ -296,10 +299,15 @@ class MainActivity : ComponentActivity() {
 			val tweakedPresetChains = remember { mutableStateMapOf<String, List<ChainLink>>() }
 
 			val allPresets = savedPresets.toList() + StarterPresets.ALL
-			val presetItems = remember(pack, savedPresets.toList(), tweakedPresetChains.toMap()) {
+			val presetChains = remember(pack, savedPresets.toList()) {
+				allPresets.associate { it.id to it.toChain(pack) }
+			}
+			val presetItems = remember(presetChains, tweakedPresetChains.toMap()) {
 				allPresets.mapNotNull { preset ->
-					val chain = tweakedPresetChains[preset.id] ?: preset.toChain(pack)
-					if (chain.isEmpty()) null
+					val tweaked = tweakedPresetChains[preset.id]
+					val chain = tweaked ?: presetChains.getValue(preset.id)
+					// One tweaked down to nothing stays, or the feed would move on under the tweak view.
+					if (tweaked == null && chain.isEmpty()) null
 					else FeedItem(
 						id = preset.id,
 						links = chain,
@@ -335,10 +343,9 @@ class MainActivity : ComponentActivity() {
 
 			LaunchedEffect(view, activeTab, presetItems) {
 				snapshotFlow {
-					when (activeTab) {
-						FeedTab.RANDOM -> randomItems.map { it.links }
-						FeedTab.PRESETS -> presetItems.map { it.links }
-					}
+					val live = liveChain.value
+					val items = if (activeTab == FeedTab.RANDOM) randomItems else presetItems
+					items.map { if (it.id == live?.first) live.second else it.links }
 				}.collect { view.pages = it }
 			}
 
@@ -534,25 +541,37 @@ class MainActivity : ComponentActivity() {
 				saveCustomPreset(defaultNameFor(item), item.links, sourceItemId = item.id)
 			}
 
+			/** Puts [updated] on the active page, and in storage where that is a saved preset. */
 			fun updateActiveChain(updated: List<ChainLink>) {
+				fun store(presetId: String?): Boolean {
+					if (updated.isEmpty()) return false
+					val index = savedPresets.indexOfFirst { it.id == presetId }
+					if (index < 0) return false
+					val old = savedPresets[index]
+					savedPresets[index] = Preset.fromChain(old.id, old.name, updated, old.author)
+					store.saveAll(savedPresets.toList())
+					return true
+				}
 				when (activeTab) {
 					FeedTab.RANDOM -> {
 						val idx = randomPager.currentPage
 						val current = randomItems.getOrNull(idx) ?: return
 						randomItems[idx] = current.copy(links = updated)
+						store(savedRollIds[current.id])
 					}
 					FeedTab.PRESETS -> {
 						val current = presetItems.getOrNull(presetsPager.currentPage) ?: return
 						val pid = current.presetId ?: return
-						val customIdx = savedPresets.indexOfFirst { it.id == pid }
-						if (customIdx >= 0 && updated.isNotEmpty()) {
-							val old = savedPresets[customIdx]
-							savedPresets[customIdx] = Preset.fromChain(old.id, old.name, updated, old.author)
-							store.saveAll(savedPresets.toList())
-						} else {
-							tweakedPresetChains[pid] = updated
-						}
+						if (store(pid)) tweakedPresetChains.remove(pid) else tweakedPresetChains[pid] = updated
 					}
+				}
+			}
+
+			fun startTweaking(at: Int? = null) {
+				val item = activeItem ?: return
+				tweak = TweakState(item.links, at) { links, settled ->
+					liveChain.value = item.id to links
+					if (settled) updateActiveChain(links)
 				}
 			}
 
@@ -717,7 +736,8 @@ class MainActivity : ComponentActivity() {
 				val current = activeItem ?: return
 				if (current.links.any { it.effect.isAudioBars }) return
 				val effect = pack.effect("audio-bars") ?: return
-				updateActiveChain(current.links + ChainLink(effect, effect.defaults()))
+				val link = ChainLink(effect, effect.defaults())
+				tweak?.append(link) ?: updateActiveChain(current.links + link)
 				showingAudio = false
 				toastMessage = "Added Audio Bars"
 			}
@@ -759,6 +779,18 @@ class MainActivity : ComponentActivity() {
 			val savedBadgeCount = savedPresets.size + StarterPresets.ALL.count { it.id in likedStarterIds }
 			val activeSaved = isSaved(activeItem)
 			val previewOpen = capturedMedia != null
+			val maskButton = when (subjectMaskMode) {
+				SubjectMaskMode.OFF -> ToggleLook(MoshIcons.PersonMask, "Mask", "Mask: off")
+				SubjectMaskMode.BACKGROUND ->
+					ToggleLook(MoshIcons.PersonMask, "BG", "Mask: background only", OpenMoshColors.Live)
+				SubjectMaskMode.SUBJECT ->
+					ToggleLook(MoshIcons.PersonMask, "Subject", "Mask: subject only", OpenMoshColors.Mosh)
+			}
+			val audioButton = when (audioState) {
+				is AudioSourceState.Mic -> ToggleLook(MoshIcons.Mic, "Mic", "Audio: microphone", OpenMoshColors.Live)
+				is AudioSourceState.Track -> ToggleLook(MoshIcons.Music, "Sound", "Audio: sound file", OpenMoshColors.Live)
+				AudioSourceState.Off -> ToggleLook(MoshIcons.AudioBars, "Audio", "Audio: off")
+			}
 
 			BackHandler(enabled = takingPhoto) {
 				cancelTakingPhoto()
@@ -928,8 +960,7 @@ class MainActivity : ComponentActivity() {
 							onSelectCaptureMode = { captureMode = it },
 							onShutterClick = ::handleShutterClick,
 							onEffectChipClick = { idx ->
-								tweakingAt = idx
-								showingTweak = true
+								startTweaking(at = idx)
 							},
 							topLeftAction = {
 								TopIconButton(
@@ -970,38 +1001,17 @@ class MainActivity : ComponentActivity() {
 									)
 								}
 								RailAction(
-									icon = MoshIcons.PersonMask,
-									label = when (subjectMaskMode) {
-										SubjectMaskMode.OFF -> "Mask"
-										SubjectMaskMode.BACKGROUND -> "BG"
-										SubjectMaskMode.SUBJECT -> "Subject"
-									},
-									tint = when (subjectMaskMode) {
-										SubjectMaskMode.OFF -> OpenMoshColors.TextPrimary
-										SubjectMaskMode.BACKGROUND -> OpenMoshColors.Live
-										SubjectMaskMode.SUBJECT -> OpenMoshColors.Mosh
-									},
-									activeBorder = when (subjectMaskMode) {
-										SubjectMaskMode.OFF -> OpenMoshColors.LineStrong
-										SubjectMaskMode.BACKGROUND -> OpenMoshColors.Live
-										SubjectMaskMode.SUBJECT -> OpenMoshColors.Mosh
-									},
+									icon = maskButton.icon,
+									label = maskButton.label,
+									tint = maskButton.tint,
+									activeBorder = maskButton.border,
 									onClick = ::cycleSubjectMask,
 								)
-								val audioActive = audioState != AudioSourceState.Off
 								RailAction(
-									icon = when (audioState) {
-										is AudioSourceState.Mic -> MoshIcons.Mic
-										is AudioSourceState.Track -> MoshIcons.Music
-										AudioSourceState.Off -> MoshIcons.AudioBars
-									},
-									label = when (audioState) {
-										is AudioSourceState.Mic -> "Mic"
-										is AudioSourceState.Track -> "Sound"
-										AudioSourceState.Off -> "Audio"
-									},
-									tint = if (audioActive) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-									activeBorder = if (audioActive) OpenMoshColors.Live else OpenMoshColors.LineStrong,
+									icon = audioButton.icon,
+									label = audioButton.label,
+									tint = audioButton.tint,
+									activeBorder = audioButton.border,
 									onClick = { showingAudio = true },
 								)
 								RailAction(
@@ -1015,10 +1025,7 @@ class MainActivity : ComponentActivity() {
 								RailAction(
 									icon = MoshIcons.Sliders,
 									label = "Tweak",
-									onClick = {
-										tweakingAt = null
-										showingTweak = true
-									},
+									onClick = { startTweaking() },
 									enabled = activeItem != null,
 								)
 								if (activeTab == FeedTab.RANDOM) {
@@ -1078,16 +1085,36 @@ class MainActivity : ComponentActivity() {
 							)
 						}
 
-						if (showingTweak && activeItem != null && !previewOpen) {
-							TweakDeck(
+						val tweaking = tweak
+						if (tweaking != null && activeItem != null && !previewOpen) {
+							val savesItself = savedPresets.any { it.id == activeItem.presetId }
+							TweakView(
 								pack = pack,
-								links = activeItem.links,
-								initialSelectedIndex = tweakingAt,
-								onChangeLinks = ::updateActiveChain,
-								onPeekOriginalChange = { peekingOriginal = it },
-								onDismiss = {
+								state = tweaking,
+								renderPreview = view::previewEffect,
+								save = if (savesItself) null else SaveAction(activeSaved) { toggleSave(activeItem) },
+								tools = listOf(
+									TweakTool(
+										icon = maskButton.icon,
+										description = maskButton.description,
+										label = maskButton.label.takeIf { maskButton.on },
+										tint = maskButton.tint,
+										onClick = ::cycleSubjectMask,
+									),
+									TweakTool(
+										icon = audioButton.icon,
+										description = audioButton.description,
+										label = audioButton.label.takeIf { audioButton.on },
+										tint = audioButton.tint,
+										onClick = { showingAudio = true },
+									),
+								),
+								peeking = peekingOriginal,
+								onPeek = { peekingOriginal = it },
+								onDone = {
 									peekingOriginal = false
-									showingTweak = false
+									tweak = null
+									liveChain.value = null
 								},
 							)
 						}
@@ -1467,6 +1494,18 @@ private fun formatBpmToast(bpm: Double): String {
 }
 
 /** A roll, rolled again while it comes out dead. The last try stands either way. */
+/** How a mask or audio button looks in its current mode; [accent] is null while it is off. */
+private class ToggleLook(
+	val icon: ImageVector,
+	val label: String,
+	val description: String,
+	private val accent: Color? = null,
+) {
+	val on: Boolean get() = accent != null
+	val tint: Color get() = accent ?: OpenMoshColors.TextPrimary
+	val border: Color get() = accent ?: OpenMoshColors.LineStrong
+}
+
 private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, count: IntRange): List<ChainLink> {
 	var links = CuratedMosh.roll(pack, random, count)
 	repeat(DEAD_ROLL_RETRIES) {
