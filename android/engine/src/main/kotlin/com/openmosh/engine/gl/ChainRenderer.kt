@@ -13,6 +13,8 @@ import com.openmosh.engine.EffectClock
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.SpectrumBars
+import com.openmosh.engine.SubjectMaskData
+import com.openmosh.engine.SubjectMaskMode
 import com.openmosh.engine.UniformValue
 import com.openmosh.engine.Uniforms
 import java.nio.ByteBuffer
@@ -53,6 +55,14 @@ private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
 	}
 }
 
+private class MaskCompositeProgram(val handle: Int) {
+	val uOriginal = GLES30.glGetUniformLocation(handle, "u_original")
+	val uMoshed = GLES30.glGetUniformLocation(handle, "u_moshed")
+	val uMask = GLES30.glGetUniformLocation(handle, "u_mask")
+	val uFlipY = GLES30.glGetUniformLocation(handle, "u_flipY")
+	val uInvert = GLES30.glGetUniformLocation(handle, "u_invert")
+}
+
 /**
  * Runs chains of single-pass effects over a source texture, ping-ponging through two
  * framebuffers at the target [Frame]'s size; [present] scales a frame onto the screen.
@@ -70,6 +80,7 @@ class ChainRenderer(private val pack: EffectPack) {
 	private var poolH = 0
 	private var quad = 0
 	private var copy: CompiledProgram? = null
+	private var maskComposite: MaskCompositeProgram? = null
 	private var fbos = IntArray(0)
 	private var targets = IntArray(0)
 	private var targetW = 0
@@ -85,6 +96,10 @@ class ChainRenderer(private val pack: EffectPack) {
 	private var spectrumTex = 0
 	private var spectrumW = 0
 	private val spectrumBuf: ByteBuffer = ByteBuffer.allocateDirect(MAX_SPECTRUM_BARS * 2)
+	private var maskTex = 0
+	private var maskW = 0
+	private var maskH = 0
+	private var maskBuf: ByteBuffer? = null
 
 	fun onSurfaceCreated() {
 		programs.clear()
@@ -106,6 +121,9 @@ class ChainRenderer(private val pack: EffectPack) {
 		sampleH = 0
 		spectrumTex = 0
 		spectrumW = 0
+		maskTex = 0
+		maskW = 0
+		maskH = 0
 		GLES30.glDisable(GLES30.GL_DEPTH_TEST)
 		GLES30.glDisable(GLES30.GL_STENCIL_TEST)
 		GLES30.glDisable(GLES30.GL_CULL_FACE)
@@ -113,6 +131,69 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glDisable(GLES30.GL_DITHER)
 		quad = Gl.quad()
 		copy = CompiledProgram(Gl.program(pack.vertex, COPY_FRAGMENT), emptyList())
+		maskComposite = MaskCompositeProgram(Gl.program(pack.vertex, MASK_COMPOSITE_FRAGMENT))
+	}
+
+	/** Uploads a single-channel R8 subject mask for blending clean and moshed pixels. */
+	fun uploadMask(data: SubjectMaskData) {
+		val needed = data.alpha.size
+		val buf = maskBuf?.takeIf { it.capacity() >= needed }
+			?: ByteBuffer.allocateDirect(needed).also { maskBuf = it }
+		buf.clear()
+		buf.put(data.alpha)
+		buf.flip()
+		if (maskTex == 0) {
+			GLES30.glGenTextures(1, tmpId, 0)
+			maskTex = tmpId[0]
+			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+			GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+			maskW = 0
+			maskH = 0
+		} else {
+			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex)
+		}
+		GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+		if (maskW != data.width || maskH != data.height) {
+			GLES30.glTexImage2D(
+				GLES30.GL_TEXTURE_2D,
+				0,
+				GLES30.GL_R8,
+				data.width,
+				data.height,
+				0,
+				GLES30.GL_RED,
+				GLES30.GL_UNSIGNED_BYTE,
+				buf,
+			)
+			maskW = data.width
+			maskH = data.height
+		} else {
+			GLES30.glTexSubImage2D(
+				GLES30.GL_TEXTURE_2D,
+				0,
+				0,
+				0,
+				data.width,
+				data.height,
+				GLES30.GL_RED,
+				GLES30.GL_UNSIGNED_BYTE,
+				buf,
+			)
+		}
+	}
+
+	/** Releases the uploaded subject mask texture, if any. */
+	fun clearMask() {
+		if (maskTex != 0) {
+			tmpId[0] = maskTex
+			GLES30.glDeleteTextures(1, tmpId, 0)
+			maskTex = 0
+			maskW = 0
+			maskH = 0
+		}
 	}
 
 	/** Whether the effect's program is already compiled (or known broken). */
@@ -181,26 +262,33 @@ class ChainRenderer(private val pack: EffectPack) {
 		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
 		reactiveIntensity: Float = 0.8f,
 		beat: BeatState? = null,
+		originalSource: Int = source,
+		maskMode: SubjectMaskMode = SubjectMaskMode.OFF,
 	) {
-		if (
-			runRange(
-				chain,
-				fromIndex,
-				toIndex,
-				source,
-				sourceW,
-				sourceH,
-				dt,
-				into.width,
-				into.height,
-				into.fbo,
-				useSamplePing = false,
-				audio = audio,
-				reactiveMode = reactiveMode,
-				reactiveIntensity = reactiveIntensity,
-				beat = beat,
-			)
-		) {
+		val applyMask = maskMode != SubjectMaskMode.OFF && maskTex != 0 && maskComposite != null
+		val result = runRange(
+			chain,
+			fromIndex,
+			toIndex,
+			source,
+			sourceW,
+			sourceH,
+			dt,
+			into.width,
+			into.height,
+			if (applyMask) 0 else into.fbo,
+			useSamplePing = false,
+			outputToPing = applyMask,
+			audio = audio,
+			reactiveMode = reactiveMode,
+			reactiveIntensity = reactiveIntensity,
+			beat = beat,
+		)
+		if (result != 0) {
+			if (applyMask) {
+				bindOffscreen(into.fbo, into.width, into.height)
+				compositeMask(originalSource, result, invert = maskMode == SubjectMaskMode.BACKGROUND)
+			}
 			return
 		}
 		bindOffscreen(into.fbo, into.width, into.height)
@@ -241,6 +329,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
 		reactiveIntensity: Float = 0.8f,
 		beat: BeatState? = null,
+		maskMode: SubjectMaskMode = SubjectMaskMode.OFF,
 	): Bitmap {
 		val target = frame(outW, outH)
 		try {
@@ -255,6 +344,8 @@ class ChainRenderer(private val pack: EffectPack) {
 				reactiveMode = reactiveMode,
 				reactiveIntensity = reactiveIntensity,
 				beat = beat,
+				originalSource = source,
+				maskMode = maskMode,
 			)
 			val buf = ByteBuffer.allocateDirect(outW * outH * 4)
 			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fbo)
@@ -267,6 +358,27 @@ class ChainRenderer(private val pack: EffectPack) {
 		} finally {
 			release(target)
 		}
+	}
+
+	private fun compositeMask(originalTex: Int, moshedTex: Int, invert: Boolean) {
+		val prog = maskComposite ?: return
+		GLES30.glBindVertexArray(quad)
+		GLES30.glUseProgram(prog.handle)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, originalTex)
+		Gl.clampAndFilter(linear = true)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, moshedTex)
+		Gl.clampAndFilter(linear = false)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, maskTex)
+		GLES30.glUniform1i(prog.uOriginal, 0)
+		GLES30.glUniform1i(prog.uMoshed, 1)
+		GLES30.glUniform1i(prog.uMask, 2)
+		GLES30.glUniform1f(prog.uFlipY, 1f)
+		GLES30.glUniform1f(prog.uInvert, if (invert) 1f else 0f)
+		GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 6)
+		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 	}
 
 	private fun blit(texture: Int, flipY: Float, linear: Boolean) {
@@ -298,7 +410,20 @@ class ChainRenderer(private val pack: EffectPack) {
 		val w = maxOf(1, (sourceW * k).roundToInt())
 		val h = maxOf(1, (sourceH * k).roundToInt())
 		ensureSampleTarget(w, h)
-		val drew = runRange(chain, 0, chain.links.size, source, sourceW, sourceH, dt, w, h, sampleFbo, useSamplePing = true)
+		val drew = runRange(
+			chain,
+			0,
+			chain.links.size,
+			source,
+			sourceW,
+			sourceH,
+			dt,
+			w,
+			h,
+			sampleFbo,
+			useSamplePing = true,
+			outputToPing = false,
+		) != 0
 		if (!drew) return false
 		sampleFence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
 		return sampleFence != 0L
@@ -324,7 +449,11 @@ class ChainRenderer(private val pack: EffectPack) {
 		return Sample(rgba, sampleW, sampleH)
 	}
 
-	/** Every pass in [fromIndex]..<[toIndex] runs at [passW]x[passH], landing in [intoFbo]. */
+	/**
+	 * Every pass in [fromIndex]..<[toIndex] runs at [passW]x[passH]. When [outputToPing] is true,
+	 * the last pass writes to an unused ping target and returns its texture ID; otherwise it writes
+	 * to [intoFbo] and returns 1 (or 0 if no pass ran).
+	 */
 	private fun runRange(
 		chain: RunningChain,
 		fromIndex: Int,
@@ -337,22 +466,25 @@ class ChainRenderer(private val pack: EffectPack) {
 		passH: Int,
 		intoFbo: Int,
 		useSamplePing: Boolean,
+		outputToPing: Boolean = false,
 		audio: AudioSnapshot? = null,
 		reactiveMode: AudioReactiveMode = AudioReactiveMode.OFF,
 		reactiveIntensity: Float = 0.8f,
 		beat: BeatState? = null,
-	): Boolean {
+	): Int {
 		var lastRunnable = -1
 		for (i in fromIndex until toIndex) {
 			if (warm(chain.links[i].effect)) lastRunnable = i
 		}
-		if (lastRunnable < 0) return false
+		if (lastRunnable < 0) return 0
 		val (frameW, frameH) = Uniforms.effectFrame(pack, sourceW, sourceH)
-		var pingNeeded = false
-		for (i in fromIndex until lastRunnable) {
-			if (chain.links[i].effect.id !in broken) {
-				pingNeeded = true
-				break
+		var pingNeeded = outputToPing
+		if (!pingNeeded) {
+			for (i in fromIndex until lastRunnable) {
+				if (chain.links[i].effect.id !in broken) {
+					pingNeeded = true
+					break
+				}
 			}
 		}
 		val pingFbos: IntArray
@@ -368,6 +500,7 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glBindVertexArray(quad)
 		var input = source
 		var ping = 0
+		var finalTex = 1
 		val modulate = audio != null && audio.active &&
 			reactiveMode != AudioReactiveMode.OFF && reactiveIntensity > 0.001f
 		for (i in fromIndex..lastRunnable) {
@@ -388,7 +521,7 @@ class ChainRenderer(private val pack: EffectPack) {
 			val clock = chain.clocks[i]
 			clock.advance(dt, effectiveValues, beat)
 			val last = i == lastRunnable
-			if (last) {
+			if (last && !outputToPing) {
 				bindOffscreen(intoFbo, passW, passH)
 			} else {
 				bindOffscreen(pingFbos[ping], passW, passH)
@@ -415,12 +548,14 @@ class ChainRenderer(private val pack: EffectPack) {
 				chain.uniforms[i]
 			}
 			draw(prog, link, clock, uniforms, input, boundSpectrum, frameW, frameH)
-			if (!last) {
+			if (last) {
+				if (outputToPing) finalTex = pingTargets[ping]
+			} else {
 				input = pingTargets[ping]
 				ping = ping xor 1
 			}
 		}
-		return true
+		return finalTex
 	}
 
 	private fun uploadSpectrum(rgBytes: ByteArray, barCount: Int): Int {
@@ -569,5 +704,22 @@ in vec2 v_uv;
 out vec4 outColor;
 void main() {
   outColor = texture(u_texture, v_uv);
+}
+"""
+
+private const val MASK_COMPOSITE_FRAGMENT = """#version 300 es
+precision highp float;
+uniform sampler2D u_original;
+uniform sampler2D u_moshed;
+uniform sampler2D u_mask;
+uniform float u_invert;
+in vec2 v_uv;
+out vec4 outColor;
+void main() {
+  vec4 orig = texture(u_original, v_uv);
+  vec4 mosh = texture(u_moshed, v_uv);
+  float m = texture(u_mask, v_uv).r;
+  float k = mix(m, 1.0 - m, u_invert);
+  outColor = mix(orig, mosh, k);
 }
 """

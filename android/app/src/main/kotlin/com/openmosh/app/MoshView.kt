@@ -20,6 +20,8 @@ import com.openmosh.engine.EffectPack
 import com.openmosh.engine.FrameCheck
 import com.openmosh.engine.FramePacer
 import com.openmosh.engine.RenderSizing
+import com.openmosh.engine.SubjectMaskData
+import com.openmosh.engine.SubjectMaskMode
 import com.openmosh.engine.VideoSizing
 import com.openmosh.engine.gl.AudioRecordConfig
 import com.openmosh.engine.gl.ChainLink
@@ -30,6 +32,7 @@ import com.openmosh.engine.gl.RunningChain
 import com.openmosh.engine.gl.VideoRecorder
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGL10
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
@@ -69,8 +72,16 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	var audioPunch: Float = AudioAnalyzer.DEFAULT_PUNCH.toFloat()
 
 	@Volatile
+	var subjectMaskMode: SubjectMaskMode = SubjectMaskMode.OFF
+
+	@Volatile
 	var latestAudioLevels: AudioLevels = AudioLevels.SILENT
 		private set
+
+	private val pendingMask = AtomicReference<SubjectMaskData?>(null)
+
+	@Volatile
+	private var pendingMaskClear = false
 
 	@Volatile
 	private var refreshNanos = 16_666_667L
@@ -123,6 +134,18 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	fun setSource(bitmap: Bitmap) = queueEvent { renderer.setSource(bitmap) }
 
 	fun clearSource() = queueEvent { renderer.clearSource() }
+
+	/** Queues a subject alpha mask for GPU upload on the next frame (superseding any earlier pending mask). */
+	fun setSubjectMask(mask: SubjectMaskData) {
+		pendingMaskClear = false
+		pendingMask.set(mask)
+	}
+
+	/** Clears the active subject mask texture on the next frame. */
+	fun clearSubjectMask() {
+		pendingMask.set(null)
+		pendingMaskClear = true
+	}
 
 	fun setCameraActive(active: Boolean) = queueEvent { renderer.setCameraActive(active) }
 
@@ -208,6 +231,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		private var surfaceTexture: SurfaceTexture? = null
 		private var currentAudio: AudioSnapshot = AudioSnapshot.INACTIVE
 		private var lastAudioDriving = false
+		private var lastMaskMode: SubjectMaskMode = SubjectMaskMode.OFF
+		private var lastUploadedMask: SubjectMaskData? = null
 
 		@Volatile
 		private var cameraFrameDirty = false
@@ -218,6 +243,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				recorder.stop()
 			}
 			chains.onSurfaceCreated()
+			lastUploadedMask?.let { chains.uploadMask(it) }
 			val oesTex = oes.onSurfaceCreated()
 			// A new context lost every texture and sync, so re-queue any check in flight.
 			pendingCheck?.let { checks.add(it); pendingCheck = null }
@@ -299,8 +325,29 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				}
 			}
 
+			val maskMode = subjectMaskMode
+			var maskChanged = false
+			if (pendingMaskClear) {
+				pendingMaskClear = false
+				lastUploadedMask = null
+				chains.clearMask()
+				maskChanged = true
+			}
+			pendingMask.getAndSet(null)?.let { mask ->
+				lastUploadedMask = mask
+				chains.uploadMask(mask)
+				maskChanged = true
+			}
+			if (maskMode != lastMaskMode) {
+				lastMaskMode = maskMode
+				maskChanged = true
+			}
+			if (maskChanged) {
+				for (page in shown.values) page.redraw = true
+			}
+
 			val pages = pages
-			drainCaptures(pages, audioSnap, mode, intensity, beat)
+			drainCaptures(pages, audioSnap, mode, intensity, beat, maskMode)
 			if (source == 0) {
 				val queued = checks.peek()?.first?.firstOrNull { !chains.isWarmed(it.effect) }?.effect
 				if (queued != null) {
@@ -337,10 +384,10 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				skippedTopForBg = false
 				// Pause animated chains whenever off-center; only render a missing or stale frame.
 				if (topPage != null && (topPage.frame == null || topPage.redraw)) {
-					renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
+					renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat, maskMode)
 				}
 				if (nextPage != null && (nextPage.frame == null || nextPage.redraw)) {
-					renderPage(nextPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
+					renderPage(nextPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat, maskMode)
 				}
 			} else if (topPage != null) {
 				topPage.behind += dt
@@ -350,19 +397,19 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				// Donate at most every other settled frame to pre-warm or pre-render ahead so
 				// we never run two chains in one 90 Hz budget.
 				val canDonate = !topMustDraw && (!topDynamic || !skippedTopForBg)
-				if (canDonate && prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving, beat)) {
+				if (canDonate && prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving, beat, maskMode)) {
 					didBackgroundWork = true
 					skippedTopForBg = topDynamic
 				} else {
 					skippedTopForBg = false
 					if (topMustDraw || topDynamic) {
-						renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
+						renderPage(topPage, workW, workH, audioSnap, mode, intensity, audioDriving, beat, maskMode)
 						if (topDynamic) renderedAnimated = true
 					}
 				}
 			} else {
 				skippedTopForBg = false
-				didBackgroundWork = prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving, beat)
+				didBackgroundWork = prepareAhead(pages, top, workW, workH, audioSnap, mode, intensity, audioDriving, beat, maskMode)
 			}
 			if (didBackgroundWork) {
 				pacer.ignoreNextFrames(2)
@@ -444,6 +491,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			reactiveMode: AudioReactiveMode,
 			reactiveIntensity: Float,
 			beat: BeatState?,
+			maskMode: SubjectMaskMode,
 		) {
 			while (true) {
 				val (index, done) = captures.poll() ?: return
@@ -470,6 +518,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 						reactiveMode = reactiveMode,
 						reactiveIntensity = reactiveIntensity,
 						beat = beat,
+						maskMode = maskMode,
 					)
 				}.getOrNull()
 				pacer.ignoreNextFrames(3)
@@ -499,6 +548,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			reactiveIntensity: Float,
 			audioDriving: Boolean,
 			beat: BeatState?,
+			maskMode: SubjectMaskMode,
 		): Boolean {
 			for (index in top + 1..top + 2) {
 				val links = pages.getOrNull(index) ?: continue
@@ -523,7 +573,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				}
 				val ready = ahead.frame?.let { it.width == workW && it.height == workH } == true && !ahead.redraw
 				if (!ready) {
-					renderPage(ahead, workW, workH, audioSnap, reactiveMode, reactiveIntensity, audioDriving, beat)
+					renderPage(ahead, workW, workH, audioSnap, reactiveMode, reactiveIntensity, audioDriving, beat, maskMode)
 					return true
 				}
 			}
@@ -551,6 +601,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			reactiveIntensity: Float,
 			audioDriving: Boolean,
 			beat: BeatState?,
+			maskMode: SubjectMaskMode,
 		) {
 			val chain = page.chain
 			val firstDyn = dynamicStart(chain, audioDriving)
@@ -572,6 +623,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					reactiveMode = reactiveMode,
 					reactiveIntensity = reactiveIntensity,
 					beat = beat,
+					originalSource = source,
+					maskMode = maskMode,
 				)
 			} else {
 				val prefixValid = page.prefix?.let { it.width == workW && it.height == workH } == true &&
@@ -599,6 +652,8 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 					reactiveMode = reactiveMode,
 					reactiveIntensity = reactiveIntensity,
 					beat = beat,
+					originalSource = source,
+					maskMode = maskMode,
 				)
 			}
 			page.behind = 0.0

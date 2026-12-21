@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import com.openmosh.engine.AudioAnalyzer
 import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.CuratedMosh
+import com.openmosh.engine.SubjectMaskMode
 
 /** The feed's choices that outlast the app. */
 class FeedSettings(context: Context) {
@@ -45,6 +46,13 @@ class FeedSettings(context: Context) {
 		get() = prefs.getFloat(AUDIO_PUNCH, AudioAnalyzer.DEFAULT_PUNCH.toFloat()).coerceIn(0f, 1f)
 		set(value) = prefs.edit { putFloat(AUDIO_PUNCH, value.coerceIn(0f, 1f)) }
 
+	var subjectMaskMode: SubjectMaskMode
+		get() {
+			val saved = prefs.getString(SUBJECT_MASK_MODE, null)
+			return SubjectMaskMode.entries.find { it.name == saved } ?: SubjectMaskMode.OFF
+		}
+		set(value) = prefs.edit { putString(SUBJECT_MASK_MODE, value.name) }
+
 	private companion object {
 		const val MIN = "minEffects"
 		const val MAX = "maxEffects"
@@ -54,6 +62,7 @@ class FeedSettings(context: Context) {
 		const val AUDIO_REACTIVE_INTENSITY = "audioReactiveIntensity"
 		const val AUDIO_SMOOTHING = "audioSmoothing"
 		const val AUDIO_PUNCH = "audioPunch"
+		const val SUBJECT_MASK_MODE = "subjectMaskMode"
 		const val DEFAULT_REACTIVE_INTENSITY = 0.8f
 	}
 }
