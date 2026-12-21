@@ -190,9 +190,10 @@ class MainActivity : ComponentActivity() {
 			var showingTweak by remember { mutableStateOf(false) }
 			var showingLibrary by remember { mutableStateOf(false) }
 			var showingAudio by remember { mutableStateOf(false) }
-			var audioReactiveMode by remember { mutableStateOf(AudioReactiveMode.AUTO) }
-			var audioReactiveIntensity by remember { mutableFloatStateOf(0.8f) }
+			var audioReactiveMode by remember { mutableStateOf(settings.audioReactiveMode) }
+			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
+			var audioPunch by remember { mutableFloatStateOf(settings.audioPunch) }
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var bookmarkBurst by remember { mutableStateOf(false) }
@@ -304,6 +305,10 @@ class MainActivity : ComponentActivity() {
 
 			LaunchedEffect(audioSmoothing) {
 				view.audioSmoothing = audioSmoothing
+			}
+
+			LaunchedEffect(audioPunch) {
+				view.audioPunch = audioPunch
 			}
 
 			LaunchedEffect(capturedMedia != null) {
@@ -875,6 +880,7 @@ class MainActivity : ComponentActivity() {
 								reactiveMode = audioReactiveMode,
 								reactiveIntensity = audioReactiveIntensity,
 								audioSmoothing = audioSmoothing,
+								audioPunch = audioPunch,
 								hasAudioBarsInChain = activeItem?.links?.any { it.effect.isAudioBars } == true,
 								readLevels = { view.latestAudioLevels },
 								readBeatPhase = { audioController.currentBeatState()?.beatPhase },
@@ -897,12 +903,24 @@ class MainActivity : ComponentActivity() {
 								onTapTempo = { audioController.tapTempo() },
 								onScaleBpm = { audioController.scaleBpm(it) },
 								onStopAudio = { audioController.stop() },
-								onReactiveModeChange = { audioReactiveMode = it },
-								onReactiveIntensityChange = { audioReactiveIntensity = it },
+								onReactiveModeChange = {
+									audioReactiveMode = it
+									settings.audioReactiveMode = it
+								},
+								onReactiveIntensityChange = {
+									val rounded = (it * 100f).roundToInt() / 100f
+									audioReactiveIntensity = rounded
+									settings.audioReactiveIntensity = rounded
+								},
 								onAudioSmoothingChange = {
 									val rounded = (it * 100f).roundToInt() / 100f
 									audioSmoothing = rounded
 									settings.audioSmoothing = rounded
+								},
+								onAudioPunchChange = {
+									val rounded = (it * 100f).roundToInt() / 100f
+									audioPunch = rounded
+									settings.audioPunch = rounded
 								},
 								onAddAudioBars = ::addAudioBarsToActive,
 								onDismiss = { showingAudio = false },

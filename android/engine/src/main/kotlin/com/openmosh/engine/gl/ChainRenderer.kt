@@ -35,7 +35,7 @@ class RunningChain(val links: List<ChainLink>) {
 		if (link.effect.isSupported) Uniforms.resolve(link.effect, link.values) else emptyList()
 	}
 	val firstAnimated: Int = links.indexOfFirst { it.effect.animated }
-	val firstAudioReactive: Int = links.indexOfFirst { it.effect.isAudioBars || it.effect.curation?.amount != null }
+	val firstAudioReactive: Int = links.indexOfFirst { it.effect.isAudioBars || AudioReactivity.isReactive(it.effect) }
 	val isAnimated: Boolean get() = firstAnimated >= 0
 	val hasAudioBars: Boolean = links.any { it.effect.isAudioBars }
 }
@@ -373,8 +373,20 @@ class ChainRenderer(private val pack: EffectPack) {
 		for (i in fromIndex..lastRunnable) {
 			val link = chain.links[i]
 			val prog = programs[link.effect.id] ?: continue
+			val effectiveValues = if (modulate && AudioReactivity.isReactive(link.effect)) {
+				AudioReactivity.modulateValues(
+					link.effect,
+					link.values,
+					audio.levels,
+					reactiveMode,
+					reactiveIntensity,
+					beat = beat,
+				)
+			} else {
+				link.values
+			}
 			val clock = chain.clocks[i]
-			clock.advance(dt, link.values, beat)
+			clock.advance(dt, effectiveValues, beat)
 			val last = i == lastRunnable
 			if (last) {
 				bindOffscreen(intoFbo, passW, passH)
@@ -397,15 +409,8 @@ class ChainRenderer(private val pack: EffectPack) {
 					boundSpectrum = uploadSpectrum(bytes, barCount)
 				}
 			}
-			val uniforms = if (modulate && !link.effect.isAudioBars && link.effect.curation?.amount != null) {
-				val modulated = AudioReactivity.modulateValues(
-					link.effect,
-					link.values,
-					audio.levels,
-					reactiveMode,
-					reactiveIntensity,
-				)
-				Uniforms.resolve(link.effect, modulated)
+			val uniforms = if (effectiveValues !== link.values) {
+				Uniforms.resolve(link.effect, effectiveValues)
 			} else {
 				chain.uniforms[i]
 			}

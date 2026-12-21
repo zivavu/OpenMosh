@@ -139,6 +139,89 @@ class AudioAnalyzerTest {
 	}
 
 	@Test
+	fun audioReactivityCoversFallbackTargetsSpeedAndBeatMode() {
+		val pack = EffectPack.parse(java.io.File("src/main/assets/effects.json").readText())
+
+		// Fallback targets work for effects without a curated amount param.
+		val halftone = pack.effect("halftone")!!
+		assertTrue(AudioReactivity.isReactive(halftone))
+		val htBase = halftone.defaults()
+		val htLow = AudioReactivity.modulateValues(halftone, htBase, AudioLevels.SILENT, AudioReactiveMode.BASS, 0.8f)["scale"] as Double
+		val htHigh = AudioReactivity.modulateValues(halftone, htBase, AudioLevels(bass = 1f), AudioReactiveMode.BASS, 0.8f)["scale"] as Double
+		assertTrue("halftone scale should jump on bass ($htHigh > $htLow)", htHigh > htLow + 10.0)
+
+		// Inverted target drops posterize levels on hits for punchier quantization.
+		val posterize = pack.effect("posterize")!!
+		assertTrue(AudioReactivity.isReactive(posterize))
+		val pBase = posterize.defaults()
+		val pLow = AudioReactivity.modulateValues(posterize, pBase, AudioLevels.SILENT, AudioReactiveMode.FULL, 0.8f)["levels"] as Double
+		val pHigh = AudioReactivity.modulateValues(posterize, pBase, AudioLevels(all = 1f), AudioReactiveMode.FULL, 0.8f)["levels"] as Double
+		assertTrue("posterize levels should drop on hits ($pHigh < $pLow)", pHigh < pLow - 5.0)
+
+		// Animated effects surge their rate param on hits when not beat-synced.
+		val wobble = pack.effect("wobble")!!
+		val wBase = wobble.defaults()
+		val wSilent = AudioReactivity.modulateValues(wobble, wBase, AudioLevels.SILENT, AudioReactiveMode.AUTO, 0.8f)
+		val wHit = AudioReactivity.modulateValues(wobble, wBase, AudioLevels(bass = 1f), AudioReactiveMode.AUTO, 0.8f)
+		val sSilent = wSilent["speed"] as Double
+		val sHit = wHit["speed"] as Double
+		assertTrue("wobble speed should surge on bass ($sHit > $sSilent)", sHit > sSilent * 2.0)
+
+		// Beat mode peaks right on the downbeat and relaxes between beats.
+		val onBeat = AudioReactivity.bandFor(
+			wobble,
+			AudioLevels(bass = 0.2f, all = 0.6f),
+			AudioReactiveMode.BEAT,
+			beat = BeatState(beatPhase = 4.01, beatsPerSecond = 2.0),
+		)
+		val offBeat = AudioReactivity.bandFor(
+			wobble,
+			AudioLevels(bass = 0.2f, all = 0.6f),
+			AudioReactiveMode.BEAT,
+			beat = BeatState(beatPhase = 4.75, beatsPerSecond = 2.0),
+		)
+		assertTrue("beat mode should peak on downbeat ($onBeat >> $offBeat)", onBeat > 0.8f && offBeat < 0.1f)
+
+		// Beat mode falls back to bass when no BPM is active.
+		val fallback = AudioReactivity.bandFor(
+			wobble,
+			AudioLevels(bass = 0.72f, all = 0.3f),
+			AudioReactiveMode.BEAT,
+			beat = null,
+		)
+		assertEquals(0.72f, fallback, 1e-5f)
+	}
+
+	@Test
+	fun liveUnprofiledAudioMaintainsWideDynamicSwing() {
+		val analyzer = AudioAnalyzer()
+		val sampleRate = 44100
+		val hop = sampleRate / 60
+		var bassMin = 1f
+		var bassMax = 0f
+		var sampleIndex = 0
+		repeat(60 * 5) { frame ->
+			val chunk = ShortArray(hop) { i ->
+				val t = (sampleIndex + i).toDouble() / sampleRate
+				val beatPos = t % 0.5
+				val hit = if (beatPos < 0.08) (1.0 - beatPos / 0.08) else 0.0
+				// Modest mic room signal with constant floor + rhythmic kicks.
+				val amp = 0.06 + 0.14 * hit
+				(sin(2.0 * PI * 75.0 * t) * amp * 32767.0).toInt().toShort()
+			}
+			sampleIndex += hop
+			analyzer.pushPcm(chunk, chunk.size, sampleRate, channels = 1)
+			val snap = analyzer.stepSnapshot(dt = 1.0 / 60.0, active = true)
+			if (frame >= 90) {
+				bassMin = minOf(bassMin, snap.levels.bass)
+				bassMax = maxOf(bassMax, snap.levels.bass)
+			}
+		}
+		assertTrue("live mic bass should drop between hits ($bassMin)", bassMin < 0.35f)
+		assertTrue("live mic bass should peak hard on hits ($bassMax)", bassMax > 0.75f)
+	}
+
+	@Test
 	fun resolvesAudioBarsUniforms() {
 		val pack = EffectPack.parse(java.io.File("src/main/assets/effects.json").readText())
 		val audioBars = pack.effect("audio-bars")!!
