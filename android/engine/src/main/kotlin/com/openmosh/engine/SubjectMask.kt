@@ -1,6 +1,7 @@
 package com.openmosh.engine
 
 import java.nio.ByteBuffer
+import java.nio.FloatBuffer
 import kotlin.math.roundToInt
 
 /** How a detected subject mask splits the source and the moshed chain output. */
@@ -17,6 +18,14 @@ enum class SubjectMaskMode {
 		BACKGROUND -> SUBJECT
 		SUBJECT -> OFF
 	}
+}
+
+/** Which segmentation model to use on static photos (live camera always uses PERSON). */
+enum class SubjectMaskDetector {
+	/** ML Kit Selfie Segmentation: fast, offline, tuned for people and portraits. */
+	PERSON,
+	/** ML Kit Subject Segmentation: cuts out any foreground object, pet, or person. */
+	ANY,
 }
 
 /** Single-channel row-0-is-top subject alpha mask (0 = background, 255 = subject). */
@@ -60,12 +69,26 @@ object SubjectMaskProcessor {
 	): SubjectMaskData {
 		val dup = buffer.duplicate().order(buffer.order())
 		dup.rewind()
-		val floats = dup.asFloatBuffer()
+		return fromConfidenceFloats(dup.asFloatBuffer(), width, height, mirrorX)
+	}
+
+	/**
+	 * Converts a row-major [FloatBuffer] of foreground confidences (width * height floats in 0..1)
+	 * into an 8-bit [SubjectMaskData], optionally mirroring horizontally.
+	 */
+	fun fromConfidenceFloats(
+		floats: FloatBuffer,
+		width: Int,
+		height: Int,
+		mirrorX: Boolean = false,
+	): SubjectMaskData {
+		val dup = floats.duplicate()
+		dup.rewind()
 		val out = ByteArray(width * height)
 		for (y in 0 until height) {
 			val rowBase = y * width
 			for (x in 0 until width) {
-				val shaped = shapeConfidence(floats.get(rowBase + x))
+				val shaped = shapeConfidence(dup.get(rowBase + x))
 				val dstX = if (mirrorX) width - 1 - x else x
 				out[rowBase + dstX] = (shaped * 255f).roundToInt().coerceIn(0, 255).toByte()
 			}

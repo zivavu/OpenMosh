@@ -394,6 +394,25 @@ class ChainRenderer(private val pack: EffectPack) {
 		}
 	}
 
+	/** Reads a raw 2D top-down texture (such as an upright camera frame) into a [Bitmap]. */
+	fun readTextureToBitmap(texture: Int, width: Int, height: Int): Bitmap {
+		val target = frame(width, height)
+		try {
+			bindOffscreen(target.fbo, width, height)
+			blit(texture, flipY = 1f, linear = false)
+			val buf = ByteBuffer.allocateDirect(width * height * 4)
+			GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fbo)
+			GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+			GLES30.glReadPixels(0, 0, width, height, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+			buf.rewind()
+			return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+				copyPixelsFromBuffer(buf)
+			}
+		} finally {
+			release(target)
+		}
+	}
+
 	private fun compositeMask(originalTex: Int, moshedTex: Int, invert: Boolean) {
 		val prog = maskComposite ?: return
 		GLES30.glBindVertexArray(quad)
