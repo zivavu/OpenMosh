@@ -189,7 +189,7 @@ fun FeedOverlay(
 				if (railContent != null) {
 					Column(
 						horizontalAlignment = Alignment.CenterHorizontally,
-						verticalArrangement = Arrangement.spacedBy(14.dp),
+						verticalArrangement = Arrangement.spacedBy(12.dp),
 						modifier = Modifier
 							.align(Alignment.BottomEnd)
 							.safeDrawingPadding()

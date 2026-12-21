@@ -3,6 +3,7 @@ package com.openmosh.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Build
@@ -70,6 +71,8 @@ import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.Preset
 import com.openmosh.engine.StarterPresets
+import com.openmosh.engine.SubjectMaskMode
+import com.openmosh.engine.SubjectMaskProcessor
 import com.openmosh.engine.gl.ChainLink
 import java.util.Locale
 import java.util.UUID
@@ -83,12 +86,17 @@ class MainActivity : ComponentActivity() {
 	private lateinit var view: MoshView
 	private lateinit var cameraFeed: CameraFeed
 	private lateinit var audioController: AudioSourceController
+	private lateinit var subjectSegmenter: SubjectSegmenter
 	private lateinit var feedSettings: FeedSettings
 
 	private var cameraEnabled by mutableStateOf(false)
 	private var cameraReady by mutableStateOf(false)
 	private var hasPhoto by mutableStateOf(false)
+	private var currentPhotoBitmap: Bitmap? = null
+	private var segmentedPhotoBitmap: Bitmap? = null
+	private var photoRevision by mutableIntStateOf(0)
 	private var cameraFrontFacing by mutableStateOf(false)
+	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
 	private var isRecording by mutableStateOf(false)
 	private var audioState by mutableStateOf<AudioSourceState>(AudioSourceState.Off)
 	private var toastMessage by mutableStateOf<String?>(null)
@@ -105,6 +113,7 @@ class MainActivity : ComponentActivity() {
 		view = MoshView(this, pack)
 		cameraFeed = CameraFeed(this)
 		audioController = AudioSourceController(this)
+		subjectSegmenter = SubjectSegmenter()
 		audioController.onStateChanged = { next -> runOnUiThread { audioState = next } }
 		view.audioController = audioController
 		view.onCameraSurfaceReady = { st ->
@@ -114,6 +123,8 @@ class MainActivity : ComponentActivity() {
 			cameraReady = ready && cameraEnabled
 		}
 		val settings = FeedSettings(this).also { feedSettings = it }
+		subjectMaskMode = settings.subjectMaskMode
+		view.subjectMaskMode = subjectMaskMode
 		val store = PresetStore(this)
 		val hasBackCamera = cameraFeed.hasCamera(frontFacing = false)
 		val hasFrontCamera = cameraFeed.hasCamera(frontFacing = true)
@@ -149,9 +160,13 @@ class MainActivity : ComponentActivity() {
 			val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
 				if (uri != null) {
 					PhotoLoader.load(contentResolver, uri)?.let { bmp ->
+						currentPhotoBitmap = bmp
+						segmentedPhotoBitmap = null
+						view.clearSubjectMask()
 						disableCamera()
 						view.setSource(bmp)
 						hasPhoto = true
+						photoRevision++
 					} ?: run {
 						toastMessage = "Could not load that photo"
 					}
@@ -196,6 +211,7 @@ class MainActivity : ComponentActivity() {
 			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
 			var audioPunch by remember { mutableFloatStateOf(settings.audioPunch) }
+			var photoMaskBusy by remember { mutableStateOf(false) }
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var bookmarkBurst by remember { mutableStateOf(false) }
@@ -311,6 +327,35 @@ class MainActivity : ComponentActivity() {
 
 			LaunchedEffect(audioPunch) {
 				view.audioPunch = audioPunch
+			}
+
+			LaunchedEffect(cameraEnabled, hasPhoto, photoRevision, subjectMaskMode) {
+				view.subjectMaskMode = subjectMaskMode
+				cameraFeed.analysisEnabled = cameraEnabled && subjectMaskMode != SubjectMaskMode.OFF
+				if (subjectMaskMode == SubjectMaskMode.OFF) {
+					subjectSegmenter.resetStream()
+					photoMaskBusy = false
+					return@LaunchedEffect
+				}
+				if (cameraEnabled) {
+					photoMaskBusy = false
+					return@LaunchedEffect
+				}
+				val bmp = currentPhotoBitmap ?: return@LaunchedEffect
+				if (!hasPhoto || segmentedPhotoBitmap === bmp) return@LaunchedEffect
+				photoMaskBusy = true
+				try {
+					val mask = subjectSegmenter.segmentPhoto(bmp)
+					if (mask != null && currentPhotoBitmap === bmp && !cameraEnabled) {
+						segmentedPhotoBitmap = bmp
+						view.setSubjectMask(mask)
+						if (!SubjectMaskProcessor.hasSubject(mask)) {
+							toastMessage = "No person found in this photo"
+						}
+					}
+				} finally {
+					photoMaskBusy = false
+				}
 			}
 
 			LaunchedEffect(capturedMedia != null) {
@@ -566,6 +611,17 @@ class MainActivity : ComponentActivity() {
 				toastMessage = "Added Audio Bars"
 			}
 
+			fun cycleSubjectMask() {
+				val next = subjectMaskMode.next()
+				subjectMaskMode = next
+				settings.subjectMaskMode = next
+				toastMessage = when (next) {
+					SubjectMaskMode.BACKGROUND -> "Moshing background"
+					SubjectMaskMode.SUBJECT -> "Moshing subject"
+					SubjectMaskMode.OFF -> "Subject mask off"
+				}
+			}
+
 			val savedBadgeCount = savedPresets.size + StarterPresets.ALL.count { it.id in likedStarterIds }
 			val activeSaved = isSaved(activeItem)
 			val previewOpen = capturedMedia != null
@@ -575,6 +631,10 @@ class MainActivity : ComponentActivity() {
 			) {
 				disableCamera(persist = true)
 				hasPhoto = false
+				currentPhotoBitmap = null
+				segmentedPhotoBitmap = null
+				subjectSegmenter.resetStream()
+				view.clearSubjectMask()
 				view.clearSource()
 			}
 
@@ -748,6 +808,25 @@ class MainActivity : ComponentActivity() {
 										onClick = { flipCamera() },
 									)
 								}
+								RailAction(
+									icon = MoshIcons.PersonMask,
+									label = when (subjectMaskMode) {
+										SubjectMaskMode.OFF -> "Mask"
+										SubjectMaskMode.BACKGROUND -> "BG"
+										SubjectMaskMode.SUBJECT -> "Subject"
+									},
+									tint = when (subjectMaskMode) {
+										SubjectMaskMode.OFF -> OpenMoshColors.TextPrimary
+										SubjectMaskMode.BACKGROUND -> OpenMoshColors.Live
+										SubjectMaskMode.SUBJECT -> OpenMoshColors.Mosh
+									},
+									activeBorder = when (subjectMaskMode) {
+										SubjectMaskMode.OFF -> OpenMoshColors.LineStrong
+										SubjectMaskMode.BACKGROUND -> OpenMoshColors.Live
+										SubjectMaskMode.SUBJECT -> OpenMoshColors.Mosh
+									},
+									onClick = ::cycleSubjectMask,
+								)
 								val audioActive = audioState != AudioSourceState.Off
 								RailAction(
 									icon = when (audioState) {
@@ -845,7 +924,7 @@ class MainActivity : ComponentActivity() {
 
 						val scanningMicBpm = (audioState as? AudioSourceState.Mic)?.scanningBpm == true
 						AnimatedVisibility(
-							visible = (loadingAudioKind != null || scanningMicBpm) && !showingAudio && !previewOpen,
+							visible = (loadingAudioKind != null || scanningMicBpm || photoMaskBusy) && !showingAudio && !previewOpen,
 							enter = fadeIn(),
 							exit = fadeOut(),
 							modifier = Modifier
@@ -871,7 +950,8 @@ class MainActivity : ComponentActivity() {
 									text = when {
 										loadingAudioKind == LoadingAudioKind.VIDEO -> "Extracting audio..."
 										loadingAudioKind == LoadingAudioKind.FILE -> "Loading audio..."
-										else -> "Listening for beat..."
+										scanningMicBpm -> "Listening for beat..."
+										else -> "Detecting subject..."
 									},
 									color = OpenMoshColors.TextPrimary,
 									fontSize = 13.sp,
@@ -969,27 +1049,42 @@ class MainActivity : ComponentActivity() {
 		cameraReady = false
 		cameraEnabled = true
 		feedSettings.cameraEnabled = true
+		segmentedPhotoBitmap = null
+		subjectSegmenter.resetStream()
+		view.clearSubjectMask()
+		cameraFeed.analysisEnabled = subjectMaskMode != SubjectMaskMode.OFF
 		view.setCameraActive(true)
 		val st = view.cameraSurfaceTexture
 		if (st != null && resumed) startCameraOn(st)
 	}
 
 	private fun disableCamera(persist: Boolean = true) {
+		val wasCamera = cameraEnabled
 		cameraEnabled = false
 		cameraReady = false
 		if (persist) feedSettings.cameraEnabled = false
+		cameraFeed.analysisEnabled = false
 		cameraFeed.stop()
+		if (wasCamera) {
+			segmentedPhotoBitmap = null
+			subjectSegmenter.resetStream()
+			view.clearSubjectMask()
+			if (hasPhoto) photoRevision++
+		}
 		view.setCameraActive(false)
 	}
 
 	private fun flipCamera() {
 		cameraFrontFacing = !cameraFrontFacing
 		feedSettings.cameraFrontFacing = cameraFrontFacing
+		subjectSegmenter.resetStream()
+		view.clearSubjectMask()
 		val st = view.cameraSurfaceTexture
 		if (cameraEnabled && st != null && resumed) startCameraOn(st)
 	}
 
 	private fun startCameraOn(surfaceTexture: SurfaceTexture) {
+		cameraFeed.analysisEnabled = subjectMaskMode != SubjectMaskMode.OFF
 		cameraFeed.start(
 			surfaceTexture = surfaceTexture,
 			frontFacing = cameraFrontFacing,
@@ -1001,6 +1096,11 @@ class MainActivity : ComponentActivity() {
 				runOnUiThread {
 					disableCamera(persist = false)
 					toastMessage = msg
+				}
+			},
+			onAnalysisImage = { image, rotation, front ->
+				subjectSegmenter.processCameraImage(image, rotation, front) { mask ->
+					view.setSubjectMask(mask)
 				}
 			},
 		)
@@ -1052,6 +1152,7 @@ class MainActivity : ComponentActivity() {
 
 	override fun onDestroy() {
 		audioController.release()
+		subjectSegmenter.close()
 		super.onDestroy()
 	}
 }

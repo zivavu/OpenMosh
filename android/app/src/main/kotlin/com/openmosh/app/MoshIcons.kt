@@ -281,6 +281,22 @@ object MoshIcons {
 		}
 	}
 
+	val PersonMask: ImageVector by lazy {
+		icon("PersonMask") {
+			stroke {
+				// Corner frame
+				moveTo(4f, 8f); lineTo(4f, 4f); lineTo(8f, 4f)
+				moveTo(16f, 4f); lineTo(20f, 4f); lineTo(20f, 8f)
+				moveTo(20f, 16f); lineTo(20f, 20f); lineTo(16f, 20f)
+				moveTo(8f, 20f); lineTo(4f, 20f); lineTo(4f, 16f)
+				// Person silhouette
+				circle(12f, 9.2f, 2.5f)
+				moveTo(7.4f, 17.5f)
+				quadTo(12f, 13.4f, 16.6f, 17.5f)
+			}
+		}
+	}
+
 	private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
 		ImageVector.Builder(
 			name = name,
