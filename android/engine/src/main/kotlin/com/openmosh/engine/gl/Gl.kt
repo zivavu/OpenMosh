@@ -67,6 +67,40 @@ internal object Gl {
 		return tex[0]
 	}
 
+	/** Half-float RGBA16F texture when supported, falling back to RGBA8, with LINEAR filtering. */
+	fun hdrTexture(width: Int, height: Int, halfFloat: Boolean): Int {
+		val tex = IntArray(1)
+		GLES30.glGenTextures(1, tex, 0)
+		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex[0])
+		if (halfFloat) {
+			GLES30.glTexImage2D(
+				GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, width, height, 0,
+				GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, null,
+			)
+		} else {
+			GLES30.glTexImage2D(
+				GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0,
+				GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null,
+			)
+		}
+		clampAndFilter(linear = true)
+		return tex[0]
+	}
+
+	/** Probes once per EGL context whether GL_RGBA16F is renderable as a color attachment. */
+	fun supportsHalfFloatColorBuffer(): Boolean {
+		val exts = GLES30.glGetString(GLES30.GL_EXTENSIONS).orEmpty()
+		if ("EXT_color_buffer_float" !in exts && "EXT_color_buffer_half_float" !in exts) return false
+		val tex = hdrTexture(2, 2, halfFloat = true)
+		val fbo = framebuffer(tex)
+		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, fbo)
+		val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+		GLES30.glDeleteFramebuffers(1, intArrayOf(fbo), 0)
+		GLES30.glDeleteTextures(1, intArrayOf(tex), 0)
+		return status == GLES30.GL_FRAMEBUFFER_COMPLETE
+	}
+
 	fun framebuffer(texture: Int): Int {
 		val fbo = IntArray(1)
 		GLES30.glGenFramebuffers(1, fbo, 0)
