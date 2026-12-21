@@ -40,6 +40,7 @@ import javax.microedition.khronos.opengles.GL10
 import kotlin.coroutines.resume
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
@@ -90,6 +91,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 	private val checks = ConcurrentLinkedQueue<Pair<List<ChainLink>, (Boolean) -> Unit>>()
 	private val captures = ConcurrentLinkedQueue<Pair<Int, (Bitmap?) -> Unit>>()
 	private val sourceCaptures = ConcurrentLinkedQueue<(Bitmap?) -> Unit>()
+	private val previews = ConcurrentLinkedQueue<PreviewRequest>()
 	private val renderer = Renderer(pack)
 	private val displayManager = context.getSystemService(DisplayManager::class.java)
 	private val displayListener = object : DisplayManager.DisplayListener {
@@ -180,6 +182,12 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			sourceCaptures += { bmp -> if (done.isActive) done.resume(bmp) }
 		}
 
+	/** [link] alone over the current picture, cut to [width]x[height]; null without a picture. */
+	suspend fun previewEffect(link: ChainLink, width: Int, height: Int): Bitmap? =
+		suspendCancellableCoroutine { done ->
+			previews += PreviewRequest(link, width, height, done)
+		}
+
 	/** Begins recording the live moshed output into [outputFile], optionally with AAC audio. */
 	suspend fun startRecording(outputFile: File, audioConfig: AudioRecordConfig? = null): Boolean =
 		suspendCancellableCoroutine { done ->
@@ -212,6 +220,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		private val shown = HashMap<Int, Page>()
 		private val stMatrix = FloatArray(16)
 		private var pendingCheck: Pair<List<ChainLink>, (Boolean) -> Unit>? = null
+		private var pendingPreview: PreviewRequest? = null
 		private var warmCursor = 0
 		private var bitmap: Bitmap? = null
 		private var stale = false
@@ -254,6 +263,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 			val oesTex = oes.onSurfaceCreated()
 			// A new context lost every texture and sync, so re-queue any check in flight.
 			pendingCheck?.let { checks.add(it); pendingCheck = null }
+			pendingPreview?.let { previews.add(it); pendingPreview = null }
 			warmCursor = 0
 			pacer.ignoreNextFrames(4)
 			photoTex = 0
@@ -301,6 +311,7 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				if (cameraActive) updateCameraFrame() else drainStaleCameraFrame()
 			}
 			drainSourceCaptures()
+			stepPreview()
 			val now = System.nanoTime()
 			val frameNanos = if (lastNanos == 0L) 0L else now - lastNanos
 			val dt = if (frameNanos == 0L) 0.0 else (frameNanos / 1e9).coerceAtMost(0.1)
@@ -505,6 +516,27 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 				}.getOrNull()
 				pacer.ignoreNextFrames(2)
 				done(captured)
+			}
+		}
+
+		/** Collects a finished preview, or starts the next one somebody still waits for. */
+		private fun stepPreview() {
+			pendingPreview?.let { request ->
+				val bitmap = chains.pollPreview() ?: return
+				pendingPreview = null
+				if (request.done.isActive) request.done.resume(bitmap)
+			}
+			while (true) {
+				val next = previews.poll() ?: return
+				if (!next.done.isActive) continue
+				if (source == 0) {
+					next.done.resume(null)
+					continue
+				}
+				chains.startPreview(next.link, source, sourceW, sourceH, next.width, next.height)
+				pendingPreview = next
+				pacer.ignoreNextFrames(2)
+				return
 			}
 		}
 
@@ -842,6 +874,13 @@ class MoshView(context: Context, pack: EffectPack) : GLSurfaceView(context) {
 		}
 	}
 }
+
+private class PreviewRequest(
+	val link: ChainLink,
+	val width: Int,
+	val height: Int,
+	val done: CancellableContinuation<Bitmap?>,
+)
 
 /** A page on or near the screen: its chain, cached static prefix/output, and clock lag. */
 private class Page(val chain: RunningChain) {

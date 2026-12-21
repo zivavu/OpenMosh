@@ -11,6 +11,7 @@ import com.openmosh.engine.BeatState
 import com.openmosh.engine.Effect
 import com.openmosh.engine.EffectClock
 import com.openmosh.engine.EffectPack
+import com.openmosh.engine.PreviewCut
 import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.SpectrumBars
 import com.openmosh.engine.SubjectMaskData
@@ -135,6 +136,10 @@ class ChainRenderer(private val pack: EffectPack) {
 	private var sampleFence = 0L
 	private var sampleW = 0
 	private var sampleH = 0
+	private var previewFrame: Frame? = null
+	private var previewSource: Frame? = null
+	private var previewCut: PreviewCut? = null
+	private var previewFence = 0L
 	private var spectrumTex = 0
 	private var spectrumW = 0
 	private val spectrumBuf: ByteBuffer = ByteBuffer.allocateDirect(MAX_SPECTRUM_BARS * 2)
@@ -169,6 +174,10 @@ class ChainRenderer(private val pack: EffectPack) {
 		sampleFence = 0L
 		sampleW = 0
 		sampleH = 0
+		previewFrame = null
+		previewSource = null
+		previewCut = null
+		previewFence = 0L
 		spectrumTex = 0
 		spectrumW = 0
 		maskTex = 0
@@ -517,6 +526,67 @@ class ChainRenderer(private val pack: EffectPack) {
 		buf.rewind()
 		buf.get(rgba)
 		return Sample(rgba, sampleW, sampleH)
+	}
+
+	/**
+	 * Draws [link] alone over the picture for a [outW]x[outH] preview and places a fence, so
+	 * [pollPreview] reads it back without a stall. One preview is in flight at a time.
+	 */
+	fun startPreview(link: ChainLink, source: Int, sourceW: Int, sourceH: Int, outW: Int, outH: Int) {
+		check(previewFence == 0L) { "a preview is already in flight" }
+		val cut = RenderSizing.previewCut(sourceW, sourceH, outW, outH)
+		val small = shrink(source, sourceW, sourceH, cut.renderW, cut.renderH)
+		val target = sized(previewFrame, cut.renderW, cut.renderH).also { previewFrame = it }
+		render(RunningChain(listOf(link)), small.texture, small.width, small.height, PREVIEW_SECONDS, target)
+		previewCut = cut
+		previewFence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0)
+		GLES30.glFlush()
+	}
+
+	/** The finished preview, or null while the GPU still works on it. */
+	fun pollPreview(): Bitmap? {
+		val fence = previewFence
+		val frame = previewFrame
+		val cut = previewCut
+		if (fence == 0L || frame == null || cut == null) return null
+		if (GLES30.glClientWaitSync(fence, 0, 0L) == GLES30.GL_TIMEOUT_EXPIRED) return null
+		GLES30.glDeleteSync(fence)
+		previewFence = 0L
+		val buf = ByteBuffer.allocateDirect(cut.w * cut.h * 4)
+		GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, frame.fbo)
+		GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+		GLES30.glReadPixels(cut.x, cut.y, cut.w, cut.h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buf)
+		buf.rewind()
+		return Bitmap.createBitmap(cut.w, cut.h, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(buf) }
+	}
+
+	/** The source at [w]x[h], halved on the way down so a large photo doesn't alias. */
+	private fun shrink(source: Int, sourceW: Int, sourceH: Int, w: Int, h: Int): Frame {
+		var texture = source
+		var atW = sourceW
+		var atH = sourceH
+		var step: Frame? = null
+		while (atW > w * 2 && atH > h * 2) {
+			val half = frame(atW / 2, atH / 2)
+			bindOffscreen(half.fbo, half.width, half.height)
+			blit(texture, flipY = 1f, linear = true)
+			step?.let(::release)
+			step = half
+			texture = half.texture
+			atW = half.width
+			atH = half.height
+		}
+		val into = sized(previewSource, w, h).also { previewSource = it }
+		bindOffscreen(into.fbo, w, h)
+		blit(texture, flipY = 1f, linear = true)
+		step?.let(::release)
+		return into
+	}
+
+	private fun sized(existing: Frame?, w: Int, h: Int): Frame {
+		if (existing != null && existing.width == w && existing.height == h) return existing
+		existing?.let(::release)
+		return frame(w, h)
 	}
 
 	/**
@@ -930,6 +1000,9 @@ fun fitSize(srcW: Int, srcH: Int, viewW: Int, viewH: Int): Pair<Int, Int> =
 	RenderSizing.fitSize(srcW, srcH, viewW, viewH)
 
 private const val TAG = "ChainRenderer"
+
+/** Far enough in that an animated effect's preview is underway. */
+private const val PREVIEW_SECONDS = 1.0
 private const val MAX_POOLED_FRAMES = 8
 private const val MAX_SPECTRUM_BARS = 128
 private const val MAX_PYRAMID_LEVELS = 12
