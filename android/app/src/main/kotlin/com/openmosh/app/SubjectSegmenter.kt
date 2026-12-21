@@ -141,10 +141,6 @@ class SubjectSegmenter {
 			SubjectMaskDetector.ANY -> segmentPhotoSubject(bitmap)
 		}
 
-	/** Convenience overload defaulting to person segmentation. */
-	suspend fun segmentPhoto(bitmap: Bitmap): SubjectMaskData? =
-		(segmentPhoto(bitmap, SubjectMaskDetector.PERSON) as? PhotoMaskResult.Ready)?.mask
-
 	private suspend fun segmentPhotoPerson(bitmap: Bitmap): PhotoMaskResult = withContext(Dispatchers.Default) {
 		val client = getSingleClient() ?: return@withContext PhotoMaskResult.Failed
 		val work = downscaleForMask(bitmap, PHOTO_PERSON_MAX_SIDE)
