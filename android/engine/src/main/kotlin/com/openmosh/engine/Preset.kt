@@ -23,11 +23,11 @@ data class Preset(
 	val author: String? = null,
 	val effects: List<PresetEffect>,
 ) {
-	/** Resolves every enabled single-pass effect in [pack], clamping values and filling defaults. */
+	/** Resolves every enabled effect in [pack] this app can run, clamping values and filling defaults. */
 	fun toChain(pack: EffectPack): List<ChainLink> = effects.mapNotNull { entry ->
 		if (!entry.enabled) return@mapNotNull null
 		val effect = pack.effect(entry.defId) ?: return@mapNotNull null
-		if (!effect.isSinglePass) return@mapNotNull null
+		if (!effect.isSupported) return@mapNotNull null
 		val resolved = effect.params.associate { param ->
 			val raw = entry.values[param.key]
 			param.key to coerceParam(param, raw)
