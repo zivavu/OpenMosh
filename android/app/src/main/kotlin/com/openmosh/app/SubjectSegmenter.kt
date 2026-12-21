@@ -11,6 +11,7 @@ import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter as MlKitSubjectSegmenter
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import com.openmosh.engine.PhotoSegmentation
 import com.openmosh.engine.SubjectMaskData
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskProcessor
@@ -26,7 +27,7 @@ import kotlinx.coroutines.withContext
 
 /** Result of running static-photo subject segmentation. */
 sealed interface PhotoMaskResult {
-	data class Ready(val mask: SubjectMaskData) : PhotoMaskResult
+	data class Ready(val segmentation: PhotoSegmentation) : PhotoMaskResult
 	data object ModelDownloading : PhotoMaskResult
 	data object Failed : PhotoMaskResult
 }
@@ -68,6 +69,8 @@ class SubjectSegmenter {
 		).also { singleClient = it }
 	}
 
+	// Only request the foreground confidence mask; GMS's native multi-subject path SIGSEGVs on Pixel/Android 14,
+	// so disconnected subjects are split in Kotlin via SubjectMaskProcessor.extractSubjects instead.
 	private fun getSubjectClient(): MlKitSubjectSegmenter? = synchronized(lock) {
 		if (closed.get()) return null
 		subjectClient ?: SubjectSegmentation.getClient(
@@ -144,65 +147,92 @@ class SubjectSegmenter {
 	private suspend fun segmentPhotoPerson(bitmap: Bitmap): PhotoMaskResult = withContext(Dispatchers.Default) {
 		val client = getSingleClient() ?: return@withContext PhotoMaskResult.Failed
 		val work = downscaleForMask(bitmap, PHOTO_PERSON_MAX_SIDE)
-		try {
-			val input = InputImage.fromBitmap(work, 0)
-			suspendCancellableCoroutine<PhotoMaskResult> { cont ->
-				client.process(input)
-					.addOnSuccessListener(worker) { mask ->
-						val data = runCatching {
-							SubjectMaskProcessor.fromConfidenceBuffer(
-								mask.buffer,
-								mask.width,
-								mask.height,
-								mirrorX = false,
+		val ownsWork = work !== bitmap
+		val input = InputImage.fromBitmap(work, 0)
+		suspendCancellableCoroutine<PhotoMaskResult> { cont ->
+			client.process(input)
+				.addOnSuccessListener(worker) { mask ->
+					val data = runCatching {
+						SubjectMaskProcessor.fromConfidenceBuffer(
+							mask.buffer,
+							mask.width,
+							mask.height,
+							mirrorX = false,
+						)
+					}.getOrNull()
+					if (cont.isActive) {
+						val out = if (data != null) {
+							PhotoMaskResult.Ready(
+								PhotoSegmentation(
+									maskWidth = data.width,
+									maskHeight = data.height,
+									combinedMask = data,
+									subjects = SubjectMaskProcessor.extractSubjects(data),
+								),
 							)
-						}.getOrNull()
-						if (cont.isActive) {
-							cont.resume(if (data != null) PhotoMaskResult.Ready(data) else PhotoMaskResult.Failed)
+						} else {
+							PhotoMaskResult.Failed
 						}
+						cont.resume(out)
 					}
-					.addOnFailureListener(worker) { err ->
-						Log.w(TAG, "person photo segmentation failed", err)
-						if (cont.isActive) cont.resume(PhotoMaskResult.Failed)
-					}
-			}
-		} finally {
-			if (work !== bitmap) work.recycle()
+				}
+				.addOnFailureListener(worker) { err ->
+					Log.w(TAG, "person photo segmentation failed", err)
+					if (cont.isActive) cont.resume(PhotoMaskResult.Failed)
+				}
+				.addOnCompleteListener(worker) {
+					if (ownsWork) work.recycle()
+				}
 		}
 	}
 
 	private suspend fun segmentPhotoSubject(bitmap: Bitmap): PhotoMaskResult = withContext(Dispatchers.Default) {
 		val client = getSubjectClient() ?: return@withContext PhotoMaskResult.Failed
 		val work = downscaleForMask(bitmap, PHOTO_SUBJECT_MAX_SIDE)
-		val w = work.width
-		val h = work.height
-		try {
-			val input = InputImage.fromBitmap(work, 0)
-			suspendCancellableCoroutine<PhotoMaskResult> { cont ->
-				client.process(input)
-					.addOnSuccessListener(worker) { result ->
-						val floats = result.foregroundConfidenceMask
-						val data = if (floats != null) {
-							runCatching {
-								SubjectMaskProcessor.fromConfidenceFloats(floats, w, h, mirrorX = false)
-							}.getOrNull()
+		val ownsWork = work !== bitmap
+		val input = InputImage.fromBitmap(work, 0)
+		suspendCancellableCoroutine<PhotoMaskResult> { cont ->
+			client.process(input)
+				.addOnSuccessListener(worker) { result ->
+					val floats = result.foregroundConfidenceMask
+					val combined = if (floats != null) {
+						runCatching {
+							SubjectMaskProcessor.fromConfidenceFloats(
+								floats,
+								work.width,
+								work.height,
+								mirrorX = false,
+							)
+						}.getOrNull()
+					} else {
+						null
+					}
+					if (cont.isActive) {
+						val out = if (combined != null) {
+							PhotoMaskResult.Ready(
+								PhotoSegmentation(
+									maskWidth = combined.width,
+									maskHeight = combined.height,
+									combinedMask = combined,
+									subjects = SubjectMaskProcessor.extractSubjects(combined),
+								),
+							)
 						} else {
-							null
+							PhotoMaskResult.Failed
 						}
-						if (cont.isActive) {
-							cont.resume(if (data != null) PhotoMaskResult.Ready(data) else PhotoMaskResult.Failed)
-						}
+						cont.resume(out)
 					}
-					.addOnFailureListener(worker) { err ->
-						Log.w(TAG, "subject photo segmentation failed", err)
-						val downloading = isModelDownloading(err)
-						if (cont.isActive) {
-							cont.resume(if (downloading) PhotoMaskResult.ModelDownloading else PhotoMaskResult.Failed)
-						}
+				}
+				.addOnFailureListener(worker) { err ->
+					Log.w(TAG, "subject photo segmentation failed", err)
+					val downloading = isModelDownloading(err)
+					if (cont.isActive) {
+						cont.resume(if (downloading) PhotoMaskResult.ModelDownloading else PhotoMaskResult.Failed)
 					}
-			}
-		} finally {
-			if (work !== bitmap) work.recycle()
+				}
+				.addOnCompleteListener(worker) {
+					if (ownsWork) work.recycle()
+				}
 		}
 	}
 
