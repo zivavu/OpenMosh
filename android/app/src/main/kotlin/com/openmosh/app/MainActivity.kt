@@ -20,8 +20,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -227,7 +225,7 @@ class MainActivity : ComponentActivity() {
 			var maskRetrySeq by remember { mutableIntStateOf(0) }
 			var chromeVisible by remember { mutableStateOf(true) }
 			var peekingOriginal by remember { mutableStateOf(false) }
-			var bookmarkBurst by remember { mutableStateOf(false) }
+			var saveBurst by remember { mutableStateOf<SaveBurst?>(null) }
 			var shutterFlash by remember { mutableStateOf(false) }
 			var captureBusy by remember { mutableStateOf(false) }
 			var recordingSeconds by remember { mutableFloatStateOf(0f) }
@@ -242,10 +240,10 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			LaunchedEffect(bookmarkBurst) {
-				if (bookmarkBurst) {
+			LaunchedEffect(saveBurst) {
+				if (saveBurst != null) {
 					delay(550)
-					bookmarkBurst = false
+					saveBurst = null
 				}
 			}
 
@@ -510,21 +508,18 @@ class MainActivity : ComponentActivity() {
 				toastMessage = "Saved \"$name\""
 			}
 
-			fun toggleSave(item: FeedItem?, onlyAdd: Boolean = false) {
+			fun toggleSave(item: FeedItem?) {
 				if (item == null || item.links.isEmpty()) return
 				val pid = item.presetId
 				val stored = savedPresets.find { it.id == pid } ?: savedCopyOf(item)
 				if (stored != null) {
-					if (!onlyAdd) {
-						changeSaved { remove(stored) }
-						savedCopyIds.remove(item.id)
-						toastMessage = "Removed from saved"
-					}
+					changeSaved { remove(stored) }
+					savedCopyIds.remove(item.id)
+					toastMessage = "Removed from saved"
 					return
 				}
 				if (pid != null && isUntouchedStarter(item)) {
 					val liked = pid in likedStarterIds
-					if (liked && onlyAdd) return
 					likedStarterIds = if (liked) likedStarterIds - pid else likedStarterIds + pid
 					store.saveLikedIds(likedStarterIds)
 					toastMessage = if (liked) "Removed from saved" else "Saved to library"
@@ -863,8 +858,10 @@ class MainActivity : ComponentActivity() {
 																	FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
 																	FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
 																}
-																toggleSave(item, onlyAdd = true)
-																bookmarkBurst = true
+																// Unsaving one of the user's own presets here deletes it: too much for a slip.
+																val isOwn = savedPresets.any { it.id == item?.presetId }
+																if (!isOwn) toggleSave(item)
+																if (item != null) saveBurst = SaveBurst(isSaved(item))
 															}
 														},
 														onLongPress = { peekingOriginal = true },
@@ -887,14 +884,7 @@ class MainActivity : ComponentActivity() {
 
 						ShutterFlash(shutterFlash)
 
-						AnimatedVisibility(
-							visible = bookmarkBurst,
-							enter = scaleIn(initialScale = 0.6f) + fadeIn(),
-							exit = scaleOut(targetScale = 1.2f) + fadeOut(),
-							modifier = Modifier.align(Alignment.Center),
-						) {
-							SaveBurst()
-						}
+						SaveBurst(saveBurst, Modifier.align(Alignment.Center))
 
 						CameraStarting(cameraEnabled && !cameraReady && !previewOpen, Modifier.align(Alignment.Center))
 
