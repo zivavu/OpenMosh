@@ -13,7 +13,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,10 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +50,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -181,11 +175,11 @@ private fun TopBar(state: TweakState, save: SaveAction?, onDone: () -> Unit) {
 				.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
 				.padding(start = 6.dp, end = 12.dp, top = 6.dp, bottom = 28.dp),
 		) {
-			TweakIconButton(MoshIcons.Undo, "Undo", enabled = state.history.canUndo, onClick = state::undo)
-			TweakIconButton(MoshIcons.Redo, "Redo", enabled = state.history.canRedo, onClick = state::redo)
+			BareIconButton(MoshIcons.Undo, "Undo", enabled = state.history.canUndo, onClick = state::undo)
+			BareIconButton(MoshIcons.Redo, "Redo", enabled = state.history.canRedo, onClick = state::redo)
 			Spacer(Modifier.weight(1f))
 			if (save != null) {
-				TweakIconButton(
+				BareIconButton(
 					icon = if (save.saved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
 					description = if (save.saved) "Saved" else "Save to presets",
 					tint = if (save.saved) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
@@ -224,7 +218,7 @@ private fun TweakPanel(
 		Box(
 			Modifier
 				.fillMaxWidth()
-				.background(surface, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+				.background(surface, PanelShape)
 				.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
 				.padding(12.dp),
 		) {
@@ -256,47 +250,6 @@ private fun BigValue(target: TweakDrag.Target, drag: TweakDrag) {
 				}
 			},
 	)
-}
-
-@Composable
-fun TweakIconButton(
-	icon: ImageVector,
-	description: String,
-	onClick: () -> Unit,
-	tint: Color = OpenMoshColors.TextPrimary,
-	enabled: Boolean = true,
-) {
-	Box(
-		contentAlignment = Alignment.Center,
-		modifier = Modifier
-			.size(48.dp)
-			.clip(CircleShape)
-			.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-			.alpha(if (enabled) 1f else 0.38f),
-	) {
-		Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(22.dp))
-	}
-}
-
-/** The light pill that keeps the work: Done, Add. */
-@Composable
-fun CommitPill(label: String, onClick: () -> Unit, enabled: Boolean = true) {
-	Box(
-		contentAlignment = Alignment.Center,
-		modifier = Modifier
-			.height(44.dp)
-			.clip(CircleShape)
-			.background(if (enabled) OpenMoshColors.TextPrimary else OpenMoshColors.ControlFill)
-			.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-			.padding(horizontal = 20.dp),
-	) {
-		Text(
-			text = label,
-			style = OpenMoshType.Label,
-			color = if (enabled) OpenMoshColors.Ink else OpenMoshColors.TextSecondary,
-			maxLines = 1,
-		)
-	}
 }
 
 /** Fades what isn't under the finger while a slider moves. */

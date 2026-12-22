@@ -88,7 +88,7 @@ fun TweakAdd(pack: EffectPack, state: TweakState, previews: TweakPreviews) {
 
 	Column(Modifier.fillMaxWidth()) {
 		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-			TweakIconButton(MoshIcons.Close, if (searching) "Close search" else "Close without adding", onClick = {
+			BareIconButton(MoshIcons.Close, if (searching) "Close search" else "Close without adding", onClick = {
 				if (searching) {
 					searching = false
 					query.clearText()
@@ -106,8 +106,8 @@ fun TweakAdd(pack: EffectPack, state: TweakState, previews: TweakPreviews) {
 					maxLines = 1,
 					modifier = Modifier.weight(1f),
 				)
-				TweakIconButton(MoshIcons.Dice, "Try a random effect", ::tryRandom, tint = OpenMoshColors.Mosh)
-				TweakIconButton(MoshIcons.Search, "Search effects", onClick = { searching = true })
+				BareIconButton(MoshIcons.Dice, "Try a random effect", ::tryRandom, tint = OpenMoshColors.Mosh)
+				BareIconButton(MoshIcons.Search, "Search effects", onClick = { searching = true })
 			}
 			Spacer(Modifier.size(6.dp))
 			CommitPill("Add", onClick = state::addAttempt, enabled = state.trying != null)
@@ -228,7 +228,7 @@ private fun Tile(effect: Effect, image: ImageBitmap?, on: Boolean, onClick: () -
 	Column(
 		horizontalAlignment = Alignment.CenterHorizontally,
 		modifier = Modifier
-			.clip(TweakRowShape)
+			.clip(RowShape)
 			.selectable(on, role = Role.RadioButton, onClick = onClick)
 			.padding(4.dp),
 	) {
@@ -273,7 +273,7 @@ private fun Ring(color: Color, shift: Int) = Box(
 		.offset(x = shift.dp)
 		.fillMaxWidth()
 		.aspectRatio(1f)
-		.border(2.5.dp, color, TweakRowShape),
+		.border(2.5.dp, color, RowShape),
 )
 
 private val TileShape = RoundedCornerShape(12.dp)

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -50,11 +49,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.openmosh.engine.Param
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-val TweakRowShape = RoundedCornerShape(14.dp)
 
 /** What a finger on a [SliderRow] does. [onLift] is null where rows can't be reordered. */
 class SliderActions(
@@ -80,7 +76,7 @@ class SliderActions(
 fun SliderRow(
 	name: String,
 	nameStyle: TextStyle,
-	param: Param.Range,
+	range: ClosedFloatingPointRange<Double>,
 	value: Double,
 	valueText: String,
 	height: Dp,
@@ -95,17 +91,17 @@ fun SliderRow(
 	muted: Boolean = false,
 	opens: Boolean = false,
 ) {
-	val span = (param.max - param.min).coerceAtLeast(1e-9)
-	val zero = ((0.0 - param.min) / span).toFloat().takeIf { param.min < 0 }?.coerceIn(0f, 1f) ?: 0f
+	val span = (range.endInclusive - range.start).coerceAtLeast(1e-9)
+	val zero = ((0.0 - range.start) / span).toFloat().takeIf { range.start < 0 }?.coerceIn(0f, 1f) ?: 0f
 	Box(
 		modifier
 			.fillMaxWidth()
 			.height(height)
-			.clip(TweakRowShape)
+			.clip(RowShape)
 			.drawBehind {
 				drawRect(OpenMoshColors.Control.copy(alpha = if (live) 0.9f else 1f))
 				if (muted) return@drawBehind
-				val at = ((level() - param.min) / span).toFloat().coerceIn(0f, 1f)
+				val at = ((level() - range.start) / span).toFloat().coerceIn(0f, 1f)
 				drawLevel(strip(), minOf(at, zero), maxOf(at, zero), at, live, if (live) split() else 0f)
 			}
 			.systemGestureExclusion()
@@ -114,7 +110,7 @@ fun SliderRow(
 				contentDescription = name
 				stateDescription = valueText
 				progressBarRangeInfo =
-					ProgressBarRangeInfo(value.toFloat(), param.min.toFloat()..param.max.toFloat())
+					ProgressBarRangeInfo(value.toFloat(), range.start.toFloat()..range.endInclusive.toFloat())
 				setProgress { actions.onSet(it.toDouble()); true }
 				actions.tapLabel?.let { label -> onClick(label) { actions.onTap(); true } }
 				customActions = actions.accessible
