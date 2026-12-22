@@ -331,6 +331,26 @@ class MainActivity : ComponentActivity() {
 			}
 
 			val hasInput = cameraEnabled || hasPhoto
+			val atHome = !hasInput && !takingPhoto
+			var homeLook by remember { mutableStateOf(emptyList<ChainLink>()) }
+			var homeRolls by remember { mutableIntStateOf(0) }
+
+			LaunchedEffect(atHome) {
+				if (!atHome) return@LaunchedEffect
+				homeLook = emptyList()
+				homeRolls = 0
+				while (view.width == 0) delay(16)
+				view.setSource(homePicture(this@MainActivity, view.width, view.height))
+			}
+
+			LaunchedEffect(atHome, homeRolls) {
+				if (!atHome) return@LaunchedEffect
+				if (homeRolls == 0) delay(HOME_CLEAN_MILLIS)
+				while (true) {
+					homeLook = rollAlive(pack, random, view, HOME_EFFECTS)
+					delay(HOME_LOOK_MILLIS)
+				}
+			}
 
 			LaunchedEffect(hasInput) {
 				if (!hasInput) {
@@ -352,15 +372,20 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			LaunchedEffect(view, activeTab) {
+			LaunchedEffect(view, activeTab, atHome) {
 				snapshotFlow {
+					if (atHome) return@snapshotFlow listOf(homeLook)
 					val live = liveChain.value
 					val items = if (activeTab == FeedTab.RANDOM) randomItems else presetItems
 					items.map { if (it.id == live?.first) live.second else it.links }
 				}.collect { view.pages = it }
 			}
 
-			LaunchedEffect(view, activeTab) {
+			LaunchedEffect(view, activeTab, atHome) {
+				if (atHome) {
+					view.position = 0f
+					return@LaunchedEffect
+				}
 				val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 				snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }
 					.collect { view.position = it }
@@ -666,6 +691,9 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			fun pickPhoto() =
+				pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+
 			fun requestTakePhoto() {
 				if (!hasAnyCamera) return
 				if (
@@ -837,13 +865,13 @@ class MainActivity : ComponentActivity() {
 						)
 					} else if (!hasInput) {
 						HomeScreen(
-							hasCamera = hasAnyCamera,
+							sources = PictureSources(
+								onCamera = (::toggleCamera).takeIf { hasAnyCamera },
+								onTakePhoto = (::requestTakePhoto).takeIf { hasAnyCamera },
+								onGallery = ::pickPhoto,
+							),
 							toast = toastMessage,
-							onOpenCamera = ::toggleCamera,
-							onTakePhoto = ::requestTakePhoto,
-							onOpenGallery = {
-								pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-							},
+							onRoll = { homeRolls++ },
 						)
 					} else {
 						key(activeTab) {
@@ -1991,4 +2019,9 @@ private val COUNT_LIMITS = 1..8
 
 private const val ROLLED_AHEAD = 8
 private const val DEAD_ROLL_RETRIES = 4
+
+private val HOME_EFFECTS = 2..3
+private const val HOME_CLEAN_MILLIS = 900L
+private const val HOME_LOOK_MILLIS = 2600L
+
 private const val MAX_RECORDING_SECONDS = 30f
