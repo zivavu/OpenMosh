@@ -149,6 +149,16 @@ object MoshIcons {
 		}
 	}
 
+	val Pencil: ImageVector by lazy {
+		icon("Pencil") {
+			stroke {
+				moveTo(4.5f, 19.5f); lineTo(5.5f, 15.2f); lineTo(16.2f, 4.5f); lineTo(19.5f, 7.8f)
+				lineTo(8.8f, 18.5f); close()
+				moveTo(13.6f, 7.1f); lineTo(16.9f, 10.4f)
+			}
+		}
+	}
+
 	val Trash: ImageVector by lazy {
 		icon("Trash") {
 			stroke {

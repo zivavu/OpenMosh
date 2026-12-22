@@ -1031,6 +1031,11 @@ class MainActivity : ComponentActivity() {
 										scope.launch { presetsPager.scrollToPage(idx) }
 									}
 								},
+								onRename = { preset, name ->
+									val at = savedPresets.indexOfFirst { it.id == preset.id }
+									val renamed = savedPresets.getOrNull(at)?.renamed(name)
+									if (renamed != null && renamed != savedPresets[at]) changeSaved { this[at] = renamed }
+								},
 								onDeleteSaved = { preset ->
 									changeSaved { removeAll { it.id == preset.id } }
 									toastMessage = "Removed \"${preset.name}\""
