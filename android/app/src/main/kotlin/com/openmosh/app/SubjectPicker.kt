@@ -1,10 +1,10 @@
 package com.openmosh.app
 
-import android.view.Surface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,91 +27,136 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import com.openmosh.engine.PhotoSegmentation
 import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskMode
 import com.openmosh.engine.SubjectMaskProcessor
+import com.openmosh.engine.SubjectStroke
 import kotlin.math.roundToInt
 
-/** Picks which of the subjects found in a photo the mask covers. */
+/** Picks which of a photo's subjects the mask covers, and adds any the user draws over. */
 @Composable
 fun SubjectPicker(
-	segmentation: PhotoSegmentation,
-	selectedIds: Set<Int>,
+	picks: SubjectPicks,
 	maskMode: SubjectMaskMode,
-	onToggleSubject: (Int) -> Unit,
-	onSelectAll: () -> Unit,
+	onDraw: (SubjectStroke) -> Unit,
 	onMaskMode: (SubjectMaskMode) -> Unit,
 	onDone: () -> Unit,
 ) {
 	val accent = maskMode.accent
-	val total = segmentation.subjects.size
+	val total = picks.segmentation.subjects.size
+	val currentPicks by rememberUpdatedState(picks)
+	val currentOnDraw by rememberUpdatedState(onDraw)
+	val finger = remember { mutableStateListOf<Offset>() }
+	val density = LocalDensity.current
+	val headerBottom = with(density) { WindowInsets.safeDrawing.getTop(this) + HeaderHeight.toPx() }
+	var panelHeight by remember { mutableIntStateOf(0) }
+	fun marksOn(size: Size) = with(density) {
+		val edge = DeleteRadius.toPx() + 4.dp.toPx()
+		val area = Rect(edge, headerBottom + edge, size.width - edge, size.height - panelHeight - edge)
+		picks.segmentation.marksIn(picks.segmentation.fitIn(size), area, MarkSpacing.toPx())
+	}
+	val currentMarksOn by rememberUpdatedState(::marksOn)
 	Box(Modifier.fillMaxSize()) {
+		Scrim(Alignment.TopCenter, 160, 0.75f)
 		Canvas(
 			modifier = Modifier
 				.fillMaxSize()
-				.pointerInput(segmentation) {
-					detectTapGestures { offset ->
-						val (fitW, fitH) = RenderSizing.fitSize(
-							segmentation.maskWidth,
-							segmentation.maskHeight,
-							size.width,
-							size.height,
-						)
-						if (fitW <= 0 || fitH <= 0) return@detectTapGestures
-						val left = (size.width - fitW) / 2f
-						val top = (size.height - fitH) / 2f
-						val normX = (offset.x - left) / fitW
-						val normY = (offset.y - top) / fitH
-						SubjectMaskProcessor.hitTestSubject(segmentation, normX, normY)?.let(onToggleSubject)
+				.pointerInput(Unit) {
+					awaitEachGesture {
+						val down = awaitFirstDown()
+						var drawing = false
+						try {
+							while (true) {
+								val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+								if (!drawing && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+									drawing = true
+									finger.add(down.position)
+								}
+								if (drawing && (change.position - finger.last()).getDistance() >= 3.dp.toPx()) {
+									finger.add(change.position)
+								}
+								change.consume()
+								if (change.pressed) continue
+								val photo = currentPicks.segmentation.fitIn(size.toSize())
+								if (drawing) {
+									currentOnDraw(photo.toStroke(finger, BrushRadius.toPx()))
+								} else {
+									val doomed = currentMarksOn(size.toSize()).deleteAt(down.position, DeleteReach.toPx())
+									if (doomed != null) {
+										currentPicks.delete(doomed)
+									} else {
+										val at = photo.toPhoto(down.position)
+										SubjectMaskProcessor.hitTestSubject(currentPicks.segmentation, at.x, at.y)
+											?.let(currentPicks::toggle)
+									}
+								}
+								break
+							}
+						} finally {
+							finger.clear()
+						}
 					}
 				},
 		) {
-			val (fitW, fitH) = RenderSizing.fitSize(
-				segmentation.maskWidth,
-				segmentation.maskHeight,
-				size.width.roundToInt(),
-				size.height.roundToInt(),
-			)
-			if (fitW <= 0 || fitH <= 0) return@Canvas
-			val imgLeft = (size.width - fitW) / 2f
-			val imgTop = (size.height - fitH) / 2f
+			val segmentation = picks.segmentation
+			val selectedIds = picks.selectedIds
+			val photo = segmentation.fitIn(size)
 			val cornerR = CornerRadius(10.dp.toPx(), 10.dp.toPx())
 			val badgeR = 14.dp.toPx()
 			val glyphHalf = 5.dp.toPx()
 			val glyphStroke = 2.2.dp.toPx()
 
-			for (subject in segmentation.subjects) {
-				val included = subject.id in selectedIds
-				val x = imgLeft + (subject.startX.toFloat() / segmentation.maskWidth) * fitW
-				val y = imgTop + (subject.startY.toFloat() / segmentation.maskHeight) * fitH
-				val w = (subject.width.toFloat() / segmentation.maskWidth) * fitW
-				val h = (subject.height.toFloat() / segmentation.maskHeight) * fitH
+			clipRect(photo.left, photo.top, photo.right, photo.bottom) {
+				for (stroke in picks.pending) {
+					val points = List(stroke.points.size / 2) {
+						photo.toScreen(stroke.points[it * 2], stroke.points[it * 2 + 1])
+					}
+					drawPaint(points, stroke.radius * photo.width, accent.copy(alpha = 0.3f))
+				}
+				drawPaint(finger, BrushRadius.toPx(), accent.copy(alpha = 0.5f))
+			}
+			if (finger.isNotEmpty()) return@Canvas
+
+			val marks = marksOn(size)
+			for (mark in marks) {
+				val included = mark.id in selectedIds
 
 				drawRoundRect(
 					color = if (included) accent.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.4f),
-					topLeft = Offset(x, y),
-					size = Size(w, h),
+					topLeft = mark.box.topLeft,
+					size = mark.box.size,
 					cornerRadius = cornerR,
 					style = Stroke(width = if (included) 2.dp.toPx() else 1.4.dp.toPx()),
 				)
 
-				val cx = x + w * 0.5f
-				val cy = y + h * 0.5f
+				val (cx, cy) = mark.badge
 				drawCircle(
 					color = if (included) accent else OpenMoshColors.Ink.copy(alpha = 0.78f),
 					radius = badgeR,
@@ -144,9 +189,9 @@ fun SubjectPicker(
 					)
 				}
 			}
+			for (mark in marks) drawDelete(mark.delete)
 		}
 
-		Scrim(Alignment.TopCenter, 160, 0.75f)
 		Row(
 			verticalAlignment = Alignment.CenterVertically,
 			modifier = Modifier
@@ -156,7 +201,7 @@ fun SubjectPicker(
 				.padding(start = 20.dp, end = 12.dp, top = 6.dp),
 		) {
 			Text(
-				text = "Tap to pick subjects",
+				text = if (total == 0) "Draw over a subject" else "Tap or draw to pick subjects",
 				style = OpenMoshType.Heading,
 				color = OpenMoshColors.TextPrimary,
 				maxLines = 1,
@@ -170,12 +215,20 @@ fun SubjectPicker(
 			modifier = Modifier
 				.align(Alignment.BottomCenter)
 				.fillMaxWidth()
+				.onSizeChanged { panelHeight = it.height }
 				.background(OpenMoshColors.Surface, PanelShape)
 				.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
 				.padding(12.dp),
 		) {
-			PickerRow("${selectedIds.size} of $total picked") {
-				if (selectedIds.size < total) OptionChip("Pick all", on = false, onClick = onSelectAll)
+			val picked = picks.selectedIds.size
+			val status = when {
+				picks.busy -> "Finding the subject…"
+				total == 0 -> "Nothing picked yet"
+				else -> "$picked of $total picked"
+			}
+			PickerRow(status) {
+				if (picks.canUndo) OptionChip("Undo", on = false, onClick = picks::undo)
+				if (picked < total && !picks.busy) OptionChip("Pick all", on = false, onClick = picks::pickAll)
 			}
 			PickerRow("Mosh") {
 				OptionChip("Background", maskMode == SubjectMaskMode.BACKGROUND) { onMaskMode(SubjectMaskMode.BACKGROUND) }
@@ -183,6 +236,60 @@ fun SubjectPicker(
 			}
 		}
 	}
+}
+
+private val BrushRadius = 14.dp
+private val DeleteRadius = 11.dp
+private val DeleteReach = 22.dp
+private val MarkSpacing = 30.dp
+private val HeaderHeight = 56.dp
+
+private fun PhotoSegmentation.marksIn(photo: Rect, area: Rect, spacing: Float) = placeMarks(
+	subjects.map { subject ->
+		val (anchorX, anchorY) = subject.anchor
+		val box = Rect(
+			photo.toScreen(subject.startX.toFloat() / maskWidth, subject.startY.toFloat() / maskHeight),
+			photo.toScreen(
+				(subject.startX + subject.width).toFloat() / maskWidth,
+				(subject.startY + subject.height).toFloat() / maskHeight,
+			),
+		)
+		Triple(subject.id, box, photo.toScreen((anchorX + 0.5f) / maskWidth, (anchorY + 0.5f) / maskHeight))
+	},
+	area,
+	spacing,
+)
+
+private fun DrawScope.drawDelete(at: Offset) {
+	val arm = 3.8.dp.toPx()
+	drawCircle(OpenMoshColors.TextPrimary, DeleteRadius.toPx(), at)
+	for (tilt in listOf(Offset(arm, arm), Offset(arm, -arm))) {
+		drawLine(OpenMoshColors.Ink, at - tilt, at + tilt, strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+	}
+}
+
+/** Where the photo sits on a screen of [size]. */
+private fun PhotoSegmentation.fitIn(size: Size): Rect {
+	val (w, h) = RenderSizing.fitSize(maskWidth, maskHeight, size.width.roundToInt(), size.height.roundToInt())
+	return Rect(Offset((size.width - w) / 2f, (size.height - h) / 2f), Size(w.toFloat(), h.toFloat()))
+}
+
+private fun Rect.toPhoto(at: Offset) = Offset((at.x - left) / width, (at.y - top) / height)
+
+private fun Rect.toScreen(x: Float, y: Float) = Offset(left + x * width, top + y * height)
+
+private fun Rect.toStroke(points: List<Offset>, radius: Float) = SubjectStroke(
+	points = FloatArray(points.size * 2) { i -> toPhoto(points[i / 2]).let { if (i % 2 == 0) it.x else it.y } },
+	radius = radius / width,
+)
+
+private fun DrawScope.drawPaint(points: List<Offset>, radius: Float, color: Color) {
+	if (points.isEmpty()) return
+	val path = Path().apply {
+		moveTo(points[0].x, points[0].y)
+		for (point in points) lineTo(point.x, point.y)
+	}
+	drawPath(path, color, style = Stroke(radius * 2, cap = StrokeCap.Round, join = StrokeJoin.Round))
 }
 
 @Composable
@@ -208,6 +315,7 @@ fun SubjectFinder(
 	accent: Color,
 	picked: Int,
 	found: Int,
+	canDraw: Boolean,
 	onDetector: (SubjectMaskDetector) -> Unit,
 	onPick: () -> Unit,
 ) {
@@ -219,8 +327,13 @@ fun SubjectFinder(
 	) {
 		FinderWord("Anything", detector == SubjectMaskDetector.ANY, accent) { onDetector(SubjectMaskDetector.ANY) }
 		FinderWord("People", detector == SubjectMaskDetector.PERSON, accent) { onDetector(SubjectMaskDetector.PERSON) }
-		if (found > 0) {
-			FinderWord(if (picked < found) "Pick $picked/$found" else "Pick", on = false, accent, onPick)
+		if (canDraw) {
+			val label = when {
+				found == 0 -> "Draw"
+				picked < found -> "Pick $picked/$found"
+				else -> "Pick"
+			}
+			FinderWord(label, on = false, accent, onPick)
 		}
 	}
 }
