@@ -88,4 +88,12 @@ class PresetTest {
 		assertEquals("#00194d", chain[0].values["shadowColor"])
 		assertEquals("thermal", chain[1].values["palette"])
 	}
+
+	@Test
+	fun aBlankNameKeepsTheOldOne() {
+		val preset = Preset(id = "p", name = "Glitch Mix", effects = emptyList())
+		assertEquals("Night bus", preset.renamed("  Night bus ").name)
+		assertEquals(preset, preset.renamed("   "))
+		assertEquals(Preset.NAME_LENGTH, preset.renamed("x".repeat(90)).name.length)
+	}
 }
