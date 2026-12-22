@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -232,6 +234,28 @@ fun SplitText(
 		},
 	)
 }
+
+/** Shades the picture at its top or bottom, under what is written there. */
+@Composable
+fun BoxScope.Scrim(at: Alignment, height: Int, strength: Float) {
+	val stops = ScrimStops.map { (stop, share) -> stop to Color.Black.copy(alpha = strength * share) }
+	Box(
+		Modifier
+			.align(at)
+			.fillMaxWidth()
+			.height(height.dp)
+			.background(
+				if (at == Alignment.TopCenter) {
+					Brush.verticalGradient(*stops.map { (stop, color) -> 1f - stop to color }.reversed().toTypedArray())
+				} else {
+					Brush.verticalGradient(*stops.toTypedArray())
+				},
+			),
+	)
+}
+
+/** Dark where the words are, then gone without a visible edge. */
+private val ScrimStops = listOf(0f to 0f, 0.25f to 0.22f, 0.5f to 0.62f, 0.75f to 0.9f, 1f to 1f)
 
 /** A sheet that looks like the tweak view's panel. */
 @OptIn(ExperimentalMaterial3Api::class)
