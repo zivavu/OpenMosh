@@ -78,6 +78,7 @@ Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the
 - The crosswarp, cross zoom and cube transitions in the upload-screen demo come from [gl-transitions](https://gl-transitions.com/) (MIT).
 - [mediabunny](https://github.com/Vanilagy/mediabunny) does the muxing and the proxy transcodes.
 - [Draco](https://github.com/google/draco) (Apache 2.0) and [meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT) unpack compressed models.
+- The Android app finds what you draw over with [MediaPipe](https://github.com/google-ai-edge/mediapipe)'s MagicTouch model (Apache 2.0).
 - [lucide](https://lucide.dev/) does the icons.
 - Type is Archivo and JetBrains Mono via [Fontsource](https://fontsource.org/), plus the display faces in `public/fonts`, all under the SIL Open Font License.
 

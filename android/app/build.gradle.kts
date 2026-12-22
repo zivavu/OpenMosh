@@ -53,5 +53,6 @@ dependencies {
 	implementation(libs.activity.compose)
 	implementation(libs.mlkit.segmentation.selfie)
 	implementation(libs.mlkit.segmentation.subject)
+	implementation(libs.litert)
 	testImplementation(libs.junit)
 }
