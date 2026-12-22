@@ -77,6 +77,18 @@ may run an older catalog than the web.
   (`SliderRow`'s lambdas) and the chain goes to the renderer through `liveChain`.
 - `EffectParams` ports the web's `visibleWhen` rules by hand; a test fails on a new one.
 
+## Subjects
+
+- "Anything" subjects on a photo come from ML Kit, plus whatever the user draws over. ML Kit takes
+  no hints, so drawings go through the bundled MagicTouch model (`MagicTouch`, LiteRT, offline).
+  People and the live camera stay on ML Kit alone.
+- `DrawnSubjectFinder` reads the drawing first: a line means the whole object under it, a painted
+  or circled area can be a part of one. Where the model finds nothing the paint itself is the
+  subject, so a drawing never fails. MagicTouch wants thin hints; fat ones bleed.
+- `SubjectPicks` holds a photo's subjects, what's picked and the undo. A part drawn out of a picked
+  subject takes its place in the selection. A tap toggles a subject, its × deletes it;
+  `placeMarks` keeps the ×s clear of the badges and the panels.
+
 ## Conventions
 
 - Tabs, like the web code (`.editorconfig`).

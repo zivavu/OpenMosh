@@ -54,21 +54,23 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
-import com.openmosh.engine.PhotoSegmentation
 import com.openmosh.engine.Preset
 import com.openmosh.engine.StarterPresets
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskMode
 import com.openmosh.engine.SubjectMaskProcessor
+import com.openmosh.engine.SubjectStroke
 import com.openmosh.engine.gl.ChainLink
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 	private lateinit var view: MoshView
@@ -84,10 +86,9 @@ class MainActivity : ComponentActivity() {
 	private var pendingTakePhotoAfterPermission = false
 	private var hasPhoto by mutableStateOf(false)
 	private var currentPhotoBitmap: Bitmap? = null
-	private var segmentedPhotoBitmap: Bitmap? = null
-	private var segmentedPhotoDetector: SubjectMaskDetector? = null
-	private var photoSegmentation by mutableStateOf<PhotoSegmentation?>(null)
-	private var selectedSubjectIds by mutableStateOf<Set<Int>>(emptySet())
+	/** The current photo's subjects by detector, so drawn ones survive a look at the other. */
+	private val picksByDetector = mutableMapOf<SubjectMaskDetector, SubjectPicks>()
+	private var subjectPicks by mutableStateOf<SubjectPicks?>(null)
 	private var photoRevision by mutableIntStateOf(0)
 	private var cameraFrontFacing by mutableStateOf(false)
 	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
@@ -109,7 +110,7 @@ class MainActivity : ComponentActivity() {
 		view = MoshView(this, pack)
 		cameraFeed = CameraFeed(this)
 		audioController = AudioSourceController(this)
-		subjectSegmenter = SubjectSegmenter()
+		subjectSegmenter = SubjectSegmenter(assets)
 		audioController.onStateChanged = { next -> runOnUiThread { audioState = next } }
 		view.audioController = audioController
 		view.onCameraSurfaceReady = { st ->
@@ -162,11 +163,7 @@ class MainActivity : ComponentActivity() {
 				if (uri != null) {
 					PhotoLoader.load(contentResolver, uri)?.let { bmp ->
 						currentPhotoBitmap = bmp
-						segmentedPhotoBitmap = null
-						segmentedPhotoDetector = null
-						photoSegmentation = null
-						selectedSubjectIds = emptySet()
-						view.clearSubjectMask()
+						clearSubjects()
 						disableCamera()
 						view.setSource(bmp)
 						hasPhoto = true
@@ -402,36 +399,45 @@ class MainActivity : ComponentActivity() {
 				}
 				val bmp = currentPhotoBitmap ?: return@LaunchedEffect
 				val detector = subjectMaskDetector
-				if (!hasPhoto || (segmentedPhotoBitmap === bmp && segmentedPhotoDetector == detector)) {
+				if (!hasPhoto) return@LaunchedEffect
+				picksByDetector[detector]?.takeIf { it.detected || it.edited }?.let {
+					subjectPicks = it
+					photoMaskBusy = false
 					return@LaunchedEffect
 				}
 				photoMaskBusy = true
 				var retryDownload = false
+				fun stillCurrent() = currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector
+				fun letDraw() {
+					if (detector != SubjectMaskDetector.ANY || !stillCurrent()) return
+					subjectPicks = picksByDetector.getOrPut(detector) {
+						SubjectPicks(subjectSegmenter.emptySegmentation(bmp), detected = false)
+					}
+				}
 				try {
 					when (val result = subjectSegmenter.segmentPhoto(bmp, detector)) {
 						is PhotoMaskResult.Ready -> {
-							if (currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector) {
+							if (stillCurrent() && picksByDetector[detector]?.edited != true) {
 								val seg = result.segmentation
-								val allIds = seg.subjects.map { it.id }.toSet()
-								segmentedPhotoBitmap = bmp
-								segmentedPhotoDetector = detector
-								photoSegmentation = seg
-								selectedSubjectIds = allIds
-								view.setSubjectMask(seg.combinedMask)
+								val picks = SubjectPicks(seg)
+								picksByDetector[detector] = picks
+								subjectPicks = picks
 								if (!SubjectMaskProcessor.hasSubject(seg.combinedMask)) {
 									toastMessage = if (detector == SubjectMaskDetector.PERSON) {
 										"No person found in this photo"
 									} else {
-										"No subject found in this photo"
+										"No subject found. Tap Draw to add one"
 									}
 								}
 							}
 						}
 						PhotoMaskResult.ModelDownloading -> {
+							letDraw()
 							toastMessage = "Downloading subject model..."
 							retryDownload = true
 						}
 						PhotoMaskResult.Failed -> {
+							letDraw()
 							toastMessage = "Could not detect subject"
 						}
 					}
@@ -440,9 +446,20 @@ class MainActivity : ComponentActivity() {
 				}
 				if (retryDownload) {
 					delay(3500)
-					if (currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector) {
+					if (stillCurrent()) {
 						maskRetrySeq++
 					}
+				}
+			}
+
+			val picks = subjectPicks
+			LaunchedEffect(picks, picks?.selection) {
+				if (picks == null) return@LaunchedEffect
+				if (picks.detected || picks.edited) {
+					val picked = picks.selection
+					view.setSubjectMask(withContext(Dispatchers.Default) { picked.mask() })
+				} else {
+					view.clearSubjectMask()
 				}
 			}
 
@@ -690,11 +707,7 @@ class MainActivity : ComponentActivity() {
 						takingPhoto = false
 						cameraWasLiveBeforeTakePhoto = false
 						currentPhotoBitmap = bmp
-						segmentedPhotoBitmap = null
-						segmentedPhotoDetector = null
-						photoSegmentation = null
-						selectedSubjectIds = emptySet()
-						view.clearSubjectMask()
+						clearSubjects()
 						disableCamera(persist = true)
 						view.setSource(bmp)
 						hasPhoto = true
@@ -756,26 +769,15 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			fun toggleSubjectId(subjectId: Int) {
-				val seg = photoSegmentation ?: return
-				val next = if (subjectId in selectedSubjectIds) {
-					selectedSubjectIds - subjectId
-				} else {
-					selectedSubjectIds + subjectId
+			fun drawSubject(stroke: SubjectStroke) {
+				val photo = currentPhotoBitmap ?: return
+				val drawnOn = subjectPicks ?: return
+				scope.launch {
+					val found = drawnOn.draw(stroke) { strokes, w, h ->
+						subjectSegmenter.segmentDrawn(photo, strokes, w, h)
+					}
+					if (!found) toastMessage = "Could not find a subject there"
 				}
-				selectedSubjectIds = next
-				val mask = if (next.size == seg.subjects.size) {
-					seg.combinedMask
-				} else {
-					SubjectMaskProcessor.composeSubjects(seg, next)
-				}
-				view.setSubjectMask(mask)
-			}
-
-			fun selectAllSubjects() {
-				val seg = photoSegmentation ?: return
-				selectedSubjectIds = seg.subjects.map { it.id }.toSet()
-				view.setSubjectMask(seg.combinedMask)
 			}
 
 			val activeSaved = isSaved(activeItem)
@@ -807,12 +809,8 @@ class MainActivity : ComponentActivity() {
 				disableCamera(persist = true)
 				hasPhoto = false
 				currentPhotoBitmap = null
-				segmentedPhotoBitmap = null
-				segmentedPhotoDetector = null
-				photoSegmentation = null
-				selectedSubjectIds = emptySet()
+				clearSubjects()
 				subjectSegmenter.resetStream()
-				view.clearSubjectMask()
 				view.clearSource()
 			}
 
@@ -937,14 +935,11 @@ class MainActivity : ComponentActivity() {
 							)
 						}
 
-						val activeSeg = photoSegmentation
-						if (pickingSubjects && activeSeg != null && activeSeg.subjects.isNotEmpty() && !previewOpen) {
+						if (pickingSubjects && picks != null && !previewOpen) {
 							SubjectPicker(
-								segmentation = activeSeg,
-								selectedIds = selectedSubjectIds,
+								picks = picks,
 								maskMode = subjectMaskMode,
-								onToggleSubject = ::toggleSubjectId,
-								onSelectAll = ::selectAllSubjects,
+								onDraw = ::drawSubject,
 								onMaskMode = {
 									subjectMaskMode = it
 									settings.subjectMaskMode = it
@@ -1068,12 +1063,13 @@ class MainActivity : ComponentActivity() {
 								.safeDrawingPadding()
 								.padding(start = 12.dp, top = 64.dp),
 						) {
-							val found = photoSegmentation?.subjects.orEmpty().size
+							val anyPicks = picks.takeIf { subjectMaskDetector == SubjectMaskDetector.ANY }
 							SubjectFinder(
 								detector = subjectMaskDetector,
 								accent = subjectMaskMode.accent,
-								picked = selectedSubjectIds.size,
-								found = if (subjectMaskDetector == SubjectMaskDetector.ANY) found else 0,
+								picked = anyPicks?.selectedIds.orEmpty().size,
+								found = anyPicks?.segmentation?.subjects.orEmpty().size,
+								canDraw = anyPicks != null,
 								onDetector = { next ->
 									if (next != subjectMaskDetector) {
 										subjectMaskDetector = next
@@ -1213,16 +1209,18 @@ class MainActivity : ComponentActivity() {
 		syncAudioSuppression()
 	}
 
+	private fun clearSubjects() {
+		picksByDetector.clear()
+		subjectPicks = null
+		view.clearSubjectMask()
+	}
+
 	private fun enableCamera(persist: Boolean = true) {
 		cameraReady = false
 		cameraEnabled = true
 		if (persist) feedSettings.cameraEnabled = true
-		segmentedPhotoBitmap = null
-		segmentedPhotoDetector = null
-		photoSegmentation = null
-		selectedSubjectIds = emptySet()
+		clearSubjects()
 		subjectSegmenter.resetStream()
-		view.clearSubjectMask()
 		cameraFeed.analysisEnabled = !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
 		view.setCameraActive(true)
 		val st = view.cameraSurfaceTexture
@@ -1237,12 +1235,8 @@ class MainActivity : ComponentActivity() {
 		cameraFeed.analysisEnabled = false
 		cameraFeed.stop()
 		if (wasCamera) {
-			segmentedPhotoBitmap = null
-			segmentedPhotoDetector = null
-			photoSegmentation = null
-			selectedSubjectIds = emptySet()
+			clearSubjects()
 			subjectSegmenter.resetStream()
-			view.clearSubjectMask()
 			if (hasPhoto) photoRevision++
 		}
 		view.setCameraActive(false)

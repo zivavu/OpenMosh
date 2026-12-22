@@ -1,5 +1,6 @@
 package com.openmosh.app
 
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.media.Image
 import android.util.Log
@@ -11,10 +12,12 @@ import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter as MlKitSubjectSegmenter
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+import com.openmosh.engine.DrawnSubjectFinder
 import com.openmosh.engine.PhotoSegmentation
 import com.openmosh.engine.SubjectMaskData
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskProcessor
+import com.openmosh.engine.SubjectStroke
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -37,8 +40,10 @@ sealed interface PhotoMaskResult {
  * - Selfie Segmentation (`STREAM_MODE`) for fast real-time live camera person masking
  * - Selfie Segmentation (`SINGLE_IMAGE_MODE`) for static portrait photos
  * - Subject Segmentation (Play Services) for cutting out any foreground object, pet, or person on static photos
+ * - [MagicTouch] for whatever the user draws over on a static photo
  */
-class SubjectSegmenter {
+class SubjectSegmenter(assets: AssetManager) {
+	private val magicTouch = MagicTouch(assets)
 	private val lock = Any()
 	private var streamClient: Segmenter? = null
 	private var singleClient: Segmenter? = null
@@ -236,6 +241,20 @@ class SubjectSegmenter {
 		}
 	}
 
+	/** No subjects yet, at the size [segmentPhoto] would find them in. */
+	fun emptySegmentation(bitmap: Bitmap): PhotoSegmentation {
+		val (w, h) = maskSize(bitmap, PHOTO_SUBJECT_MAX_SIDE)
+		return PhotoSegmentation.empty(w, h)
+	}
+
+	/** The subject under [strokes] as a [width] x [height] mask, or null when the model can't run. */
+	suspend fun segmentDrawn(bitmap: Bitmap, strokes: List<SubjectStroke>, width: Int, height: Int): SubjectMaskData? =
+		withContext(Dispatchers.Default) {
+			runCatching {
+				magicTouch.lookingAt(bitmap) { model -> DrawnSubjectFinder(width, height, model).find(strokes) }
+			}.onFailure { Log.w(TAG, "drawn subject segmentation failed", it) }.getOrNull()
+		}
+
 	private fun isModelDownloading(err: Exception): Boolean {
 		if (err is MlKitException && err.errorCode == MlKitException.UNAVAILABLE) return true
 		val msg = err.message.orEmpty()
@@ -254,16 +273,22 @@ class SubjectSegmenter {
 			singleClient = null
 			subjectClient = null
 		}
+		// Off the main thread: closing waits for a drawing still being worked out.
+		worker.execute { magicTouch.close() }
 		worker.shutdown()
 	}
 
 	private fun downscaleForMask(bitmap: Bitmap, maxSide: Int): Bitmap {
-		val maxDim = max(bitmap.width, bitmap.height)
-		if (maxDim <= maxSide) return bitmap
-		val scale = maxSide.toFloat() / maxDim
-		val w = max(1, (bitmap.width * scale).roundToInt())
-		val h = max(1, (bitmap.height * scale).roundToInt())
+		val (w, h) = maskSize(bitmap, maxSide)
+		if (w == bitmap.width && h == bitmap.height) return bitmap
 		return Bitmap.createScaledBitmap(bitmap, w, h, true)
+	}
+
+	private fun maskSize(bitmap: Bitmap, maxSide: Int): Pair<Int, Int> {
+		val maxDim = max(bitmap.width, bitmap.height)
+		if (maxDim <= maxSide) return bitmap.width to bitmap.height
+		val scale = maxSide.toFloat() / maxDim
+		return max(1, (bitmap.width * scale).roundToInt()) to max(1, (bitmap.height * scale).roundToInt())
 	}
 
 	private inline fun quietly(block: () -> Unit) {
