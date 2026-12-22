@@ -22,19 +22,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -42,16 +33,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -67,27 +48,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
-import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.PhotoSegmentation
 import com.openmosh.engine.Preset
-import com.openmosh.engine.RenderSizing
 import com.openmosh.engine.StarterPresets
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskMode
@@ -247,7 +217,7 @@ class MainActivity : ComponentActivity() {
 			val liveChain = remember { mutableStateOf<Pair<String, List<ChainLink>>?>(null) }
 			var showingLibrary by remember { mutableStateOf(false) }
 			var showingAudio by remember { mutableStateOf(false) }
-			var showingPhotoSource by remember { mutableStateOf(false) }
+			var showingSources by remember { mutableStateOf(false) }
 			var pickingSubjects by remember { mutableStateOf(false) }
 			var audioReactiveMode by remember { mutableStateOf(settings.audioReactiveMode) }
 			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
@@ -594,7 +564,7 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			fun startTweaking(at: Int? = null) {
+			fun startTweaking(at: Int?) {
 				val item = activeItem ?: return
 				tweak = TweakState(item.links, at) { links, settled ->
 					liveChain.value = item.id to links
@@ -806,7 +776,6 @@ class MainActivity : ComponentActivity() {
 				view.setSubjectMask(seg.combinedMask)
 			}
 
-			val savedBadgeCount = savedPresets.size + StarterPresets.ALL.count { it.id in likedStarterIds }
 			val activeSaved = isSaved(activeItem)
 			val previewOpen = capturedMedia != null
 			val maskButton = when (subjectMaskMode) {
@@ -831,7 +800,7 @@ class MainActivity : ComponentActivity() {
 			}
 
 			BackHandler(
-				enabled = hasInput && !takingPhoto && !pickingSubjects && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingPhotoSource && !choosingCount && !isRecording,
+				enabled = hasInput && !takingPhoto && !pickingSubjects && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && !isRecording,
 			) {
 				disableCamera(persist = true)
 				hasPhoto = false
@@ -854,12 +823,11 @@ class MainActivity : ComponentActivity() {
 					AndroidView(modifier = Modifier.fillMaxSize(), factory = { view })
 
 					if (takingPhoto) {
-						PhotoCaptureOverlay(
+						PhotoCapture(
 							cameraReady = cameraReady,
-							canFlipCamera = canFlipCamera,
 							busy = captureBusy,
-							shutterFlash = shutterFlash,
-							onFlipCamera = ::flipCamera,
+							flash = shutterFlash,
+							onFlip = (::flipCamera).takeIf { canFlipCamera },
 							onShutter = ::snapPhotoFromViewfinder,
 							onCancel = ::cancelTakingPhoto,
 						)
@@ -917,19 +885,7 @@ class MainActivity : ComponentActivity() {
 							}
 						}
 
-						// Quick camera-shutter flash feedback
-						AnimatedVisibility(
-							visible = shutterFlash,
-							enter = fadeIn(),
-							exit = fadeOut(),
-							modifier = Modifier.fillMaxSize(),
-						) {
-							Box(
-								Modifier
-									.fillMaxSize()
-									.background(Color.White.copy(alpha = 0.65f)),
-							)
-						}
+						ShutterFlash(shutterFlash)
 
 						AnimatedVisibility(
 							visible = bookmarkBurst,
@@ -937,170 +893,83 @@ class MainActivity : ComponentActivity() {
 							exit = scaleOut(targetScale = 1.2f) + fadeOut(),
 							modifier = Modifier.align(Alignment.Center),
 						) {
-							Icon(
-								imageVector = MoshIcons.BookmarkFilled,
-								contentDescription = null,
-								tint = OpenMoshColors.Live.copy(alpha = 0.92f),
-								modifier = Modifier.size(72.dp),
-							)
+							SaveBurst()
 						}
 
-						AnimatedVisibility(
-							visible = cameraEnabled && !cameraReady && !previewOpen,
-							enter = fadeIn(),
-							exit = fadeOut(),
-							modifier = Modifier.align(Alignment.Center),
-						) {
-							Row(
-								verticalAlignment = Alignment.CenterVertically,
-								horizontalArrangement = Arrangement.spacedBy(10.dp),
-								modifier = Modifier
-									.clip(RoundedCornerShape(999.dp))
-									.background(OpenMoshColors.ScrimGlass)
-									.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-									.padding(horizontal = 16.dp, vertical = 10.dp),
-							) {
-								CircularProgressIndicator(
-									color = OpenMoshColors.Live,
-									strokeWidth = 2.dp,
-									modifier = Modifier.size(16.dp),
-								)
-								Text(
-									text = "Starting camera...",
-									color = OpenMoshColors.TextPrimary,
-									fontSize = 13.sp,
-									fontWeight = FontWeight.Medium,
-								)
-							}
-						}
+						CameraStarting(cameraEnabled && !cameraReady && !previewOpen, Modifier.align(Alignment.Center))
 
 						if (!pickingSubjects) {
+							val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 							FeedOverlay(
-								activeTab = activeTab,
+								tab = activeTab,
 								item = activeItem,
-								chromeVisible = chromeVisible && !showingTweak && !previewOpen,
-							peekingOriginal = peekingOriginal,
-							captureMode = captureMode,
-							isRecording = isRecording && !previewOpen,
-							recordingSeconds = recordingSeconds,
-							maxRecordingSeconds = MAX_RECORDING_SECONDS,
-							captureBusy = captureBusy || (cameraEnabled && !cameraReady),
-							toast = toastMessage,
-							onSelectTab = { activeTab = it },
-							onSelectCaptureMode = { captureMode = it },
-							onShutterClick = ::handleShutterClick,
-							onEffectChipClick = { idx ->
-								startTweaking(at = idx)
-							},
-							topLeftAction = {
-								TopIconButton(
-									icon = MoshIcons.Layers,
-									contentDescription = "Saved presets",
-									onClick = { showingLibrary = true },
-									badge = savedBadgeCount,
-								)
-							},
-							topRightAction = {
-								Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-									TopIconButton(
-										icon = MoshIcons.Camera,
-										contentDescription = if (cameraEnabled) "Stop camera" else "Use camera",
-										tint = if (cameraEnabled) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-										active = cameraEnabled,
-										onClick = { toggleCamera() },
-									)
-									TopIconButton(
-										icon = MoshIcons.Photo,
-										contentDescription = "Photo source",
-										onClick = {
-											if (hasAnyCamera) {
-												showingPhotoSource = true
-											} else {
-												pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-											}
-										},
-									)
-								}
-							},
-							railContent = {
-								if (cameraEnabled && canFlipCamera) {
-									RailAction(
-										icon = MoshIcons.FlipCamera,
-										label = "Flip",
-										onClick = { flipCamera() },
-									)
-								}
-								RailAction(
-									icon = maskButton.icon,
-									label = maskButton.label,
-									tint = maskButton.tint,
-									activeBorder = maskButton.border,
-									onClick = ::cycleSubjectMask,
-								)
-								RailAction(
-									icon = audioButton.icon,
-									label = audioButton.label,
-									tint = audioButton.tint,
-									activeBorder = audioButton.border,
-									onClick = { showingAudio = true },
-								)
-								RailAction(
-									icon = if (activeSaved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
-									label = if (activeSaved) "Saved" else "Save",
-									tint = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-									activeBorder = if (activeSaved) OpenMoshColors.Live else OpenMoshColors.LineStrong,
-									onClick = { toggleSave(activeItem) },
-									enabled = activeItem != null,
-								)
-								RailAction(
-									icon = MoshIcons.Sliders,
-									label = "Tweak",
-									onClick = { startTweaking() },
-									enabled = activeItem != null,
-								)
-								if (activeTab == FeedTab.RANDOM) {
-									RailAction(
-										icon = MoshIcons.Dice,
-										label = count.label(),
-										onClick = { choosingCount = true },
-									)
-								}
-							},
+								saved = activeSaved,
+								visible = chromeVisible && !showingTweak && !previewOpen,
+								peeking = peekingOriginal,
+								capture = CaptureControls(
+									mode = captureMode,
+									recording = isRecording && !previewOpen,
+									seconds = recordingSeconds,
+									maxSeconds = MAX_RECORDING_SECONDS,
+									enabled = !captureBusy && (!cameraEnabled || cameraReady),
+									onMode = { captureMode = it },
+									onShutter = ::handleShutterClick,
+								),
+								rail = buildList {
+									if (cameraEnabled && canFlipCamera) {
+										add(RailTool(MoshIcons.FlipCamera, "Flip", "Flip camera") { flipCamera() })
+									}
+									add(RailTool(maskButton.icon, maskButton.label, maskButton.description, maskButton.tint, ::cycleSubjectMask))
+									add(RailTool(audioButton.icon, audioButton.label, audioButton.description, audioButton.tint) { showingAudio = true })
+									if (activeTab == FeedTab.RANDOM) {
+										add(
+											RailTool(MoshIcons.Dice, count.label(), "Effects per mosh", OpenMoshColors.Mosh) {
+												choosingCount = true
+											},
+										)
+									}
+								},
+								sourceIcon = if (cameraEnabled) MoshIcons.Camera else MoshIcons.Photo,
+								split = { pager.currentPageOffsetFraction * SWIPE_SPLIT },
+								toast = toastMessage,
+								onTab = { activeTab = it },
+								onLibrary = { showingLibrary = true },
+								onSource = { showingSources = true },
+								onSave = { toggleSave(activeItem) },
+								onTweak = ::startTweaking,
 							)
 						}
 
 						val activeSeg = photoSegmentation
 						if (pickingSubjects && activeSeg != null && activeSeg.subjects.isNotEmpty() && !previewOpen) {
-							SubjectPickerOverlay(
+							SubjectPicker(
 								segmentation = activeSeg,
 								selectedIds = selectedSubjectIds,
 								maskMode = subjectMaskMode,
 								onToggleSubject = ::toggleSubjectId,
 								onSelectAll = ::selectAllSubjects,
-								onToggleMaskSide = {
-									val next = if (subjectMaskMode == SubjectMaskMode.BACKGROUND) {
-										SubjectMaskMode.SUBJECT
-									} else {
-										SubjectMaskMode.BACKGROUND
-									}
-									subjectMaskMode = next
-									settings.subjectMaskMode = next
+								onMaskMode = {
+									subjectMaskMode = it
+									settings.subjectMaskMode = it
 								},
 								onDone = { pickingSubjects = false },
 							)
 						}
 
-						if (showingPhotoSource) {
-							PhotoSourceSheet(
-								onTakePhoto = {
-									showingPhotoSource = false
-									requestTakePhoto()
-								},
-								onPickGallery = {
-									showingPhotoSource = false
-									pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-								},
-								onDismiss = { showingPhotoSource = false },
+						if (showingSources) {
+							fun chosen(action: () -> Unit): () -> Unit = {
+								showingSources = false
+								action()
+							}
+							SourceSheet(
+								PictureSources(
+									onCamera = chosen { if (!cameraEnabled) toggleCamera() }.takeIf { hasAnyCamera },
+									onTakePhoto = chosen(::requestTakePhoto).takeIf { hasAnyCamera },
+									onGallery = chosen(::pickPhoto),
+									onLastPhoto = chosen { disableCamera() }.takeIf { cameraEnabled && hasPhoto },
+									cameraOn = cameraEnabled,
+								),
+								onDismiss = { showingSources = false },
 							)
 						}
 
@@ -1193,57 +1062,25 @@ class MainActivity : ComponentActivity() {
 							enter = fadeIn(),
 							exit = fadeOut(),
 							modifier = Modifier
-								.align(Alignment.TopCenter)
+								.align(Alignment.TopStart)
 								.safeDrawingPadding()
-								.padding(top = 62.dp),
+								.padding(start = 12.dp, top = 64.dp),
 						) {
-							val subjects = photoSegmentation?.subjects.orEmpty()
-							val showPick = subjectMaskDetector == SubjectMaskDetector.ANY && subjects.isNotEmpty()
-							val maskAccent = if (subjectMaskMode == SubjectMaskMode.BACKGROUND) {
-								OpenMoshColors.Live
-							} else {
-								OpenMoshColors.Mosh
-							}
-							Row(
-								horizontalArrangement = Arrangement.spacedBy(8.dp),
-								verticalAlignment = Alignment.CenterVertically,
-							) {
-								SubjectDetectorPill(
-									selected = subjectMaskDetector,
-									accent = maskAccent,
-									onSelect = { next ->
-										if (next != subjectMaskDetector) {
-											subjectMaskDetector = next
-											settings.subjectMaskDetector = next
-											if (next == SubjectMaskDetector.PERSON) pickingSubjects = false
-										}
-									},
-								)
-								if (showPick) {
-									val subsetActive = selectedSubjectIds.size < subjects.size
-									val label = when {
-										subsetActive -> "Pick (${selectedSubjectIds.size}/${subjects.size})"
-										subjects.size > 1 -> "Pick (${subjects.size})"
-										else -> "Pick"
+							val found = photoSegmentation?.subjects.orEmpty().size
+							SubjectFinder(
+								detector = subjectMaskDetector,
+								accent = subjectMaskMode.accent,
+								picked = selectedSubjectIds.size,
+								found = if (subjectMaskDetector == SubjectMaskDetector.ANY) found else 0,
+								onDetector = { next ->
+									if (next != subjectMaskDetector) {
+										subjectMaskDetector = next
+										settings.subjectMaskDetector = next
+										if (next == SubjectMaskDetector.PERSON) pickingSubjects = false
 									}
-									Text(
-										text = label,
-										color = if (subsetActive) OpenMoshColors.Ink else OpenMoshColors.TextPrimary,
-										fontSize = 12.sp,
-										fontWeight = FontWeight.SemiBold,
-										modifier = Modifier
-											.clip(RoundedCornerShape(999.dp))
-											.background(if (subsetActive) maskAccent else OpenMoshColors.ScrimGlass)
-											.border(
-												1.dp,
-												if (subsetActive) maskAccent else OpenMoshColors.LineStrong,
-												RoundedCornerShape(999.dp),
-											)
-											.clickable { pickingSubjects = true }
-											.padding(horizontal = 12.dp, vertical = 8.dp),
-									)
-								}
-							}
+								},
+								onPick = { pickingSubjects = true },
+							)
 						}
 
 						AnimatedVisibility(
@@ -1255,32 +1092,14 @@ class MainActivity : ComponentActivity() {
 								.safeDrawingPadding()
 								.padding(top = 64.dp),
 						) {
-							Row(
-								verticalAlignment = Alignment.CenterVertically,
-								horizontalArrangement = Arrangement.spacedBy(8.dp),
-								modifier = Modifier
-									.clip(RoundedCornerShape(999.dp))
-									.background(OpenMoshColors.ScrimGlass)
-									.border(1.dp, OpenMoshColors.Live.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-									.padding(horizontal = 14.dp, vertical = 7.dp),
-							) {
-								CircularProgressIndicator(
-									color = OpenMoshColors.Live,
-									strokeWidth = 2.dp,
-									modifier = Modifier.size(14.dp),
-								)
-								Text(
-									text = when {
-										loadingAudioKind == LoadingAudioKind.VIDEO -> "Extracting audio..."
-										loadingAudioKind == LoadingAudioKind.FILE -> "Loading audio..."
-										scanningMicBpm -> "Listening for beat..."
-										else -> "Detecting subject..."
-									},
-									color = OpenMoshColors.TextPrimary,
-									fontSize = 13.sp,
-									fontWeight = FontWeight.Medium,
-								)
-							}
+							StatusPill(
+								when {
+									loadingAudioKind == LoadingAudioKind.VIDEO -> "Extracting audio…"
+									loadingAudioKind == LoadingAudioKind.FILE -> "Loading audio…"
+									scanningMicBpm -> "Listening for the beat…"
+									else -> "Finding the subject…"
+								},
+							) { Spinner(16) }
 						}
 
 						if (showingAudio) {
@@ -1522,7 +1341,6 @@ private fun formatBpmToast(bpm: Double): String {
 	}
 }
 
-/** A roll, rolled again while it comes out dead. The last try stands either way. */
 /** How a mask or audio button looks in its current mode; [accent] is null while it is off. */
 private class ToggleLook(
 	val icon: ImageVector,
@@ -1532,9 +1350,9 @@ private class ToggleLook(
 ) {
 	val on: Boolean get() = accent != null
 	val tint: Color get() = accent ?: OpenMoshColors.TextPrimary
-	val border: Color get() = accent ?: OpenMoshColors.LineStrong
 }
 
+/** A roll, rolled again while it comes out dead. The last try stands either way. */
 private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, count: IntRange): List<ChainLink> {
 	var links = CuratedMosh.roll(pack, random, count)
 	repeat(DEAD_ROLL_RETRIES) {
@@ -1544,479 +1362,6 @@ private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, 
 	return links
 }
 
-@Composable
-private fun SubjectPickerOverlay(
-	segmentation: PhotoSegmentation,
-	selectedIds: Set<Int>,
-	maskMode: SubjectMaskMode,
-	onToggleSubject: (Int) -> Unit,
-	onSelectAll: () -> Unit,
-	onToggleMaskSide: () -> Unit,
-	onDone: () -> Unit,
-) {
-	val accent = if (maskMode == SubjectMaskMode.BACKGROUND) OpenMoshColors.Live else OpenMoshColors.Mosh
-	Box(Modifier.fillMaxSize()) {
-		Canvas(
-			modifier = Modifier
-				.fillMaxSize()
-				.pointerInput(segmentation) {
-					detectTapGestures { offset ->
-						val (fitW, fitH) = RenderSizing.fitSize(
-							segmentation.maskWidth,
-							segmentation.maskHeight,
-							size.width,
-							size.height,
-						)
-						if (fitW <= 0 || fitH <= 0) return@detectTapGestures
-						val left = (size.width - fitW) / 2f
-						val top = (size.height - fitH) / 2f
-						val normX = (offset.x - left) / fitW
-						val normY = (offset.y - top) / fitH
-						SubjectMaskProcessor.hitTestSubject(segmentation, normX, normY)?.let(onToggleSubject)
-					}
-				},
-		) {
-			val (fitW, fitH) = RenderSizing.fitSize(
-				segmentation.maskWidth,
-				segmentation.maskHeight,
-				size.width.roundToInt(),
-				size.height.roundToInt(),
-			)
-			if (fitW <= 0 || fitH <= 0) return@Canvas
-			val imgLeft = (size.width - fitW) / 2f
-			val imgTop = (size.height - fitH) / 2f
-			val cornerR = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-			val badgeR = 14.dp.toPx()
-			val glyphHalf = 5.dp.toPx()
-			val glyphStroke = 2.2.dp.toPx()
-
-			for (subject in segmentation.subjects) {
-				val included = subject.id in selectedIds
-				val x = imgLeft + (subject.startX.toFloat() / segmentation.maskWidth) * fitW
-				val y = imgTop + (subject.startY.toFloat() / segmentation.maskHeight) * fitH
-				val w = (subject.width.toFloat() / segmentation.maskWidth) * fitW
-				val h = (subject.height.toFloat() / segmentation.maskHeight) * fitH
-
-				drawRoundRect(
-					color = if (included) accent.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.4f),
-					topLeft = Offset(x, y),
-					size = Size(w, h),
-					cornerRadius = cornerR,
-					style = Stroke(width = if (included) 2.dp.toPx() else 1.4.dp.toPx()),
-				)
-
-				val cx = x + w * 0.5f
-				val cy = y + h * 0.5f
-				drawCircle(
-					color = if (included) accent else OpenMoshColors.Ink.copy(alpha = 0.78f),
-					radius = badgeR,
-					center = Offset(cx, cy),
-				)
-				if (!included) {
-					drawCircle(
-						color = Color.White.copy(alpha = 0.85f),
-						radius = badgeR,
-						center = Offset(cx, cy),
-						style = Stroke(width = 1.5.dp.toPx()),
-					)
-				}
-				val glyphColor = if (included) OpenMoshColors.Ink else Color.White
-				// Horizontal bar (minus when included, plus when excluded)
-				drawLine(
-					color = glyphColor,
-					start = Offset(cx - glyphHalf, cy),
-					end = Offset(cx + glyphHalf, cy),
-					strokeWidth = glyphStroke,
-					cap = StrokeCap.Round,
-				)
-				if (!included) {
-					drawLine(
-						color = glyphColor,
-						start = Offset(cx, cy - glyphHalf),
-						end = Offset(cx, cy + glyphHalf),
-						strokeWidth = glyphStroke,
-						cap = StrokeCap.Round,
-					)
-				}
-			}
-		}
-
-		// Top bar
-		Box(
-			Modifier
-				.fillMaxWidth()
-				.height(112.dp)
-				.align(Alignment.TopCenter)
-				.background(Brush.verticalGradient(listOf(Color(0xB8000000), Color.Transparent))),
-		)
-		Row(
-			verticalAlignment = Alignment.CenterVertically,
-			modifier = Modifier
-				.fillMaxWidth()
-				.align(Alignment.TopCenter)
-				.safeDrawingPadding()
-				.padding(horizontal = 14.dp, vertical = 10.dp),
-		) {
-			Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
-				if (selectedIds.size < segmentation.subjects.size) {
-					Text(
-						text = "All",
-						color = OpenMoshColors.TextPrimary,
-						fontSize = 13.sp,
-						fontWeight = FontWeight.SemiBold,
-						modifier = Modifier
-							.clip(RoundedCornerShape(999.dp))
-							.background(OpenMoshColors.ScrimGlass)
-							.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-							.clickable(onClick = onSelectAll)
-							.padding(horizontal = 14.dp, vertical = 8.dp),
-					)
-				}
-			}
-			Text(
-				text = "Tap subjects to toggle",
-				color = OpenMoshColors.TextPrimary,
-				fontSize = 14.sp,
-				fontWeight = FontWeight.SemiBold,
-			)
-			Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.weight(1f)) {
-				TopIconButton(
-					icon = MoshIcons.Check,
-					contentDescription = "Done",
-					tint = accent,
-					active = true,
-					onClick = onDone,
-				)
-			}
-		}
-
-		// Bottom status + mask side toggle
-		Box(
-			Modifier
-				.fillMaxWidth()
-				.height(120.dp)
-				.align(Alignment.BottomCenter)
-				.background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xC0000000)))),
-		)
-		Row(
-			verticalAlignment = Alignment.CenterVertically,
-			horizontalArrangement = Arrangement.spacedBy(10.dp),
-			modifier = Modifier
-				.align(Alignment.BottomCenter)
-				.safeDrawingPadding()
-				.padding(bottom = 24.dp),
-		) {
-			Text(
-				text = "${selectedIds.size} of ${segmentation.subjects.size} selected",
-				color = OpenMoshColors.TextPrimary,
-				fontSize = 13.sp,
-				fontWeight = FontWeight.Medium,
-				modifier = Modifier
-					.clip(RoundedCornerShape(999.dp))
-					.background(OpenMoshColors.ScrimGlass)
-					.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-					.padding(horizontal = 14.dp, vertical = 8.dp),
-			)
-			Text(
-				text = if (maskMode == SubjectMaskMode.BACKGROUND) "Mosh: BG" else "Mosh: Subject",
-				color = OpenMoshColors.Ink,
-				fontSize = 13.sp,
-				fontWeight = FontWeight.SemiBold,
-				modifier = Modifier
-					.clip(RoundedCornerShape(999.dp))
-					.background(accent)
-					.clickable(onClick = onToggleMaskSide)
-					.padding(horizontal = 14.dp, vertical = 8.dp),
-			)
-		}
-	}
-}
-
-@Composable
-private fun SubjectDetectorPill(
-	selected: SubjectMaskDetector,
-	accent: Color,
-	onSelect: (SubjectMaskDetector) -> Unit,
-) {
-	Row(
-		horizontalArrangement = Arrangement.spacedBy(2.dp),
-		verticalAlignment = Alignment.CenterVertically,
-		modifier = Modifier
-			.clip(RoundedCornerShape(999.dp))
-			.background(OpenMoshColors.ScrimGlass)
-			.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-			.padding(3.dp),
-	) {
-		val options = listOf(
-			SubjectMaskDetector.ANY to "Any subject",
-			SubjectMaskDetector.PERSON to "Person",
-		)
-		for ((detector, label) in options) {
-			val active = detector == selected
-			Text(
-				text = label,
-				color = if (active) OpenMoshColors.Ink else OpenMoshColors.TextSecondary,
-				fontSize = 12.sp,
-				fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-				modifier = Modifier
-					.clip(RoundedCornerShape(999.dp))
-					.background(if (active) accent else Color.Transparent)
-					.clickable { onSelect(detector) }
-					.padding(horizontal = 12.dp, vertical = 5.dp),
-			)
-		}
-	}
-}
-
-@Composable
-private fun PhotoCaptureOverlay(
-	cameraReady: Boolean,
-	canFlipCamera: Boolean,
-	busy: Boolean,
-	shutterFlash: Boolean,
-	onFlipCamera: () -> Unit,
-	onShutter: () -> Unit,
-	onCancel: () -> Unit,
-) {
-	Box(Modifier.fillMaxSize()) {
-		Box(
-			Modifier
-				.fillMaxWidth()
-				.height(120.dp)
-				.align(Alignment.TopCenter)
-				.background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent))),
-		)
-		Box(
-			Modifier
-				.fillMaxWidth()
-				.height(180.dp)
-				.align(Alignment.BottomCenter)
-				.background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))),
-		)
-
-		Row(
-			verticalAlignment = Alignment.CenterVertically,
-			modifier = Modifier
-				.fillMaxWidth()
-				.align(Alignment.TopCenter)
-				.safeDrawingPadding()
-				.padding(horizontal = 14.dp, vertical = 10.dp),
-		) {
-			Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
-				TopIconButton(
-					icon = MoshIcons.Close,
-					contentDescription = "Cancel",
-					onClick = onCancel,
-				)
-			}
-			Text(
-				text = "Take a photo",
-				color = OpenMoshColors.TextPrimary,
-				fontSize = 16.sp,
-				fontWeight = FontWeight.SemiBold,
-			)
-			Box(contentAlignment = Alignment.CenterEnd, modifier = Modifier.weight(1f)) {
-				if (canFlipCamera) {
-					TopIconButton(
-						icon = MoshIcons.FlipCamera,
-						contentDescription = "Flip camera",
-						onClick = onFlipCamera,
-					)
-				}
-			}
-		}
-
-		AnimatedVisibility(
-			visible = !cameraReady,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier.align(Alignment.Center),
-		) {
-			Row(
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(10.dp),
-				modifier = Modifier
-					.clip(RoundedCornerShape(999.dp))
-					.background(OpenMoshColors.ScrimGlass)
-					.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-					.padding(horizontal = 16.dp, vertical = 10.dp),
-			) {
-				CircularProgressIndicator(
-					color = OpenMoshColors.Live,
-					strokeWidth = 2.dp,
-					modifier = Modifier.size(16.dp),
-				)
-				Text(
-					text = "Starting camera...",
-					color = OpenMoshColors.TextPrimary,
-					fontSize = 13.sp,
-					fontWeight = FontWeight.Medium,
-				)
-			}
-		}
-
-		Box(
-			contentAlignment = Alignment.Center,
-			modifier = Modifier
-				.align(Alignment.BottomCenter)
-				.safeDrawingPadding()
-				.padding(bottom = 28.dp)
-				.size(68.dp)
-				.clip(CircleShape)
-				.border(3.dp, Color.White.copy(alpha = if (cameraReady) 0.9f else 0.4f), CircleShape)
-				.clickable(
-					enabled = cameraReady && !busy,
-					interactionSource = remember { MutableInteractionSource() },
-					indication = null,
-					onClick = onShutter,
-				),
-		) {
-			Box(
-				Modifier
-					.size(52.dp)
-					.clip(CircleShape)
-					.background(Color.White.copy(alpha = if (cameraReady) 1f else 0.45f)),
-			)
-		}
-
-		AnimatedVisibility(
-			visible = shutterFlash,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier.fillMaxSize(),
-		) {
-			Box(
-				Modifier
-					.fillMaxSize()
-					.background(Color.White.copy(alpha = 0.65f)),
-			)
-		}
-	}
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PhotoSourceSheet(
-	onTakePhoto: () -> Unit,
-	onPickGallery: () -> Unit,
-	onDismiss: () -> Unit,
-) {
-	ModalBottomSheet(
-		onDismissRequest = onDismiss,
-		containerColor = OpenMoshColors.Surface,
-	) {
-		Column(
-			verticalArrangement = Arrangement.spacedBy(10.dp),
-			modifier = Modifier
-				.fillMaxWidth()
-				.padding(horizontal = 16.dp)
-				.padding(bottom = 28.dp),
-		) {
-			Text(
-				text = "Photo source",
-				color = OpenMoshColors.TextPrimary,
-				fontSize = 18.sp,
-				fontWeight = FontWeight.SemiBold,
-			)
-			Spacer(Modifier.height(2.dp))
-			PhotoSourceRow(
-				icon = MoshIcons.Shutter,
-				accent = OpenMoshColors.Live,
-				title = "Take a photo",
-				subtitle = "Snap a picture with your camera",
-				onClick = onTakePhoto,
-			)
-			PhotoSourceRow(
-				icon = MoshIcons.Photo,
-				accent = OpenMoshColors.Mosh,
-				title = "Choose from gallery",
-				subtitle = "Pick a photo from your device",
-				onClick = onPickGallery,
-			)
-		}
-	}
-}
-
-@Composable
-private fun PhotoSourceRow(
-	icon: ImageVector,
-	accent: Color,
-	title: String,
-	subtitle: String,
-	onClick: () -> Unit,
-) {
-	Row(
-		verticalAlignment = Alignment.CenterVertically,
-		modifier = Modifier
-			.fillMaxWidth()
-			.clip(RoundedCornerShape(14.dp))
-			.background(OpenMoshColors.Raised)
-			.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(14.dp))
-			.clickable(onClick = onClick)
-			.padding(horizontal = 14.dp, vertical = 14.dp),
-	) {
-		Box(
-			contentAlignment = Alignment.Center,
-			modifier = Modifier
-				.size(40.dp)
-				.clip(CircleShape)
-				.background(accent.copy(alpha = 0.16f)),
-		) {
-			Icon(
-				imageVector = icon,
-				contentDescription = null,
-				tint = accent,
-				modifier = Modifier.size(20.dp),
-			)
-		}
-		Spacer(Modifier.width(12.dp))
-		Column(Modifier.weight(1f)) {
-			Text(
-				text = title,
-				color = OpenMoshColors.TextPrimary,
-				fontSize = 15.sp,
-				fontWeight = FontWeight.Medium,
-			)
-			Text(
-				text = subtitle,
-				color = OpenMoshColors.TextSecondary,
-				fontSize = 12.sp,
-			)
-		}
-	}
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun CountSheet(count: IntRange, onChange: (IntRange) -> Unit, onDismiss: () -> Unit) {
-	var range by remember { mutableStateOf(count.first.toFloat()..count.last.toFloat()) }
-	val chosen = range.start.roundToInt()..range.endInclusive.roundToInt()
-	ModalBottomSheet(
-		onDismissRequest = onDismiss,
-		containerColor = OpenMoshColors.Surface,
-	) {
-		Column(
-			Modifier
-				.padding(horizontal = 24.dp)
-				.padding(bottom = 32.dp),
-		) {
-			Text("Effects per mosh: ${chosen.label()}", style = MaterialTheme.typography.titleMedium)
-			@Suppress("DEPRECATION")
-			RangeSlider(
-				value = range,
-				onValueChange = { range = it },
-				valueRange = COUNT_LIMITS.first.toFloat()..COUNT_LIMITS.last.toFloat(),
-				steps = COUNT_LIMITS.last - COUNT_LIMITS.first - 1,
-				onValueChangeFinished = { onChange(chosen) },
-			)
-		}
-	}
-}
-
-private fun IntRange.label() = if (first == last) "$first" else "$first–$last"
-
-private val COUNT_LIMITS = 1..8
-
 private const val ROLLED_AHEAD = 8
 private const val DEAD_ROLL_RETRIES = 4
 
@@ -2025,3 +1370,6 @@ private const val HOME_CLEAN_MILLIS = 900L
 private const val HOME_LOOK_MILLIS = 2600L
 
 private const val MAX_RECORDING_SECONDS = 30f
+
+/** How far a word's colors come apart in the middle of a swipe, in dp. */
+private const val SWIPE_SPLIT = 26f
