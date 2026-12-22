@@ -1,582 +1,361 @@
 package com.openmosh.app
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.util.Locale
 
-/** Full-screen TikTok-style overlay over the active feed page. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The camera's side of the feed: what the shutter does, and how a recording is going. */
+class CaptureControls(
+	val mode: CaptureMode,
+	val recording: Boolean,
+	val seconds: Float,
+	val maxSeconds: Float,
+	val enabled: Boolean,
+	val onMode: (CaptureMode) -> Unit,
+	val onShutter: () -> Unit,
+)
+
+/** A tool that belongs to the whole picture rather than to the look on it. */
+class RailTool(
+	val icon: ImageVector,
+	val label: String,
+	val description: String,
+	val tint: Color = OpenMoshColors.TextPrimary,
+	val onClick: () -> Unit,
+)
+
+/**
+ * Everything over the feed. The look's own actions sit by the shutter under the thumb, the
+ * picture's tools on the rail, and where to go at the top. [split] follows the swipe.
+ */
 @Composable
 fun FeedOverlay(
-	activeTab: FeedTab,
+	tab: FeedTab,
 	item: FeedItem?,
-	chromeVisible: Boolean,
-	peekingOriginal: Boolean,
-	captureMode: CaptureMode,
-	isRecording: Boolean,
-	recordingSeconds: Float,
-	maxRecordingSeconds: Float,
-	captureBusy: Boolean,
+	saved: Boolean,
+	visible: Boolean,
+	peeking: Boolean,
+	capture: CaptureControls,
+	rail: List<RailTool>,
+	sourceIcon: ImageVector,
+	split: () -> Float,
 	toast: String?,
-	onSelectTab: (FeedTab) -> Unit,
-	onSelectCaptureMode: (CaptureMode) -> Unit,
-	onShutterClick: () -> Unit,
-	onEffectChipClick: ((Int) -> Unit)? = null,
-	topLeftAction: (@Composable () -> Unit)? = null,
-	topRightAction: (@Composable () -> Unit)? = null,
-	railContent: (@Composable () -> Unit)? = null,
+	onTab: (FeedTab) -> Unit,
+	onLibrary: () -> Unit,
+	onSource: () -> Unit,
+	onSave: () -> Unit,
+	onTweak: (effect: Int?) -> Unit,
 ) {
 	Box(Modifier.fillMaxSize()) {
-		AnimatedVisibility(
-			visible = chromeVisible && !peekingOriginal && !isRecording,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier.fillMaxSize(),
-		) {
+		Fading(visible && !peeking && !capture.recording, Modifier.fillMaxSize()) {
 			Box(Modifier.fillMaxSize()) {
-				// Top readability scrim
-				Box(
-					Modifier
-						.fillMaxWidth()
-						.height(128.dp)
-						.align(Alignment.TopCenter)
-						.background(
-							Brush.verticalGradient(
-								listOf(Color(0xA6000000), Color.Transparent),
-							),
-						),
-				)
-				// Bottom readability scrim
-				Box(
-					Modifier
-						.fillMaxWidth()
-						.height(250.dp)
-						.align(Alignment.BottomCenter)
-						.background(
-							Brush.verticalGradient(
-								listOf(Color.Transparent, Color(0xCC000000)),
-							),
-						),
-				)
-
-				// Top bar: balanced 3-slot row so side icons never overlap the centered tabs
+				Scrim(Alignment.TopCenter, 160, 0.75f)
+				Scrim(Alignment.BottomCenter, 420, 0.88f)
 				Row(
 					verticalAlignment = Alignment.CenterVertically,
 					modifier = Modifier
-						.fillMaxWidth()
 						.align(Alignment.TopCenter)
+						.fillMaxWidth()
 						.safeDrawingPadding()
-						.padding(horizontal = 14.dp, vertical = 10.dp),
+						.padding(start = 8.dp, end = 6.dp, top = 6.dp),
 				) {
-					Box(
-						contentAlignment = Alignment.CenterStart,
-						modifier = Modifier.weight(1f),
-					) {
-						if (topLeftAction != null) topLeftAction()
-					}
-					FeedTabSwitcher(
-						activeTab = activeTab,
-						onSelectTab = onSelectTab,
-					)
-					Box(
-						contentAlignment = Alignment.CenterEnd,
-						modifier = Modifier.weight(1f),
-					) {
-						if (topRightAction != null) topRightAction()
-					}
+					TabWord("Random", tab == FeedTab.RANDOM, OpenMoshColors.Mosh) { onTab(FeedTab.RANDOM) }
+					TabWord("Presets", tab == FeedTab.PRESETS, OpenMoshColors.Live) { onTab(FeedTab.PRESETS) }
+					Spacer(Modifier.weight(1f))
+					BareIconButton(MoshIcons.Layers, "Saved looks", onLibrary)
+					BareIconButton(sourceIcon, "Change the picture", onSource)
 				}
-
-				// Bottom-left metadata (sits above the shutter bar with clearance from the right rail)
-				if (item != null) {
-					Column(
-						verticalArrangement = Arrangement.spacedBy(8.dp),
-						modifier = Modifier
-							.align(Alignment.BottomStart)
-							.safeDrawingPadding()
-							.padding(start = 16.dp, end = 84.dp, bottom = 112.dp),
-					) {
-						if (item.author != null) {
-							Text(
-								text = item.author,
-								color = OpenMoshColors.TextSecondary,
-								fontSize = 13.sp,
-								fontWeight = FontWeight.Medium,
-								maxLines = 1,
-								overflow = TextOverflow.Ellipsis,
-							)
-						}
-						if (item.title != null) {
-							Text(
-								text = item.title,
-								color = OpenMoshColors.TextPrimary,
-								fontSize = 19.sp,
-								fontWeight = FontWeight.SemiBold,
-								maxLines = 1,
-								overflow = TextOverflow.Ellipsis,
-							)
-						}
-						FlowRow(
-							horizontalArrangement = Arrangement.spacedBy(6.dp),
-							verticalArrangement = Arrangement.spacedBy(6.dp),
-						) {
-							item.links.forEachIndexed { idx, link ->
-								if (link.hidden) return@forEachIndexed
-								val clickable = onEffectChipClick != null
-								Text(
-									text = link.effect.name,
-									color = OpenMoshColors.TextPrimary,
-									fontSize = 12.sp,
-									fontWeight = FontWeight.Medium,
-									maxLines = 1,
-									modifier = Modifier
-										.clip(RoundedCornerShape(999.dp))
-										.background(OpenMoshColors.PillGlass)
-										.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-										.then(
-											if (clickable) {
-												Modifier.clickable { onEffectChipClick.invoke(idx) }
-											} else {
-												Modifier
-											},
-										)
-										.padding(horizontal = 10.dp, vertical = 5.dp),
-								)
-							}
-						}
+				Row(
+					verticalAlignment = Alignment.Bottom,
+					modifier = Modifier
+						.align(Alignment.BottomCenter)
+						.fillMaxWidth()
+						.safeDrawingPadding()
+						.padding(start = 16.dp, end = 10.dp, bottom = 136.dp),
+				) {
+					Box(Modifier.weight(1f)) {
+						if (item != null) LookWords(item, split, onTweak)
 					}
-				}
-
-				// Right-side thumb rail
-				if (railContent != null) {
-					Column(
-						horizontalAlignment = Alignment.CenterHorizontally,
-						verticalArrangement = Arrangement.spacedBy(12.dp),
-						modifier = Modifier
-							.align(Alignment.BottomEnd)
-							.safeDrawingPadding()
-							.padding(end = 14.dp, bottom = 104.dp)
-							.animateEnterExit(
-								enter = slideInHorizontally { it * 2 },
-								exit = slideOutHorizontally { it * 2 },
-							),
-					) {
-						railContent()
-					}
+					Spacer(Modifier.width(12.dp))
+					Rail(rail)
 				}
 			}
 		}
 
-		// Bottom-center shutter + Photo/Video switcher (stays visible while recording so user can stop)
-		AnimatedVisibility(
-			visible = (chromeVisible || isRecording) && !peekingOriginal,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier
+		Fading(
+			(visible || capture.recording) && !peeking,
+			Modifier
 				.align(Alignment.BottomCenter)
 				.safeDrawingPadding()
-				.padding(bottom = 12.dp),
+				.padding(bottom = 10.dp),
 		) {
-			CaptureShutterBar(
-				mode = captureMode,
-				isRecording = isRecording,
-				progress = (recordingSeconds / maxRecordingSeconds).coerceIn(0f, 1f),
-				enabled = item != null && !captureBusy,
-				onSelectMode = onSelectCaptureMode,
-				onShutterClick = onShutterClick,
-			)
+			BottomBar(item != null, saved, capture, onSave, onTweak = { onTweak(null) })
 		}
 
-		// Live recording timer pill at top-center while recording
-		AnimatedVisibility(
-			visible = isRecording && !peekingOriginal,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier
+		Fading(
+			capture.recording && !peeking,
+			Modifier
 				.align(Alignment.TopCenter)
 				.safeDrawingPadding()
-				.padding(top = 14.dp),
+				.padding(top = 10.dp),
 		) {
-			val secs = recordingSeconds.toInt()
-			val label = String.format(Locale.US, "%d:%02d", secs / 60, secs % 60)
-			Row(
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(8.dp),
-				modifier = Modifier
-					.clip(RoundedCornerShape(999.dp))
-					.background(OpenMoshColors.Ink.copy(alpha = 0.82f))
-					.border(1.dp, OpenMoshColors.Rec.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
-					.padding(horizontal = 14.dp, vertical = 7.dp),
-			) {
-				Box(
-					Modifier
-						.size(8.dp)
-						.clip(CircleShape)
-						.background(OpenMoshColors.Rec),
-				)
-				Text(
-					text = label,
-					color = OpenMoshColors.TextPrimary,
-					fontSize = 14.sp,
-					fontWeight = FontWeight.SemiBold,
-				)
+			RecordingTime(capture.seconds)
+		}
+
+		Fading(
+			peeking,
+			Modifier
+				.align(Alignment.TopCenter)
+				.safeDrawingPadding()
+				.padding(top = 10.dp),
+		) {
+			StatusPill("Original") {
+				Icon(MoshIcons.Eye, contentDescription = null, tint = OpenMoshColors.TextPrimary, modifier = Modifier.size(18.dp))
 			}
 		}
 
-		// Hold-to-compare original indicator
-		AnimatedVisibility(
-			visible = peekingOriginal,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier
-				.align(Alignment.TopCenter)
-				.safeDrawingPadding()
-				.padding(top = 16.dp),
-		) {
-			Row(
-				verticalAlignment = Alignment.CenterVertically,
-				horizontalArrangement = Arrangement.spacedBy(6.dp),
-				modifier = Modifier
-					.clip(RoundedCornerShape(999.dp))
-					.background(OpenMoshColors.ScrimGlass)
-					.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-					.padding(horizontal = 12.dp, vertical = 6.dp),
-			) {
-				Icon(
-					imageVector = MoshIcons.Eye,
-					contentDescription = null,
-					tint = OpenMoshColors.TextPrimary,
-					modifier = Modifier.size(16.dp),
-				)
-				Text(
-					text = "Original",
-					color = OpenMoshColors.TextPrimary,
-					fontSize = 13.sp,
-					fontWeight = FontWeight.Medium,
-				)
-			}
-		}
-
-		// Transient status toast pill
-		AnimatedVisibility(
-			visible = toast != null,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier
+		Toast(
+			toast,
+			Modifier
 				.align(Alignment.TopCenter)
 				.safeDrawingPadding()
 				.padding(top = 64.dp),
-		) {
-			if (toast != null) {
-				Text(
-					text = toast,
-					color = OpenMoshColors.TextPrimary,
-					fontSize = 13.sp,
-					fontWeight = FontWeight.Medium,
-					modifier = Modifier
-						.clip(RoundedCornerShape(999.dp))
-						.background(OpenMoshColors.Raised.copy(alpha = 0.94f))
-						.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-						.padding(horizontal = 14.dp, vertical = 8.dp),
-				)
-			}
-		}
+		)
 	}
 }
 
+/** What the look is made of. A word opens its effect. */
 @Composable
-private fun CaptureShutterBar(
-	mode: CaptureMode,
-	isRecording: Boolean,
-	progress: Float,
-	enabled: Boolean,
-	onSelectMode: (CaptureMode) -> Unit,
-	onShutterClick: () -> Unit,
-) {
-	val innerSize by animateDpAsState(
-		targetValue = when {
-			isRecording -> 24.dp
-			mode == CaptureMode.VIDEO -> 46.dp
-			else -> 50.dp
-		},
-		label = "shutterInnerSize",
-	)
-	val innerCorner by animateDpAsState(
-		targetValue = if (isRecording) 6.dp else 25.dp,
-		label = "shutterInnerCorner",
-	)
-
-	Column(
-		horizontalAlignment = Alignment.CenterHorizontally,
-		verticalArrangement = Arrangement.spacedBy(8.dp),
-	) {
-		Box(
-			contentAlignment = Alignment.Center,
-			modifier = Modifier
-				.size(64.dp)
-				.clip(CircleShape)
-				.clickable(
-					enabled = enabled || isRecording,
-					interactionSource = remember { MutableInteractionSource() },
-					indication = null,
-					onClick = onShutterClick,
-				),
-		) {
-			Canvas(Modifier.fillMaxSize()) {
-				val stroke = 3.dp.toPx()
-				drawCircle(
-					color = Color.White.copy(alpha = if (isRecording) 0.35f else 0.88f),
-					style = Stroke(width = stroke),
-				)
-				if (isRecording && progress > 0f) {
-					drawArc(
-						color = OpenMoshColors.Rec,
-						startAngle = -90f,
-						sweepAngle = 360f * progress,
-						useCenter = false,
-						style = Stroke(width = stroke, cap = StrokeCap.Round),
+private fun LookWords(item: FeedItem, split: () -> Float, onTweak: (Int) -> Unit) {
+	Column {
+		if (item.title != null) {
+			if (item.author != null) {
+				Text(item.author, style = OpenMoshType.Tab.overPicture(), color = OpenMoshColors.TextPrimary.copy(alpha = 0.85f), maxLines = 1)
+			}
+			SplitText(item.title, OpenMoshType.Title.overPicture(), split)
+		}
+		FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+			item.links.forEachIndexed { index, link ->
+				if (link.hidden) return@forEachIndexed
+				val word = Modifier
+					.clickable(
+						interactionSource = null,
+						indication = null,
+						onClickLabel = "Tweak",
+						role = Role.Button,
+					) { onTweak(index) }
+				if (item.title == null) {
+					SplitText(link.effect.name, WordStyle, split, word.padding(vertical = 6.dp))
+				} else {
+					Text(
+						text = link.effect.name,
+						style = OpenMoshType.Label.overPicture(),
+						color = OpenMoshColors.TextPrimary,
+						maxLines = 1,
+						modifier = word.padding(vertical = 8.dp),
 					)
 				}
 			}
+		}
+	}
+}
+
+@Composable
+private fun Rail(tools: List<RailTool>) {
+	Column(
+		Modifier
+			.clip(RailShape)
+			.background(OpenMoshColors.Surface.copy(alpha = 0.82f))
+			.padding(vertical = 4.dp),
+	) {
+		for (tool in tools) {
+			Column(
+				horizontalAlignment = Alignment.CenterHorizontally,
+				verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+				modifier = Modifier
+					.width(60.dp)
+					.heightIn(min = 58.dp)
+					.clickable(onClickLabel = tool.description, role = Role.Button, onClick = tool.onClick),
+			) {
+				Icon(tool.icon, contentDescription = null, tint = tool.tint, modifier = Modifier.size(22.dp))
+				Text(tool.label, style = OpenMoshType.Caption, color = tool.tint, maxLines = 1)
+			}
+		}
+	}
+}
+
+@Composable
+private fun BottomBar(
+	hasLook: Boolean,
+	saved: Boolean,
+	capture: CaptureControls,
+	onSave: () -> Unit,
+	onTweak: () -> Unit,
+) {
+	Column(horizontalAlignment = Alignment.CenterHorizontally) {
+		Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+			Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
+				if (!capture.recording) {
+					LookAction(
+						icon = if (saved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
+						label = if (saved) "Saved" else "Save",
+						tint = if (saved) OpenMoshColors.Live else Color.White,
+						enabled = hasLook,
+						onClick = onSave,
+					)
+				}
+			}
+			Shutter(
+				mode = capture.mode,
+				enabled = hasLook && capture.enabled,
+				onClick = capture.onShutter,
+				recording = capture.recording,
+				progress = { (capture.seconds / capture.maxSeconds).coerceIn(0f, 1f) },
+			)
+			Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
+				if (!capture.recording) {
+					LookAction(MoshIcons.Sliders, "Tweak", Color.White, hasLook, onTweak)
+				}
+			}
+		}
+		Row(Modifier.height(44.dp)) {
+			if (!capture.recording) {
+				ModeWord("Photo", capture.mode == CaptureMode.PHOTO) { capture.onMode(CaptureMode.PHOTO) }
+				ModeWord("Video", capture.mode == CaptureMode.VIDEO) { capture.onMode(CaptureMode.VIDEO) }
+			}
+		}
+	}
+}
+
+@Composable
+private fun LookAction(icon: ImageVector, label: String, tint: Color, enabled: Boolean, onClick: () -> Unit) {
+	Column(
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+		modifier = Modifier
+			.size(width = 84.dp, height = 68.dp)
+			.clip(RowShape)
+			.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+			.alpha(if (enabled) 1f else 0.38f),
+	) {
+		Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(26.dp))
+		Text(label, style = OpenMoshType.Tab, color = tint, maxLines = 1)
+	}
+}
+
+@Composable
+private fun ModeWord(label: String, on: Boolean, onClick: () -> Unit) {
+	Box(
+		contentAlignment = Alignment.Center,
+		modifier = Modifier
+			.height(44.dp)
+			.widthIn(min = 64.dp)
+			.selectable(on, interactionSource = null, indication = null, role = Role.Tab, onClick = onClick),
+	) {
+		Text(label, style = OpenMoshType.Tab, color = Color.White.copy(alpha = if (on) 1f else 0.55f), maxLines = 1)
+	}
+}
+
+@Composable
+private fun TabWord(label: String, on: Boolean, accent: Color, onClick: () -> Unit) {
+	Box(
+		contentAlignment = Alignment.Center,
+		modifier = Modifier
+			.height(48.dp)
+			.selectable(on, interactionSource = null, indication = null, role = Role.Tab, onClick = onClick)
+			.padding(horizontal = 8.dp),
+	) {
+		Text(label, style = WordStyle, color = Color.White.copy(alpha = if (on) 1f else 0.6f), maxLines = 1)
+		if (on) {
 			Box(
 				Modifier
-					.size(innerSize)
-					.clip(RoundedCornerShape(innerCorner))
-					.background(
-						when {
-							isRecording || mode == CaptureMode.VIDEO -> OpenMoshColors.Rec
-							else -> Color.White
-						},
-					),
+					.align(Alignment.BottomCenter)
+					.padding(bottom = 5.dp)
+					.size(width = 20.dp, height = 3.dp)
+					.background(accent, RoundedCornerShape(2.dp)),
 			)
-		}
-
-		if (!isRecording) {
-			Row(
-				horizontalArrangement = Arrangement.spacedBy(16.dp),
-				verticalAlignment = Alignment.CenterVertically,
-			) {
-				CaptureModeLabel(
-					label = "Photo",
-					selected = mode == CaptureMode.PHOTO,
-					onClick = { onSelectMode(CaptureMode.PHOTO) },
-				)
-				CaptureModeLabel(
-					label = "Video",
-					selected = mode == CaptureMode.VIDEO,
-					onClick = { onSelectMode(CaptureMode.VIDEO) },
-				)
-			}
-		} else {
-			Spacer(Modifier.height(18.dp))
 		}
 	}
 }
 
 @Composable
-private fun CaptureModeLabel(
-	label: String,
-	selected: Boolean,
-	onClick: () -> Unit,
-) {
-	Text(
-		text = label,
-		color = if (selected) Color.White else Color.White.copy(alpha = 0.55f),
-		fontSize = 12.sp,
-		fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-		modifier = Modifier
-			.clickable(
-				interactionSource = remember { MutableInteractionSource() },
-				indication = null,
-				onClick = onClick,
-			)
-			.padding(horizontal = 4.dp, vertical = 2.dp),
-	)
-}
-
-@Composable
-private fun FeedTabSwitcher(
-	activeTab: FeedTab,
-	onSelectTab: (FeedTab) -> Unit,
-	modifier: Modifier = Modifier,
-) {
+private fun RecordingTime(seconds: Float) {
 	Row(
-		horizontalArrangement = Arrangement.spacedBy(18.dp),
 		verticalAlignment = Alignment.CenterVertically,
-		modifier = modifier,
-	) {
-		FeedTabButton(
-			label = "Random",
-			selected = activeTab == FeedTab.RANDOM,
-			accent = OpenMoshColors.Mosh,
-			onClick = { onSelectTab(FeedTab.RANDOM) },
-		)
-		FeedTabButton(
-			label = "Presets",
-			selected = activeTab == FeedTab.PRESETS,
-			accent = OpenMoshColors.Live,
-			onClick = { onSelectTab(FeedTab.PRESETS) },
-		)
-	}
-}
-
-@Composable
-private fun FeedTabButton(
-	label: String,
-	selected: Boolean,
-	accent: Color,
-	onClick: () -> Unit,
-) {
-	Column(
-		horizontalAlignment = Alignment.CenterHorizontally,
+		horizontalArrangement = Arrangement.spacedBy(9.dp),
 		modifier = Modifier
-			.clickable(
-				interactionSource = remember { MutableInteractionSource() },
-				indication = null,
-				onClick = onClick,
-			)
-			.padding(horizontal = 4.dp, vertical = 4.dp),
+			.background(OpenMoshColors.Surface.copy(alpha = 0.92f), CircleShape)
+			.height(40.dp)
+			.padding(horizontal = 16.dp),
 	) {
+		Box(Modifier.size(9.dp).background(OpenMoshColors.Rec, CircleShape))
+		val whole = seconds.toInt()
 		Text(
-			text = label,
-			color = if (selected) Color.White else Color.White.copy(alpha = 0.62f),
-			fontSize = 16.sp,
-			fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-		)
-		Spacer(Modifier.height(4.dp))
-		Box(
-			Modifier
-				.width(22.dp)
-				.height(2.5.dp)
-				.clip(RoundedCornerShape(999.dp))
-				.background(if (selected) accent else Color.Transparent),
+			text = String.format(Locale.US, "%d:%02d", whole / 60, whole % 60),
+			style = OpenMoshType.Value,
+			color = OpenMoshColors.TextPrimary,
 		)
 	}
 }
 
-/** Circular translucent button used on the right-hand feed rail. */
+/** The bookmark a double tap leaves on the picture for a moment. */
 @Composable
-fun RailAction(
-	icon: ImageVector,
-	label: String,
-	onClick: () -> Unit,
-	tint: Color = OpenMoshColors.TextPrimary,
-	activeBorder: Color = OpenMoshColors.LineStrong,
-	enabled: Boolean = true,
-) {
-	Column(
-		horizontalAlignment = Alignment.CenterHorizontally,
-		verticalArrangement = Arrangement.spacedBy(4.dp),
-	) {
-		Box(
-			contentAlignment = Alignment.Center,
-			modifier = Modifier
-				.size(46.dp)
-				.clip(CircleShape)
-				.background(OpenMoshColors.ScrimGlass)
-				.border(1.dp, activeBorder, CircleShape)
-				.clickable(enabled = enabled, onClick = onClick),
-		) {
+fun SaveBurst() {
+	Box(contentAlignment = Alignment.Center) {
+		for ((color, shift) in listOf(OpenMoshColors.Rec to -6, OpenMoshColors.Mosh to 6, OpenMoshColors.Live to 0)) {
 			Icon(
-				imageVector = icon,
-				contentDescription = label,
-				tint = if (enabled) tint else tint.copy(alpha = 0.4f),
-				modifier = Modifier.size(21.dp),
-			)
-		}
-		Text(
-			text = label,
-			color = OpenMoshColors.TextPrimary.copy(alpha = if (enabled) 0.9f else 0.45f),
-			fontSize = 11.sp,
-			fontWeight = FontWeight.Medium,
-		)
-	}
-}
-
-/** Compact circular icon button used in the top bar. */
-@Composable
-fun TopIconButton(
-	icon: ImageVector,
-	contentDescription: String,
-	onClick: () -> Unit,
-	tint: Color = OpenMoshColors.TextPrimary,
-	active: Boolean = false,
-	badge: Int = 0,
-) {
-	Box {
-		Box(
-			contentAlignment = Alignment.Center,
-			modifier = Modifier
-				.size(38.dp)
-				.clip(CircleShape)
-				.background(OpenMoshColors.ScrimGlass)
-				.border(
-					width = 1.dp,
-					color = if (active) OpenMoshColors.Live else OpenMoshColors.LineStrong,
-					shape = CircleShape,
-				)
-				.clickable(onClick = onClick),
-		) {
-			Icon(
-				imageVector = icon,
-				contentDescription = contentDescription,
-				tint = tint,
-				modifier = Modifier.size(19.dp),
-			)
-		}
-		if (badge > 0) {
-			Text(
-				text = if (badge > 99) "99" else badge.toString(),
-				color = OpenMoshColors.Ink,
-				fontSize = 10.sp,
-				fontWeight = FontWeight.Bold,
+				imageVector = MoshIcons.BookmarkFilled,
+				contentDescription = null,
+				tint = color,
 				modifier = Modifier
-					.align(Alignment.TopEnd)
-					.clip(CircleShape)
-					.background(OpenMoshColors.Live)
-					.padding(horizontal = 4.dp, vertical = 1.dp),
+					.offset(x = shift.dp)
+					.size(84.dp),
 			)
 		}
 	}
 }
+
+@Composable
+private fun Fading(visible: Boolean, modifier: Modifier, content: @Composable () -> Unit) =
+	AnimatedVisibility(visible, enter = fadeIn(), exit = fadeOut(), modifier = modifier) { content() }
+
+private fun TextStyle.overPicture() = copy(shadow = PictureShadow)
+
+private val PictureShadow = Shadow(Color(0x99000000), blurRadius = 14f)
+private val WordStyle = OpenMoshType.EffectName.copy(shadow = PictureShadow).let { it.copy(fontSize = it.fontSize * 1.12f) }
+private val RailShape = RoundedCornerShape(22.dp)
