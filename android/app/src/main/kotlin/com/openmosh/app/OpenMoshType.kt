@@ -29,6 +29,7 @@ object OpenMoshType {
 	val Tab = Label.copy(fontSize = 14.sp)
 	val Caption = Label.copy(fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 15.sp)
 	val EffectName = TextStyle(fontFamily = ArchivoWide, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+	val Title = TextStyle(fontFamily = ArchivoWide, fontWeight = FontWeight.ExtraBold, fontSize = 28.sp, lineHeight = 32.sp)
 	val Value = TextStyle(fontFamily = Mono, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
 	val BigValue = TextStyle(fontFamily = ArchivoWide, fontWeight = FontWeight.ExtraBold)
 
