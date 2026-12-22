@@ -3,6 +3,8 @@ package com.openmosh.app
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -333,19 +336,33 @@ private fun RecordingTime(seconds: Float) {
 	}
 }
 
-/** The bookmark a double tap leaves on the picture for a moment. */
+/** What a double tap just did to the look: [saved] it, or let it go. */
+class SaveBurst(val saved: Boolean)
+
+/** The bookmark a double tap leaves on the picture for a moment, hollow when it unsaves. */
 @Composable
-fun SaveBurst() {
-	Box(contentAlignment = Alignment.Center) {
-		for ((color, shift) in listOf(OpenMoshColors.Rec to -6, OpenMoshColors.Mosh to 6, OpenMoshColors.Live to 0)) {
-			Icon(
-				imageVector = MoshIcons.BookmarkFilled,
-				contentDescription = null,
-				tint = color,
-				modifier = Modifier
-					.offset(x = shift.dp)
-					.size(84.dp),
-			)
+fun SaveBurst(burst: SaveBurst?, modifier: Modifier) {
+	val last = remember { arrayOf(burst) }
+	if (burst != null) last[0] = burst
+	AnimatedVisibility(
+		visible = burst != null,
+		enter = scaleIn(initialScale = 0.6f) + fadeIn(),
+		exit = scaleOut(targetScale = 1.2f) + fadeOut(),
+		modifier = modifier,
+	) {
+		val saved = last[0]?.saved == true
+		Box(contentAlignment = Alignment.Center) {
+			val front = if (saved) OpenMoshColors.Live else OpenMoshColors.TextPrimary
+			for ((color, shift) in listOf(OpenMoshColors.Rec to -6, OpenMoshColors.Mosh to 6, front to 0)) {
+				Icon(
+					imageVector = if (saved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
+					contentDescription = null,
+					tint = color,
+					modifier = Modifier
+						.offset(x = shift.dp)
+						.size(84.dp),
+				)
+			}
 		}
 	}
 }
