@@ -12,14 +12,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openmosh.engine.EffectPack
@@ -32,10 +53,12 @@ fun LibrarySheet(
 	savedPresets: List<Preset>,
 	likedStarters: List<Preset>,
 	onOpenPreset: (Preset) -> Unit,
+	onRename: (Preset, String) -> Unit,
 	onDeleteSaved: (Preset) -> Unit,
 	onUnlikeStarter: (Preset) -> Unit,
 	onDismiss: () -> Unit,
 ) {
+	var renaming by remember { mutableStateOf<String?>(null) }
 	MoshSheet("Saved", onDismiss) {
 		if (savedPresets.isEmpty() && likedStarters.isEmpty()) {
 			Text(
@@ -56,13 +79,31 @@ fun LibrarySheet(
 			if (savedPresets.isNotEmpty()) {
 				item { SectionName("Your presets") }
 				items(savedPresets, key = { it.id }) { preset ->
-					PresetRow(pack, preset, null, { onOpenPreset(preset) }) { onDeleteSaved(preset) }
+					if (renaming == preset.id) {
+						RenameRow(pack, preset, onDone = { renaming = null }) { onRename(preset, it) }
+					} else {
+						PresetRow(
+							pack = pack,
+							preset = preset,
+							author = null,
+							onOpen = { onOpenPreset(preset) },
+							onRename = { renaming = preset.id },
+							onRemove = { onDeleteSaved(preset) },
+						)
+					}
 				}
 			}
 			if (likedStarters.isNotEmpty()) {
 				item { SectionName("Bookmarked") }
 				items(likedStarters, key = { it.id }) { preset ->
-					PresetRow(pack, preset, preset.author, { onOpenPreset(preset) }) { onUnlikeStarter(preset) }
+					PresetRow(
+						pack = pack,
+						preset = preset,
+						author = preset.author,
+						onOpen = { onOpenPreset(preset) },
+						onRename = null,
+						onRemove = { onUnlikeStarter(preset) },
+					)
 				}
 			}
 		}
@@ -85,16 +126,15 @@ private fun PresetRow(
 	preset: Preset,
 	author: String?,
 	onOpen: () -> Unit,
+	onRename: (() -> Unit)?,
 	onRemove: () -> Unit,
 ) {
 	Row(
 		verticalAlignment = Alignment.CenterVertically,
 		modifier = Modifier
-			.fillMaxWidth()
 			.clip(RowShape)
-			.background(OpenMoshColors.Control)
 			.clickable(role = Role.Button, onClick = onOpen)
-			.padding(start = 18.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+			.presetRow(),
 	) {
 		Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
 			Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -110,9 +150,49 @@ private fun PresetRow(
 			}
 			EffectNames(pack, preset)
 		}
+		if (onRename != null) {
+			BareIconButton(MoshIcons.Pencil, "Rename ${preset.name}", onRename, tint = OpenMoshColors.TextSecondary)
+		}
 		BareIconButton(MoshIcons.Trash, "Remove ${preset.name}", onRemove, tint = OpenMoshColors.TextSecondary)
 	}
 }
+
+/** A row while its name is being typed. The name is kept however the typing ends. */
+@Composable
+private fun RenameRow(pack: EffectPack, preset: Preset, onDone: () -> Unit, onRename: (String) -> Unit) {
+	val name = rememberTextFieldState(preset.name, TextRange(0, preset.name.length))
+	val focus = remember { FocusRequester() }
+	val latestRename by rememberUpdatedState(onRename)
+	LaunchedEffect(Unit) { focus.requestFocus() }
+	DisposableEffect(Unit) { onDispose { latestRename(name.text.toString()) } }
+	Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.presetRow()) {
+		Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+			BasicTextField(
+				state = name,
+				inputTransformation = InputTransformation.maxLength(Preset.NAME_LENGTH),
+				lineLimits = TextFieldLineLimits.SingleLine,
+				textStyle = OpenMoshType.EffectName.copy(color = Color.White),
+				cursorBrush = SolidColor(OpenMoshColors.Live),
+				keyboardOptions = KeyboardOptions(
+					capitalization = KeyboardCapitalization.Words,
+					imeAction = ImeAction.Done,
+				),
+				onKeyboardAction = { onDone() },
+				modifier = Modifier
+					.fillMaxWidth()
+					.focusRequester(focus)
+					.semantics { contentDescription = "Preset name" },
+			)
+			EffectNames(pack, preset)
+		}
+		BareIconButton(MoshIcons.Check, "Keep the name", onDone, tint = OpenMoshColors.Live)
+	}
+}
+
+private fun Modifier.presetRow() =
+	fillMaxWidth()
+		.background(OpenMoshColors.Control, RowShape)
+		.padding(start = 18.dp, end = 4.dp, top = 12.dp, bottom = 12.dp)
 
 @Composable
 private fun EffectNames(pack: EffectPack, preset: Preset) = FlowRow(
