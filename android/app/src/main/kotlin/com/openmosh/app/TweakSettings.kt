@@ -91,7 +91,7 @@ fun TweakSettings(state: TweakState, id: Int, drag: TweakDrag, previews: TweakPr
 				modifier = Modifier
 					.weight(1f)
 					.height(48.dp)
-					.clip(TweakRowShape)
+					.clip(RowShape)
 					.clickable(onClickLabel = "Back to all effects", role = Role.Button) {
 						state.screen = TweakScreen.Chain
 					}
@@ -106,13 +106,13 @@ fun TweakSettings(state: TweakState, id: Int, drag: TweakDrag, previews: TweakPr
 					overflow = TextOverflow.Ellipsis,
 				)
 			}
-			TweakIconButton(
+			BareIconButton(
 				icon = if (link.hidden) MoshIcons.EyeOff else MoshIcons.Eye,
 				description = if (link.hidden) "Show effect" else "Hide effect",
 				tint = if (link.hidden) OpenMoshColors.TextSecondary else OpenMoshColors.TextPrimary,
 				onClick = { state.toggleHidden(id) },
 			)
-			TweakIconButton(
+			BareIconButton(
 				icon = MoshIcons.Dice,
 				description = "Roll new settings",
 				tint = OpenMoshColors.Mosh,
@@ -122,7 +122,7 @@ fun TweakSettings(state: TweakState, id: Int, drag: TweakDrag, previews: TweakPr
 					scrambling = SCRAMBLES
 				},
 			)
-			TweakIconButton(MoshIcons.Trash, "Remove effect", onClick = { state.remove(id) })
+			BareIconButton(MoshIcons.Trash, "Remove effect", onClick = { state.remove(id) })
 		}
 
 		Column(
@@ -175,7 +175,7 @@ private fun RangeRow(
 	SliderRow(
 		name = param.label,
 		nameStyle = OpenMoshType.Label,
-		param = param,
+		range = param.min..param.max,
 		value = value,
 		valueText = shown,
 		height = RowHeight,
@@ -264,7 +264,7 @@ private fun ColorRow(param: Param.Color, value: String, modifier: Modifier, onPi
 					contentAlignment = Alignment.Center,
 					modifier = Modifier
 						.size(46.dp)
-						.clip(TweakRowShape)
+						.clip(RowShape)
 						.selectable(on, role = Role.RadioButton) { onPick(swatch) }
 						.semantics { contentDescription = "${param.label} $swatch" },
 				) {
@@ -310,31 +310,6 @@ private fun FoldingRow(label: String, current: @Composable () -> Unit, options: 
 }
 
 @Composable
-private fun OptionChip(label: String, on: Boolean, onClick: () -> Unit) {
-	Box(
-		contentAlignment = Alignment.Center,
-		modifier = Modifier
-			.height(44.dp)
-			.selectable(on, interactionSource = null, indication = null, role = Role.RadioButton, onClick = onClick),
-	) {
-		Box(
-			contentAlignment = Alignment.Center,
-			modifier = Modifier
-				.height(36.dp)
-				.background(if (on) OpenMoshColors.TextPrimary else Color.Transparent, RoundedCornerShape(10.dp))
-				.padding(horizontal = ChipPadding),
-		) {
-			Text(
-				text = label,
-				style = OpenMoshType.Label,
-				color = if (on) OpenMoshColors.Ink else OpenMoshColors.TextPrimary.copy(alpha = 0.8f),
-				maxLines = 1,
-			)
-		}
-	}
-}
-
-@Composable
 private fun SwitchRow(label: String, on: Boolean, modifier: Modifier, onChange: (Boolean) -> Unit) {
 	val track by animateColorAsState(if (on) OpenMoshColors.Live else OpenMoshColors.ControlFill, label = "track")
 	val knob by animateDpAsState(if (on) 21.dp else 3.dp, label = "knob")
@@ -370,7 +345,7 @@ private fun RowLabel(text: String) =
 
 private fun Modifier.controlRow(): Modifier =
 	fillMaxWidth()
-		.clip(TweakRowShape)
+		.clip(RowShape)
 		.background(OpenMoshColors.Control)
 
 private fun String.scrambled(): String = map { if (it.isDigit()) Random.nextInt(10).digitToChar() else it }.joinToString("")
@@ -378,7 +353,6 @@ private fun String.scrambled(): String = map { if (it.isDigit()) Random.nextInt(
 private fun String.toColor(): Color = runCatching { Color(toColorInt()) }.getOrDefault(Color.Black)
 
 private val NoStrip: () -> ImageBitmap? = { null }
-private val ChipPadding = 12.dp
 private val SwatchLine = Color.White.copy(alpha = 0.28f)
 private const val SCRAMBLES = 7
 private const val DOUBLE_TAP_MILLIS = 320L

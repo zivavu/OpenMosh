@@ -139,7 +139,7 @@ private fun EffectRows(state: TweakState, drag: TweakDrag, previews: TweakPrevie
 					name = effect.name,
 					nameStyle = OpenMoshType.EffectName,
 					note = param.label.takeUnless { it == "Amount" || EffectParams.mainIsAmount(effect) },
-					param = param,
+					range = param.min..param.max,
 					value = value,
 					valueText = if (entry.link.hidden) "Hidden" else EffectParams.text(param, value),
 					height = RowHeight,
@@ -175,7 +175,7 @@ private fun EffectRows(state: TweakState, drag: TweakDrag, previews: TweakPrevie
 						.zIndex(if (up) 1f else 0f)
 						.offset { IntOffset(0, y.roundToPx()) }
 						.scale(if (up) 1.02f else 1f)
-						.shadow(if (up) 16.dp else 0.dp, TweakRowShape)
+						.shadow(if (up) 16.dp else 0.dp, RowShape)
 						.clearsFor(drag, stays = live),
 				)
 			}
@@ -208,7 +208,7 @@ private fun ToolButton(
 		modifier = Modifier
 			.height(48.dp)
 			.widthIn(min = 48.dp)
-			.clip(TweakRowShape)
+			.clip(RowShape)
 			.clickable(role = Role.Button, onClick = onClick)
 			.padding(horizontal = 13.dp),
 	) {
