@@ -64,6 +64,25 @@ class DetectedSubject(
 		if (lx < 0 || ly < 0 || lx >= width || ly >= height) return 0
 		return alpha[ly * width + lx].toInt() and 0xff
 	}
+
+	/** Full-mask x, y of the solid pixel nearest the box's middle, so a marker sits on the subject. */
+	val anchor: Pair<Int, Int> by lazy {
+		var best = Int.MAX_VALUE
+		var at = width / 2 to height / 2
+		for (y in 0 until height) {
+			for (x in 0 until width) {
+				if ((alpha[y * width + x].toInt() and 0xff) < 128) continue
+				val dx = x - width / 2
+				val dy = y - height / 2
+				val d2 = dx * dx + dy * dy
+				if (d2 < best) {
+					best = d2
+					at = x to y
+				}
+			}
+		}
+		startX + at.first to startY + at.second
+	}
 }
 
 /** Static-photo segmentation output: the combined foreground mask plus optional individual subjects. */
@@ -72,7 +91,20 @@ class PhotoSegmentation(
 	val maskHeight: Int,
 	val combinedMask: SubjectMaskData,
 	val subjects: List<DetectedSubject> = emptyList(),
-)
+) {
+	companion object {
+		fun empty(width: Int, height: Int) =
+			PhotoSegmentation(width, height, SubjectMaskData(width, height, ByteArray(width * height)))
+	}
+}
+
+/** A photo's subjects and which of them the mask covers. */
+class SubjectSelection(val segmentation: PhotoSegmentation, val selectedIds: Set<Int>) {
+	/** With everything picked this is the mask as found, specks too small to be subjects included. */
+	fun mask(): SubjectMaskData =
+		if (selectedIds.size == segmentation.subjects.size) segmentation.combinedMask
+		else SubjectMaskProcessor.composeSubjects(segmentation, selectedIds)
+}
 
 /**
  * Pure-Kotlin helpers for turning ML Kit foreground confidence buffers into clean,
@@ -88,6 +120,9 @@ object SubjectMaskProcessor {
 	private const val MIN_SUBJECT_FRACTION = 0.005f
 	private const val MIN_COMPONENT_FRACTION = 0.004f
 	private const val MAX_EXTRACTED_SUBJECTS = 16
+	private const val SAME_SUBJECT_OVERLAP = 0.85f
+	private const val SWALLOWED_SHARE = 0.85f
+	private const val CARVED_SHARE = 0.7f
 
 	/** Smoothstep shaping that drops faint background haze and solidifies the subject interior. */
 	fun shapeConfidence(confidence: Float): Float {
@@ -337,13 +372,111 @@ object SubjectMaskProcessor {
 				val dstRow = y * w
 				val srcRow = (y - subject.startY) * subject.width
 				for (x in x0 until x1) {
+					// Subjects cut from one another share soft edges, which add back up to a solid seam.
 					val src = subject.alpha[srcRow + (x - subject.startX)].toInt() and 0xff
 					val dst = out[dstRow + x].toInt() and 0xff
-					if (src > dst) out[dstRow + x] = src.toByte()
+					out[dstRow + x] = min(255, src + dst).toByte()
 				}
 			}
 		}
 		return SubjectMaskData(w, h, out)
+	}
+
+	/**
+	 * Adds a [drawn] subject and picks it. Drawing over a subject already there only picks it, and
+	 * one mostly under the drawing joins it. A part drawn out of a bigger subject is cut from it and
+	 * replaces it in the selection.
+	 */
+	fun addDrawn(current: SubjectSelection, drawn: SubjectMaskData): SubjectSelection {
+		val seg = current.segmentation
+		val w = seg.maskWidth
+		require(drawn.width == w && drawn.height == seg.maskHeight) { "the drawing must match the mask's size" }
+		val alpha = drawn.alpha.copyOf()
+		val drawnArea = solidArea(alpha)
+		if (drawnArea == 0) return current
+
+		val kept = ArrayList<DetectedSubject>()
+		var selected = current.selectedIds
+		for (subject in seg.subjects) {
+			val area = solidArea(subject.alpha)
+			var shared = 0
+			forEachPixel(subject, w) { own, at ->
+				if (isSolid(subject.alpha[own]) && isSolid(drawn.alpha[at])) shared++
+			}
+			if (shared >= (area + drawnArea - shared) * SAME_SUBJECT_OVERLAP) {
+				return SubjectSelection(seg, current.selectedIds + subject.id)
+			}
+			if (shared >= area * SWALLOWED_SHARE) {
+				forEachPixel(subject, w) { own, at ->
+					if ((subject.alpha[own].toInt() and 0xff) > (alpha[at].toInt() and 0xff)) alpha[at] = subject.alpha[own]
+				}
+				selected = selected - subject.id
+				continue
+			}
+			if (shared == 0) {
+				kept.add(subject)
+				continue
+			}
+			val rest = subject.alpha.copyOf()
+			forEachPixel(subject, w) { own, at ->
+				val left = 255 - (drawn.alpha[at].toInt() and 0xff)
+				rest[own] = ((subject.alpha[own].toInt() and 0xff) * left / 255).toByte()
+			}
+			kept.add(DetectedSubject(subject.id, subject.startX, subject.startY, subject.width, subject.height, rest))
+			if (shared >= drawnArea * CARVED_SHARE) selected = selected - subject.id
+		}
+
+		val id = (seg.subjects.maxOfOrNull { it.id } ?: -1) + 1
+		val subjects = kept + cropToSubject(id, alpha, w, seg.maskHeight)
+		val all = PhotoSegmentation(w, seg.maskHeight, seg.combinedMask, subjects)
+		val combined = composeSubjects(all, subjects.mapTo(HashSet()) { it.id })
+		return SubjectSelection(PhotoSegmentation(w, seg.maskHeight, combined, subjects), selected + id)
+	}
+
+	/** Drops the subject [id] from the photo for good; what it covered goes back to the background. */
+	fun remove(current: SubjectSelection, id: Int): SubjectSelection {
+		val seg = current.segmentation
+		val left = seg.subjects.filter { it.id != id }
+		if (left.size == seg.subjects.size) return current
+		val none = PhotoSegmentation.empty(seg.maskWidth, seg.maskHeight).combinedMask
+		val rest = PhotoSegmentation(seg.maskWidth, seg.maskHeight, none, left)
+		val combined = composeSubjects(rest, left.mapTo(HashSet()) { it.id })
+		return SubjectSelection(
+			PhotoSegmentation(seg.maskWidth, seg.maskHeight, combined, left),
+			current.selectedIds - id,
+		)
+	}
+
+	private fun isSolid(alpha: Byte) = (alpha.toInt() and 0xff) >= SUBJECT_PIXEL_THRESHOLD
+
+	private fun solidArea(alpha: ByteArray) = alpha.count(::isSolid)
+
+	private inline fun forEachPixel(subject: DetectedSubject, maskWidth: Int, visit: (own: Int, at: Int) -> Unit) {
+		for (y in 0 until subject.height) {
+			for (x in 0 until subject.width) {
+				visit(y * subject.width + x, (subject.startY + y) * maskWidth + subject.startX + x)
+			}
+		}
+	}
+
+	private fun cropToSubject(id: Int, alpha: ByteArray, w: Int, h: Int): DetectedSubject {
+		var left = w
+		var top = h
+		var right = 0
+		var bottom = 0
+		for (y in 0 until h) {
+			for (x in 0 until w) {
+				if (alpha[y * w + x] == 0.toByte()) continue
+				left = min(left, x)
+				right = max(right, x)
+				top = min(top, y)
+				bottom = max(bottom, y)
+			}
+		}
+		val cw = right - left + 1
+		val ch = bottom - top + 1
+		val cropped = ByteArray(cw * ch) { alpha[(top + it / cw) * w + left + it % cw] }
+		return DetectedSubject(id, left, top, cw, ch, cropped)
 	}
 
 	/**
