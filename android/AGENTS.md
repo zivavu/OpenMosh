@@ -53,19 +53,29 @@ may run an older catalog than the web.
 - `CuratedMosh` ports the web's curated mosh (`editor/curated-mosh.ts`, `rollCurated`)
   and `FrameCheck` its dead frame check (`editor/frame-check.ts`). Change them together.
 
+## Look
+
+- Every screen is built from `Controls.kt` (rows, pills, sheets, scrims, toasts) and
+  `OpenMoshType`. Use those before writing a new control; no borders, no Material defaults.
+- Colors have jobs: mint is live or selected, lilac is random, a light pill keeps the work.
+- Colors coming apart (`SplitText`, the shutter's ring, a slider's edge) mean something is
+  moving under the finger. Don't use it on things at rest.
+- In the feed the look's own actions (Save, Tweak) sit by the shutter, the picture's tools (Flip,
+  Mask, Audio, the roll's count) on the rail, and places to go at the top.
+- The home screen's poster (`homePicture`) is a real source run through rolled chains, so home
+  is the engine at work. Its choices (`SourceRows`) are the feed's source sheet too.
+
 ## Tweak view
 
 - The picture keeps the feed's gestures (tap hides the controls, hold shows the original), so
   only Done and Back leave. The feed's rail stays in the feed.
 - A row is its own slider: slide it, tap to open the effect, hold to reorder. While one moves,
   everything else clears off the picture.
-- Colors have jobs: mint is live or selected, lilac is random, a light pill keeps the work.
 - `TweakState` holds the chain and its undo; one gesture is one step. It hands the chain on at
   every tick but marks only the finished edit as settled, and only those are written to disk.
 - A slider's tick must not recompose rows or the activity: what changes is read while drawing
   (`SliderRow`'s lambdas) and the chain goes to the renderer through `liveChain`.
 - `EffectParams` ports the web's `visibleWhen` rules by hand; a test fails on a new one.
-- Archivo and JetBrains Mono (`OpenMoshType`) are used in the tweak view only, so far.
 
 ## Conventions
 
