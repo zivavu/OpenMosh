@@ -66,6 +66,7 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.random.Random
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -138,13 +139,17 @@ class MainActivity : ComponentActivity() {
 		setContent {
 			val scope = rememberCoroutineScope()
 			var loadingAudioKind by remember { mutableStateOf<LoadingAudioKind?>(null) }
+			var audioLoad by remember { mutableStateOf<Job?>(null) }
 
 			fun loadAudioTrack(uri: Uri, fromVideo: Boolean) {
 				if (loadingAudioKind != null) return
 				loadingAudioKind = if (fromVideo) LoadingAudioKind.VIDEO else LoadingAudioKind.FILE
-				scope.launch {
-					val result = audioController.loadTrack(uri, fromVideo)
-					loadingAudioKind = null
+				audioLoad = scope.launch {
+					val result = try {
+						audioController.loadTrack(uri, fromVideo)
+					} finally {
+						loadingAudioKind = null
+					}
 					result.onSuccess { track ->
 						toastMessage = "Loaded \"${track.title}\""
 					}.onFailure { err ->
@@ -305,6 +310,8 @@ class MainActivity : ComponentActivity() {
 
 			LaunchedEffect(atHome) {
 				if (!atHome) return@LaunchedEffect
+				audioLoad?.cancel()
+				audioController.stop()
 				homeLook = emptyList()
 				homeRolls = 0
 				while (view.width == 0) delay(16)

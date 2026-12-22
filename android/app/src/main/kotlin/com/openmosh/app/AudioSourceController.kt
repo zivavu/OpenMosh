@@ -34,6 +34,8 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 sealed interface AudioSourceState {
@@ -476,6 +478,8 @@ class AudioSourceController(private val context: Context) {
 			return@withContext Result.failure(IllegalStateException(msg))
 		}
 
+		if (!isActive) staged.delete()
+		ensureActive()
 		stopWorker()
 		activeTrackFile?.delete()
 		activeTrackFile = staged
