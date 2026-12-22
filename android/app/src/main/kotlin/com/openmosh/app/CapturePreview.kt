@@ -9,23 +9,16 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -34,14 +27,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.io.File
 
@@ -50,7 +38,7 @@ sealed interface CapturedMedia {
 	data class Video(val file: File) : CapturedMedia
 }
 
-/** Full-screen review overlay for a captured photo or recorded MP4 clip, with Save and Share. */
+/** What was just captured, to save or share. */
 @Composable
 fun CapturePreview(
 	media: CapturedMedia,
@@ -113,163 +101,45 @@ fun CapturePreview(
 			}
 		}
 
-		// Top bar: close button + media kind pill
+		Scrim(Alignment.TopCenter, 120, 0.6f)
+		Scrim(Alignment.BottomCenter, 200, 0.8f)
 		Box(
 			Modifier
-				.fillMaxWidth()
-				.align(Alignment.TopCenter)
-				.background(Brush.verticalGradient(listOf(Color(0xA6000000), Color.Transparent)))
 				.safeDrawingPadding()
-				.padding(horizontal = 16.dp, vertical = 12.dp),
+				.padding(6.dp),
 		) {
-			TopIconButton(
-				icon = MoshIcons.Close,
-				contentDescription = "Discard",
-				onClick = onClose,
-			)
-			Text(
-				text = when (media) {
-					is CapturedMedia.Photo -> "Photo"
-					is CapturedMedia.Video -> "Video"
-				},
-				color = OpenMoshColors.TextPrimary,
-				fontSize = 14.sp,
-				fontWeight = FontWeight.SemiBold,
-				modifier = Modifier.align(Alignment.Center),
-			)
+			BareIconButton(MoshIcons.Close, "Discard", onClose)
 		}
 
-		// Transient status toast while preview is open
-		AnimatedVisibility(
-			visible = toast != null,
-			enter = fadeIn(),
-			exit = fadeOut(),
-			modifier = Modifier
+		Toast(
+			toast,
+			Modifier
 				.align(Alignment.TopCenter)
 				.safeDrawingPadding()
-				.padding(top = 64.dp),
-		) {
-			if (toast != null) {
-				Text(
-					text = toast,
-					color = OpenMoshColors.TextPrimary,
-					fontSize = 13.sp,
-					fontWeight = FontWeight.Medium,
-					modifier = Modifier
-						.clip(RoundedCornerShape(999.dp))
-						.background(OpenMoshColors.ScrimGlass)
-						.border(1.dp, OpenMoshColors.LineStrong, RoundedCornerShape(999.dp))
-						.padding(horizontal = 14.dp, vertical = 7.dp),
-				)
-			}
-		}
+				.padding(top = 10.dp),
+		)
 
-		// Bottom bar: saved location pill + Save/Open in gallery + Share
 		Column(
 			horizontalAlignment = Alignment.CenterHorizontally,
-			verticalArrangement = Arrangement.spacedBy(12.dp),
+			verticalArrangement = Arrangement.spacedBy(14.dp),
 			modifier = Modifier
-				.fillMaxWidth()
 				.align(Alignment.BottomCenter)
-				.background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC08080A))))
+				.fillMaxWidth()
 				.safeDrawingPadding()
-				.padding(horizontal = 20.dp, vertical = 20.dp),
+				.padding(horizontal = 16.dp, vertical = 16.dp),
 		) {
-			AnimatedVisibility(
-				visible = savedToGallery,
-				enter = fadeIn(),
-				exit = fadeOut(),
-			) {
-				Row(
-					verticalAlignment = Alignment.CenterVertically,
-					horizontalArrangement = Arrangement.spacedBy(6.dp),
-					modifier = Modifier
-						.clip(RoundedCornerShape(999.dp))
-						.background(OpenMoshColors.ScrimGlass)
-						.border(1.dp, OpenMoshColors.Live.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
-						.clickable(onClick = onOpenInGallery)
-						.padding(horizontal = 14.dp, vertical = 7.dp),
-				) {
-					Icon(
-						imageVector = MoshIcons.Check,
-						contentDescription = null,
-						tint = OpenMoshColors.Live,
-						modifier = Modifier.size(15.dp),
-					)
-					Text(
-						text = "Saved to $savedFolder",
-						color = OpenMoshColors.TextPrimary,
-						fontSize = 13.sp,
-						fontWeight = FontWeight.Medium,
-					)
+			AnimatedVisibility(savedToGallery, enter = fadeIn(), exit = fadeOut()) {
+				StatusPill("Saved to $savedFolder") {
+					Icon(MoshIcons.Check, contentDescription = null, tint = OpenMoshColors.Live, modifier = Modifier.size(18.dp))
 				}
 			}
-
-			Row(
-				horizontalArrangement = Arrangement.spacedBy(12.dp),
-				verticalAlignment = Alignment.CenterVertically,
-				modifier = Modifier.fillMaxWidth(),
-			) {
-				Row(
-					horizontalArrangement = Arrangement.Center,
-					verticalAlignment = Alignment.CenterVertically,
-					modifier = Modifier
-						.weight(1f)
-						.height(50.dp)
-						.clip(RoundedCornerShape(999.dp))
-						.background(OpenMoshColors.Raised.copy(alpha = 0.94f))
-						.border(
-							width = 1.dp,
-							color = if (savedToGallery) OpenMoshColors.Live else OpenMoshColors.LineStrong,
-							shape = RoundedCornerShape(999.dp),
-						)
-						.clickable(
-							enabled = !saving,
-							onClick = if (savedToGallery) onOpenInGallery else onSave,
-						),
-				) {
-					Icon(
-						imageVector = if (savedToGallery) MoshIcons.ExternalLink else MoshIcons.Download,
-						contentDescription = null,
-						tint = if (savedToGallery) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-						modifier = Modifier.size(19.dp),
-					)
-					Spacer(Modifier.width(8.dp))
-					Text(
-						text = when {
-							savedToGallery -> "Open"
-							saving -> "Saving..."
-							else -> "Save"
-						},
-						color = if (savedToGallery) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
-						fontSize = 15.sp,
-						fontWeight = FontWeight.SemiBold,
-					)
-				}
-
-				Row(
-					horizontalArrangement = Arrangement.Center,
-					verticalAlignment = Alignment.CenterVertically,
-					modifier = Modifier
-						.weight(1f)
-						.height(50.dp)
-						.clip(RoundedCornerShape(999.dp))
-						.background(OpenMoshColors.Live)
-						.clickable(onClick = onShare),
-				) {
-					Icon(
-						imageVector = MoshIcons.Share,
-						contentDescription = null,
-						tint = OpenMoshColors.Ink,
-						modifier = Modifier.size(19.dp),
-					)
-					Spacer(Modifier.width(8.dp))
-					Text(
-						text = "Share",
-						color = OpenMoshColors.Ink,
-						fontSize = 15.sp,
-						fontWeight = FontWeight.SemiBold,
-					)
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				val half = Modifier.weight(1f)
+				QuietPill("Share", onShare, half, MoshIcons.Share)
+				if (savedToGallery) {
+					QuietPill("Open", onOpenInGallery, half, MoshIcons.ExternalLink)
+				} else {
+					CommitPill(if (saving) "Saving…" else "Save", onSave, half, enabled = !saving)
 				}
 			}
 		}
