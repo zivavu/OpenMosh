@@ -34,7 +34,12 @@ data class Preset(
 		ChainLink(effect, resolved, hidden = !entry.enabled)
 	}
 
+	/** This preset called [to], or unchanged where that says nothing. */
+	fun renamed(to: String): Preset = to.trim().take(NAME_LENGTH).let { if (it.isEmpty()) this else copy(name = it) }
+
 	companion object {
+		const val NAME_LENGTH = 40
+
 		fun fromChain(
 			id: String,
 			name: String,
