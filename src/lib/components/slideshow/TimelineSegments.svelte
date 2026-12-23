@@ -945,8 +945,10 @@
 						x="{lblX}%"
 						y={sv.y + 16}
 						font-size="14"
-						text-anchor="middle">{subLabel(sv.sub)}</text
+						text-anchor="middle"
 					>
+						{subLabel(sv.sub)}
+					</text>
 				{/if}
 			{/each}
 
@@ -996,8 +998,9 @@
 							(hoveredDot = { leftSegId: lId, rightSegId: sv.id })}
 						onpointerleave={() => (hoveredDot = null)}
 						onpointerdown={(e) => startBndDrag(e, lId, sv.id)}
-						><title>Drag to move · Delete to remove boundary</title></circle
 					>
+						<title>Drag to move · Delete to remove boundary</title>
+					</circle>
 				{/if}
 
 				{#if sv.endTime < trackDuration - 0.001}
@@ -1025,8 +1028,9 @@
 							(hoveredDot = { leftSegId: sv.id, rightSegId: rId })}
 						onpointerleave={() => (hoveredDot = null)}
 						onpointerdown={(e) => startBndDrag(e, sv.id, rId)}
-						><title>Drag to move · Delete to remove boundary</title></circle
 					>
+						<title>Drag to move · Delete to remove boundary</title>
+					</circle>
 				{/if}
 			{/each}
 

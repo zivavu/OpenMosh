@@ -73,8 +73,10 @@
 		ondblclick={(e) => {
 			e.stopPropagation();
 			startEdit();
-		}}>{name}</button
+		}}
 	>
+		{name}
+	</button>
 {/if}
 
 <style>

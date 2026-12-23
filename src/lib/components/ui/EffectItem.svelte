@@ -498,17 +498,17 @@
 			{:else if isMotion}
 				<span class="rail-index rail-icon"><Move size={12} /></span>
 			{:else}
-				<span class="rail-index readout"
-					>{String((effectIndex ?? 0) + 1).padStart(2, "0")}</span
-				>
+				<span class="rail-index readout">
+					{String((effectIndex ?? 0) + 1).padStart(2, "0")}
+				</span>
 			{/if}
 		</div>
 		<div class="strip">
 			<div class="header" role="group">
 				{#if rolledChain}
-					<span class="expand-trigger static"
-						><span class="name">{def.name}</span></span
-					>
+					<span class="expand-trigger static">
+						<span class="name">{def.name}</span>
+					</span>
 				{:else}
 					<button
 						class="expand-trigger"
@@ -523,14 +523,16 @@
 							<span
 								class="source-tag"
 								title="Draws this clip's picture for its effects to work on."
-								>Generator</span
 							>
+								Generator
+							</span>
 						{:else if isMotion}
 							<span
 								class="source-tag"
 								title="Moves the text itself, wherever it sits in the chain."
-								>Text</span
 							>
+								Text
+							</span>
 						{/if}
 					</button>
 				{/if}
@@ -697,9 +699,9 @@
 								seen ? offScreen.delete(param.key) : offScreen.add(param.key),
 							)}
 						>
-							<label class="param-label" for="{effect.instanceId}-{param.key}"
-								>{param.label}</label
-							>
+							<label class="param-label" for="{effect.instanceId}-{param.key}">
+								{param.label}
+							</label>
 							{#if param.type === "range"}
 								{@const keyLink = effect.keyLinks?.[param.key]}
 								{@const keyed = isKeyed(effect, param.key) || !!keyLink}
@@ -750,9 +752,9 @@
 										ondblclick={() =>
 											onParamChange(param.key, param.defaultValue)}
 									/>
-									<span class="param-value"
-										>{formatStepped(+shown, param.step)}</span
-									>
+									<span class="param-value">
+										{formatStepped(+shown, param.step)}
+									</span>
 									<button
 										class="param-reset"
 										class:shown={resettable}
@@ -805,8 +807,9 @@
 												<span
 													class="volume-link-label group-label"
 													style="--group: {groupColor(keyLink.group)}"
-													>Group {keyLink.group} →</span
 												>
+													Group {keyLink.group} →
+												</span>
 												<div class="volume-link-slider">
 													<DualRangeSlider
 														min={range.min}
@@ -932,8 +935,10 @@
 																);
 																// Every next link, here or in any other panel, starts on it.
 																linkBand.value = preset.id;
-															}}>{preset.label}</button
+															}}
 														>
+															{preset.label}
+														</button>
 													{/each}
 												</div>
 											</div>

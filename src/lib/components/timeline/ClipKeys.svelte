@@ -375,8 +375,9 @@
 				aria-checked={sharedEase === option.ease}
 				class:active={sharedEase === option.ease}
 				onclick={() => pick(() => onEase(selected, option.ease))}
-				>{option.label}</button
 			>
+				{option.label}
+			</button>
 		{/each}
 		<hr />
 		<button
@@ -388,10 +389,9 @@
 					onDelete(selected);
 					picked = [];
 				})}
-			>{selected.length > 1
-				? "Delete the selected keys"
-				: "Delete this key"}</button
 		>
+			{selected.length > 1 ? "Delete the selected keys" : "Delete this key"}
+		</button>
 		<button
 			type="button"
 			role="menuitem"
@@ -400,8 +400,10 @@
 				pick(() => {
 					onDeleteAll();
 					picked = [];
-				})}>Delete every key on this {scope}</button
+				})}
 		>
+			Delete every key on this {scope}
+		</button>
 		{@const repeats =
 			onRepeatEvery && selected.length > 0
 				? repeatsFor(Math.max(...selected) - Math.min(...selected), beatSec)
@@ -414,8 +416,10 @@
 				type="button"
 				role="menuitem"
 				title="Drops keys that sit close to the line between their neighbours. The motion looks the same."
-				onclick={() => pick(onSimplify)}>Simplify keys</button
+				onclick={() => pick(onSimplify)}
 			>
+				Simplify keys
+			</button>
 		{/if}
 		{#if onRepeat && times.length > 1}
 			{@const run = selected.length > 1 ? selected : times}
@@ -426,10 +430,11 @@
 					? `Plays the selected keys over and over until the ${scope} ends.`
 					: `Plays every key, first to last, over and over until the ${scope} ends.`}
 				onclick={() => pick(() => onRepeat(run))}
-				>{selected.length > 1
-					? `Repeat the selection to the ${scope}'s end`
-					: `Repeat to the ${scope}'s end`}</button
 			>
+				{selected.length > 1
+					? `Repeat the selection to the ${scope}'s end`
+					: `Repeat to the ${scope}'s end`}
+			</button>
 		{/if}
 		{#each repeats as option (option.beats)}
 			<button
@@ -437,8 +442,9 @@
 				role="menuitem"
 				onclick={() =>
 					pick(() => onRepeatEvery?.(selected, option.beats * beatSec))}
-				>{option.label}</button
 			>
+				{option.label}
+			</button>
 		{/each}
 	</ContextMenu>
 {/if}

@@ -221,8 +221,10 @@
 					class="pill"
 					class:active={moshStyle === style.id}
 					title={style.title}
-					onclick={() => (moshStyle = style.id)}>{style.label}</button
+					onclick={() => (moshStyle = style.id)}
 				>
+					{style.label}
+				</button>
 			{/each}
 		</div>
 	{/snippet}
@@ -290,8 +292,10 @@
 							class="pill"
 							class:active={moshLinkBand === band.id}
 							title={band.title}
-							onclick={() => (moshLinkBand = band.id)}>{band.label}</button
+							onclick={() => (moshLinkBand = band.id)}
 						>
+							{band.label}
+						</button>
 					{/each}
 				</div>
 			{/snippet}

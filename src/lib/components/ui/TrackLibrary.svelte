@@ -530,15 +530,19 @@
 						role="tab"
 						aria-selected={showing === "projects"}
 						class:active={showing === "projects"}
-						onclick={() => selectTab("projects")}>Projects</button
+						onclick={() => selectTab("projects")}
 					>
+						Projects
+					</button>
 					<button
 						class="tab"
 						role="tab"
 						aria-selected={showing === "songs"}
 						class:active={showing === "songs"}
-						onclick={() => selectTab("songs")}>Songs</button
+						onclick={() => selectTab("songs")}
 					>
+						Songs
+					</button>
 				</div>
 			{:else}
 				<span class="title">Track library</span>
@@ -628,11 +632,11 @@
 									<span class="project-name">{name}</span>
 									<span class="project-meta">
 										{#if project.mode !== "single"}
-											<span
-												>{project.sourceCount} source{project.sourceCount === 1
+											<span>
+												{project.sourceCount} source{project.sourceCount === 1
 													? ""
-													: "s"}</span
-											>
+													: "s"}
+											</span>
 										{/if}
 										<span>{fmtAgo(project.updatedAt)}</span>
 									</span>

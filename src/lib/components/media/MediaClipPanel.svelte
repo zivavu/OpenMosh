@@ -494,9 +494,9 @@
 	{#if lane && link}
 		{@const range = PLACEMENT_RANGES[key]}
 		<div class="row group-range">
-			<span class="group-label" style="--group: {groupColor(link.group)}"
-				>Group {link.group} →</span
-			>
+			<span class="group-label" style="--group: {groupColor(link.group)}">
+				Group {link.group} →
+			</span>
 			<DualRangeSlider
 				min={range.min}
 				max={range.max}
@@ -622,9 +622,9 @@
 								(e.currentTarget as HTMLInputElement).checked,
 							)}
 					/>
-					<span class="frame-size"
-						>{frame.width}×{frame.height}, {frame.fit}</span
-					>
+					<span class="frame-size">
+						{frame.width}×{frame.height}, {frame.fit}
+					</span>
 				</div>
 			{/if}
 

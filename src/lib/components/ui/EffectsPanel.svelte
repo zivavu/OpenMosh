@@ -1246,9 +1246,9 @@
 				<p class="empty-title">{noTarget.title}</p>
 				<p class="empty-hint">{noTarget.hint}</p>
 				{#if noTarget.action}
-					<button class="empty-action" onclick={noTarget.action.onClick}
-						>{noTarget.action.label}</button
-					>
+					<button class="empty-action" onclick={noTarget.action.onClick}>
+						{noTarget.action.label}
+					</button>
 				{/if}
 			</div>
 		</div>
@@ -1264,8 +1264,10 @@
 						class="note-dismiss"
 						title="Hide this note"
 						aria-label="Hide this note"
-						onclick={() => dismissNote(rolledNote)}><X size={12} /></button
+						onclick={() => dismissNote(rolledNote)}
 					>
+						<X size={12} />
+					</button>
 				</div>
 			{/if}
 			{#each filteredEffects as { effect, index: i } (effect.instanceId)}
@@ -1349,8 +1351,10 @@
 					>
 						<span
 							class="hidden-arrow"
-							class:expanded={showHidden || !!searchQuery}>&#9654;</span
+							class:expanded={showHidden || !!searchQuery}
 						>
+							&#9654;
+						</span>
 						<span>Hidden effects ({filteredHiddenDefs.length})</span>
 					</button>
 					<button

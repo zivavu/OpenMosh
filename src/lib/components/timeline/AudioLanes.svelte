@@ -510,9 +510,9 @@
 	{#if selectedClips.length > 0}
 		<div class="audio-bar">
 			<span class="audio-title">Audio</span>
-			<span class="tl-tool-label tl-tool-name" title={selectionName}
-				>{selectionName}</span
-			>
+			<span class="tl-tool-label tl-tool-name" title={selectionName}>
+				{selectionName}
+			</span>
 			<ClipVolume
 				value={selection.gain}
 				onInput={(v) => selection.setGain(v)}

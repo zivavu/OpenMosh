@@ -4183,11 +4183,11 @@
 
 	{#if dragging}
 		<div class="drop-overlay">
-			<span
-				>{isSequenceMode
+			<span>
+				{isSequenceMode
 					? "Drop images, videos or 3D models into the pool · Drop audio onto a lane"
-					: "Drop image/video to replace · Drop audio to set track"}</span
-			>
+					: "Drop image/video to replace · Drop audio to set track"}
+			</span>
 		</div>
 	{/if}
 

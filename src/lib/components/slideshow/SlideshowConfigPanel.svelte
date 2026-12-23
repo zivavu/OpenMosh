@@ -204,9 +204,9 @@
 					oninput={(v) => set("moshAudioLinkStrength", v)}
 					display={percent}
 				/>
-				<span class="val"
-					>{Math.round(config.moshAudioLinkStrength * 100)}%</span
-				>
+				<span class="val">
+					{Math.round(config.moshAudioLinkStrength * 100)}%
+				</span>
 			</div>
 		{/if}
 	{/if}

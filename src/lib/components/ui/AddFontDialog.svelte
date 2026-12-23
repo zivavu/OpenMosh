@@ -109,10 +109,12 @@
 			Paste a <a
 				href="https://fonts.google.com"
 				target="_blank"
-				rel="noreferrer">Google Fonts</a
-			> link — the specimen page URL works — or a direct .woff2/.ttf/.otf URL. You
-			can also drop in a font file of your own. Either way the file is saved in this
-			browser, so it stays available offline.
+				rel="noreferrer"
+			>
+				Google Fonts
+			</a> link — the specimen page URL works — or a direct .woff2/.ttf/.otf URL.
+			You can also drop in a font file of your own. Either way the file is saved in
+			this browser, so it stays available offline.
 		</p>
 
 		<div class="add-row">
@@ -182,9 +184,9 @@
 			<ul class="font-list">
 				{#each custom as font (font.id)}
 					<li>
-						<span class="sample" style="font-family: {font.family}"
-							>{font.name}</span
-						>
+						<span class="sample" style="font-family: {font.family}">
+							{font.name}
+						</span>
 						<button
 							class="del-btn"
 							title="Remove font"

@@ -2120,9 +2120,9 @@
 								oninput={(v) => setTune("softness", v, true)}
 								display={percentOf(KEY_SOFTNESS_MAX)}
 							/>
-							<span class="val"
-								>{keyPct(point.softness / KEY_SOFTNESS_MAX)}</span
-							>
+							<span class="val">
+								{keyPct(point.softness / KEY_SOFTNESS_MAX)}
+							</span>
 						</div>
 					{:else if tool === "crop"}
 						<div class="row">
@@ -2154,9 +2154,9 @@
 						</div>
 					{:else if tool === "motion"}
 						<div class="row">
-							<label for="mo-on"
-								>{isImage ? "Remove background" : "Keep what moves"}</label
-							>
+							<label for="mo-on">
+								{isImage ? "Remove background" : "Keep what moves"}
+							</label>
 							<Checkbox
 								id="mo-on"
 								checked={still.enabled}
