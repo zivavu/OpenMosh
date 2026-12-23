@@ -97,13 +97,14 @@ fun FeedOverlay(
 						.align(Alignment.TopCenter)
 						.fillMaxWidth()
 						.safeDrawingPadding()
-						.padding(start = 8.dp, end = 6.dp, top = 6.dp),
+						.padding(horizontal = 6.dp, vertical = 6.dp),
 				) {
-					TabWord("Random", tab == FeedTab.RANDOM, OpenMoshColors.Mosh) { onTab(FeedTab.RANDOM) }
-					TabWord("Presets", tab == FeedTab.PRESETS, OpenMoshColors.Live) { onTab(FeedTab.PRESETS) }
-					Spacer(Modifier.weight(1f))
-					BareIconButton(MoshIcons.Layers, "Saved looks", onLibrary)
 					BareIconButton(sourceIcon, "Change the picture", onSource)
+					Row(Modifier.weight(1f), Arrangement.Center) {
+						TabWord("Random", tab == FeedTab.RANDOM, OpenMoshColors.Mosh) { onTab(FeedTab.RANDOM) }
+						TabWord("Presets", tab == FeedTab.PRESETS, OpenMoshColors.Live) { onTab(FeedTab.PRESETS) }
+					}
+					BareIconButton(MoshIcons.Layers, "Saved looks", onLibrary)
 				}
 				Row(
 					verticalAlignment = Alignment.Bottom,
