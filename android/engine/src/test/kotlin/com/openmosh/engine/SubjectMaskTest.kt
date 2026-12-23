@@ -17,13 +17,6 @@ class SubjectMaskTest {
 		}
 
 	@Test
-	fun cyclesThroughAllThreeModes() {
-		assertEquals(SubjectMaskMode.BACKGROUND, SubjectMaskMode.OFF.next())
-		assertEquals(SubjectMaskMode.SUBJECT, SubjectMaskMode.BACKGROUND.next())
-		assertEquals(SubjectMaskMode.OFF, SubjectMaskMode.SUBJECT.next())
-	}
-
-	@Test
 	fun shapesConfidenceAndMirrorsRowsForFrontCamera() {
 		// 2x2 mask: top-left=0.9 (subject), top-right=0.1 (bg), bottom-left=0.4 (mid-edge), bottom-right=0.0 (bg)
 		val buf = floatBuf(0.9f, 0.1f, 0.4f, 0.0f)

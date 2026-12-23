@@ -13,13 +13,6 @@ enum class SubjectMaskMode {
 	BACKGROUND,
 	/** Apply effects to the subject and keep the background clean. */
 	SUBJECT,
-	;
-
-	fun next(): SubjectMaskMode = when (this) {
-		OFF -> BACKGROUND
-		BACKGROUND -> SUBJECT
-		SUBJECT -> OFF
-	}
 }
 
 /** Which segmentation model to use on static photos (live camera always uses PERSON). */

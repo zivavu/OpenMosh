@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity() {
 			var showingLibrary by remember { mutableStateOf(false) }
 			var showingAudio by remember { mutableStateOf(false) }
 			var showingSources by remember { mutableStateOf(false) }
-			var pickingSubjects by remember { mutableStateOf(false) }
+			var masking by remember { mutableStateOf(false) }
 			var audioReactiveMode by remember { mutableStateOf(settings.audioReactiveMode) }
 			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
@@ -328,6 +328,7 @@ class MainActivity : ComponentActivity() {
 				if (!hasInput) {
 					peekingOriginal = false
 					chromeVisible = true
+					masking = false
 				}
 			}
 
@@ -389,12 +390,10 @@ class MainActivity : ComponentActivity() {
 				if (subjectMaskMode == SubjectMaskMode.OFF) {
 					subjectSegmenter.resetStream()
 					photoMaskBusy = false
-					pickingSubjects = false
 					return@LaunchedEffect
 				}
 				if (cameraEnabled || takingPhoto) {
 					photoMaskBusy = false
-					pickingSubjects = false
 					return@LaunchedEffect
 				}
 				val bmp = currentPhotoBitmap ?: return@LaunchedEffect
@@ -422,11 +421,11 @@ class MainActivity : ComponentActivity() {
 								val picks = SubjectPicks(seg)
 								picksByDetector[detector] = picks
 								subjectPicks = picks
-								if (!SubjectMaskProcessor.hasSubject(seg.combinedMask)) {
+								if (!masking && !SubjectMaskProcessor.hasSubject(seg.combinedMask)) {
 									toastMessage = if (detector == SubjectMaskDetector.PERSON) {
 										"No person found in this photo"
 									} else {
-										"No subject found. Tap Draw to add one"
+										"No subject found. Tap Mask to draw over one"
 									}
 								}
 							}
@@ -760,16 +759,14 @@ class MainActivity : ComponentActivity() {
 				toastMessage = "Added Audio Bars"
 			}
 
-			fun cycleSubjectMask() {
-				val next = subjectMaskMode.next()
-				subjectMaskMode = next
-				settings.subjectMaskMode = next
-				if (next == SubjectMaskMode.OFF) pickingSubjects = false
-				toastMessage = when (next) {
-					SubjectMaskMode.BACKGROUND -> "Moshing background"
-					SubjectMaskMode.SUBJECT -> "Moshing subject"
-					SubjectMaskMode.OFF -> "Subject mask off"
-				}
+			fun changeMaskMode(mode: SubjectMaskMode) {
+				subjectMaskMode = mode
+				settings.subjectMaskMode = mode
+			}
+
+			fun openMask() {
+				if (subjectMaskMode == SubjectMaskMode.OFF) changeMaskMode(SubjectMaskMode.BACKGROUND)
+				masking = true
 			}
 
 			fun drawSubject(stroke: SubjectStroke) {
@@ -802,12 +799,12 @@ class MainActivity : ComponentActivity() {
 				cancelTakingPhoto()
 			}
 
-			BackHandler(enabled = pickingSubjects) {
-				pickingSubjects = false
+			BackHandler(enabled = masking) {
+				masking = false
 			}
 
 			BackHandler(
-				enabled = hasInput && !takingPhoto && !pickingSubjects && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && !isRecording,
+				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && !isRecording,
 			) {
 				disableCamera(persist = true)
 				hasPhoto = false
@@ -849,14 +846,14 @@ class MainActivity : ComponentActivity() {
 							val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 							VerticalPager(
 								state = pager,
-								userScrollEnabled = !showingTweak && !previewOpen && !pickingSubjects,
+								userScrollEnabled = !showingTweak && !previewOpen && !masking,
 								modifier = Modifier.fillMaxSize(),
 							) {
 								Box(
 									Modifier
 										.fillMaxSize()
 										.then(
-											if (!showingTweak && !previewOpen && !pickingSubjects) {
+											if (!showingTweak && !previewOpen && !masking) {
 												Modifier.pointerInput(activeTab) {
 													detectTapGestures(
 														onTap = { if (!isRecording) chromeVisible = !chromeVisible },
@@ -896,7 +893,7 @@ class MainActivity : ComponentActivity() {
 
 						CameraStarting(cameraEnabled && !cameraReady && !previewOpen, Modifier.align(Alignment.Center))
 
-						if (!pickingSubjects) {
+						if (!masking) {
 							val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 							FeedOverlay(
 								tab = activeTab,
@@ -918,7 +915,7 @@ class MainActivity : ComponentActivity() {
 									if (cameraEnabled && canFlipCamera) {
 										add(RailTool(MoshIcons.FlipCamera, "Flip", "Flip camera") { flipCamera() })
 									}
-									add(RailTool(maskButton.icon, maskButton.label, maskButton.description, maskButton.tint, ::cycleSubjectMask))
+									add(RailTool(maskButton.icon, maskButton.label, maskButton.description, maskButton.tint, ::openMask))
 									add(RailTool(audioButton.icon, audioButton.label, audioButton.description, audioButton.tint) { showingAudio = true })
 									if (activeTab == FeedTab.RANDOM) {
 										add(
@@ -939,16 +936,22 @@ class MainActivity : ComponentActivity() {
 							)
 						}
 
-						if (pickingSubjects && picks != null && !previewOpen) {
-							SubjectPicker(
-								picks = picks,
-								maskMode = subjectMaskMode,
-								onDraw = ::drawSubject,
-								onMaskMode = {
-									subjectMaskMode = it
-									settings.subjectMaskMode = it
-								},
-								onDone = { pickingSubjects = false },
+						if (masking && !previewOpen) {
+							MaskView(
+								mode = subjectMaskMode,
+								subjects = if (cameraEnabled) null else PhotoSubjects(
+									picks = picks,
+									finding = photoMaskBusy,
+									detector = subjectMaskDetector,
+									onDetector = {
+										subjectMaskDetector = it
+										settings.subjectMaskDetector = it
+									},
+									onDraw = ::drawSubject,
+								),
+								toast = toastMessage,
+								onMode = ::changeMaskMode,
+								onDone = { masking = false },
 							)
 						}
 
@@ -981,7 +984,7 @@ class MainActivity : ComponentActivity() {
 						}
 
 						val tweaking = tweak
-						if (tweaking != null && activeItem != null && !previewOpen) {
+						if (tweaking != null && activeItem != null && !previewOpen && !masking) {
 							val savesItself = savedPresets.any { it.id == activeItem.presetId }
 							TweakView(
 								pack = pack,
@@ -994,7 +997,7 @@ class MainActivity : ComponentActivity() {
 										description = maskButton.description,
 										label = maskButton.label.takeIf { maskButton.on },
 										tint = maskButton.tint,
-										onClick = ::cycleSubjectMask,
+										onClick = ::openMask,
 									),
 									TweakTool(
 										icon = audioButton.icon,
@@ -1046,44 +1049,7 @@ class MainActivity : ComponentActivity() {
 						}
 
 						val scanningMicBpm = (audioState as? AudioSourceState.Mic)?.scanningBpm == true
-						val statusPillVisible = (loadingAudioKind != null || scanningMicBpm || photoMaskBusy) && !showingAudio && !previewOpen
-
-						AnimatedVisibility(
-							visible = !cameraEnabled &&
-								hasPhoto &&
-								subjectMaskMode != SubjectMaskMode.OFF &&
-								chromeVisible &&
-								!pickingSubjects &&
-								!showingTweak &&
-								!previewOpen &&
-								!isRecording &&
-								!peekingOriginal &&
-								toastMessage == null &&
-								!statusPillVisible,
-							enter = fadeIn(),
-							exit = fadeOut(),
-							modifier = Modifier
-								.align(Alignment.TopStart)
-								.safeDrawingPadding()
-								.padding(start = 12.dp, top = 64.dp),
-						) {
-							val anyPicks = picks.takeIf { subjectMaskDetector == SubjectMaskDetector.ANY }
-							SubjectFinder(
-								detector = subjectMaskDetector,
-								accent = subjectMaskMode.accent,
-								picked = anyPicks?.selectedIds.orEmpty().size,
-								found = anyPicks?.segmentation?.subjects.orEmpty().size,
-								canDraw = anyPicks != null,
-								onDetector = { next ->
-									if (next != subjectMaskDetector) {
-										subjectMaskDetector = next
-										settings.subjectMaskDetector = next
-										if (next == SubjectMaskDetector.PERSON) pickingSubjects = false
-									}
-								},
-								onPick = { pickingSubjects = true },
-							)
-						}
+						val statusPillVisible = (loadingAudioKind != null || scanningMicBpm || photoMaskBusy && !masking) && !showingAudio && !previewOpen
 
 						AnimatedVisibility(
 							visible = statusPillVisible,
