@@ -49,6 +49,8 @@ class CaptureControls(
 	val seconds: Float,
 	val maxSeconds: Float,
 	val enabled: Boolean,
+	/** Over a still photo there is nothing left to shoot: the button saves the picture instead. */
+	val savesPhoto: Boolean,
 	val onMode: (CaptureMode) -> Unit,
 	val onShutter: () -> Unit,
 )
@@ -243,13 +245,25 @@ private fun BottomBar(
 					)
 				}
 			}
-			Shutter(
-				mode = capture.mode,
-				enabled = hasLook && capture.enabled,
-				onClick = capture.onShutter,
-				recording = capture.recording,
-				progress = { (capture.seconds / capture.maxSeconds).coerceIn(0f, 1f) },
-			)
+			Box(contentAlignment = Alignment.Center, modifier = Modifier.height(ShutterSize)) {
+				if (capture.savesPhoto) {
+					CommitPill(
+						"Save photo",
+						capture.onShutter,
+						Modifier.height(52.dp),
+						enabled = hasLook && capture.enabled,
+						icon = MoshIcons.Download,
+					)
+				} else {
+					Shutter(
+						mode = capture.mode,
+						enabled = hasLook && capture.enabled,
+						onClick = capture.onShutter,
+						recording = capture.recording,
+						progress = { (capture.seconds / capture.maxSeconds).coerceIn(0f, 1f) },
+					)
+				}
+			}
 			Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f)) {
 				if (!capture.recording) {
 					LookAction(MoshIcons.Sliders, "Tweak", Color.White, hasLook, onTweak)
