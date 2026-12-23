@@ -364,6 +364,17 @@ object MoshIcons {
 		}
 	}
 
+	val Stack: ImageVector by lazy {
+		icon("Stack") {
+			stroke {
+				moveTo(4f, 9f); lineTo(15f, 9f); lineTo(15f, 20f); lineTo(4f, 20f); close()
+				moveTo(9f, 4f); lineTo(20f, 4f); lineTo(20f, 15f)
+				moveTo(9.5f, 12f); lineTo(9.5f, 17f)
+				moveTo(7f, 14.5f); lineTo(12f, 14.5f)
+			}
+		}
+	}
+
 	val Turn: ImageVector by lazy {
 		icon("Turn") {
 			stroke {

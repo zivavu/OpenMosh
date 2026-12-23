@@ -82,6 +82,8 @@ may run an older catalog than the web.
 - A `MoshPhoto` keeps the photo as it came next to its `PhotoFraming` (ratio, turn, mirror, cut), so
   a crop can always be reopened and undone. The feed only ever gets `shown`. A new framing finds the
   photo's subjects again.
+- Stack presses the look on screen into the photo, so the next one goes on top. Subjects are still
+  found on `clean`, the photo without any look in it, and `stack` keeps what's underneath to go back to.
 - Over a still photo the shutter is a "Save photo" pill that saves at once: nothing is left to shoot.
 
 ## Subjects
