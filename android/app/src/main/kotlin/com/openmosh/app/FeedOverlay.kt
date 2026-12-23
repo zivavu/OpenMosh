@@ -297,7 +297,7 @@ private fun LookAction(icon: ImageVector, label: String, tint: Color, enabled: B
 }
 
 @Composable
-private fun ModeWord(label: String, on: Boolean, onClick: () -> Unit) {
+fun ModeWord(label: String, on: Boolean, onClick: () -> Unit) {
 	Box(
 		contentAlignment = Alignment.Center,
 		modifier = Modifier

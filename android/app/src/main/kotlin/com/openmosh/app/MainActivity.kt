@@ -51,8 +51,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.openmosh.engine.CameraTransform
 import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
+import com.openmosh.engine.PhotoFraming
 import com.openmosh.engine.Preset
 import com.openmosh.engine.StarterPresets
 import com.openmosh.engine.SubjectMaskDetector
@@ -87,6 +89,8 @@ class MainActivity : ComponentActivity() {
 	private val hasPhoto get() = photo != null
 	private var subjectPicks by mutableStateOf<SubjectPicks?>(null)
 	private var cameraFrontFacing by mutableStateOf(false)
+	/** The camera picture as it stands on screen. */
+	private var cameraSize by mutableStateOf<Pair<Int, Int>?>(null)
 	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
 	private var subjectMaskDetector by mutableStateOf(SubjectMaskDetector.ANY)
 	private var isRecording by mutableStateOf(false)
@@ -222,6 +226,7 @@ class MainActivity : ComponentActivity() {
 			var peekingOriginal by remember { mutableStateOf(false) }
 			var saveBurst by remember { mutableStateOf<SaveBurst?>(null) }
 			var shutterFlash by remember { mutableStateOf(false) }
+			var photoRatio by remember { mutableStateOf(settings.photoRatio) }
 			var captureBusy by remember { mutableStateOf(false) }
 			var recordingSeconds by remember { mutableFloatStateOf(0f) }
 			var capturedMedia by remember { mutableStateOf<CapturedMedia?>(null) }
@@ -701,7 +706,7 @@ class MainActivity : ComponentActivity() {
 						takingPhoto = false
 						cameraWasLiveBeforeTakePhoto = false
 						disableCamera(persist = true)
-						showPhoto(MoshPhoto(bmp))
+						showPhoto(MoshPhoto(bmp, PhotoFraming(photoRatio)))
 					} else {
 						toastMessage = "Camera is still starting"
 					}
@@ -814,6 +819,12 @@ class MainActivity : ComponentActivity() {
 							cameraReady = cameraReady,
 							busy = captureBusy,
 							flash = shutterFlash,
+							cameraSize = cameraSize,
+							ratio = photoRatio,
+							onRatio = {
+								photoRatio = it
+								settings.photoRatio = it
+							},
 							onFlip = (::flipCamera).takeIf { canFlipCamera },
 							onShutter = ::snapPhotoFromViewfinder,
 							onCancel = ::cancelTakingPhoto,
@@ -1234,6 +1245,7 @@ class MainActivity : ComponentActivity() {
 			frontFacing = cameraFrontFacing,
 			displayRotationDegrees = displayRotationDegrees(),
 			onConfigured = { w, h, sensorOrientation, displayRotation, front ->
+				cameraSize = CameraTransform.uprightSize(w, h, sensorOrientation, displayRotation)
 				view.setCameraConfig(w, h, sensorOrientation, displayRotation, front)
 			},
 			onError = { msg ->

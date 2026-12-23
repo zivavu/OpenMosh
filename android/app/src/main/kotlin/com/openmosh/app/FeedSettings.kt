@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import com.openmosh.engine.AudioAnalyzer
 import com.openmosh.engine.AudioReactiveMode
 import com.openmosh.engine.CuratedMosh
+import com.openmosh.engine.PhotoRatio
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskMode
 
@@ -27,6 +28,14 @@ class FeedSettings(context: Context) {
 	var cameraFrontFacing: Boolean
 		get() = prefs.getBoolean(CAMERA_FRONT, false)
 		set(value) = prefs.edit { putBoolean(CAMERA_FRONT, value) }
+
+	/** The shape a taken photo starts in. */
+	var photoRatio: PhotoRatio
+		get() {
+			val saved = prefs.getString(PHOTO_RATIO, null)
+			return PhotoRatio.entries.find { it.name == saved } ?: PhotoRatio.ORIGINAL
+		}
+		set(value) = prefs.edit { putString(PHOTO_RATIO, value.name) }
 
 	var audioReactiveMode: AudioReactiveMode
 		get() {
@@ -66,6 +75,7 @@ class FeedSettings(context: Context) {
 		const val MAX = "maxEffects"
 		const val CAMERA_ENABLED = "cameraEnabled"
 		const val CAMERA_FRONT = "cameraFront"
+		const val PHOTO_RATIO = "photoRatio"
 		const val AUDIO_REACTIVE_MODE = "audioReactiveMode"
 		const val AUDIO_REACTIVE_INTENSITY = "audioReactiveIntensity"
 		const val AUDIO_SMOOTHING = "audioSmoothing"
