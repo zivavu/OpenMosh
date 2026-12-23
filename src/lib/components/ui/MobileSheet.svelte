@@ -161,23 +161,29 @@
 					class:active={activeTab === "clip"}
 					role="tab"
 					aria-selected={activeTab === "clip"}
-					onclick={() => (preferredTab = "clip")}>{topPanelLabel}</button
+					onclick={() => (preferredTab = "clip")}
 				>
+					{topPanelLabel}
+				</button>
 			{/if}
 			<button
 				class="tab-btn"
 				class:active={activeTab === "effects"}
 				role="tab"
 				aria-selected={activeTab === "effects"}
-				onclick={() => (preferredTab = "effects")}>{effectsLabel}</button
+				onclick={() => (preferredTab = "effects")}
 			>
+				{effectsLabel}
+			</button>
 			<button
 				class="tab-btn"
 				class:active={activeTab === "settings"}
 				role="tab"
 				aria-selected={activeTab === "settings"}
-				onclick={() => (preferredTab = "settings")}>{settingsLabel}</button
+				onclick={() => (preferredTab = "settings")}
 			>
+				{settingsLabel}
+			</button>
 		</div>
 		<div class="tab-content" {@attach quietScroll()}>
 			{#if activeTab === "settings"}

@@ -239,19 +239,19 @@
 								{/if}
 							</div>
 						{/if}
-						<span class="rail-n" style:background={sourceColor(i + 1)}
-							>{i + 1}</span
-						>
+						<span class="rail-n" style:background={sourceColor(i + 1)}>
+							{i + 1}
+						</span>
 						{#if src.kind === "video"}
-							<span class="rail-kind"
-								><Play size={7} fill="currentColor" /></span
-							>
+							<span class="rail-kind">
+								<Play size={7} fill="currentColor" />
+							</span>
 						{:else if src.kind === "model"}
 							<span class="rail-kind" title="3D model"><Box size={7} /></span>
 						{:else if src.kind === "cuts"}
-							<span class="rail-kind" title="Slideshow"
-								><GalleryHorizontal size={7} /></span
-							>
+							<span class="rail-kind" title="Slideshow">
+								<GalleryHorizontal size={7} />
+							</span>
 						{/if}
 						<span class="rail-name">{shortSourceName(src.name, 10)}</span>
 					</button>

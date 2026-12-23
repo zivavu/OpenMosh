@@ -156,11 +156,11 @@
 			onclick={() => (picking = !picking)}
 		>
 			{@render icon(link.shape)}
-			{#if link.offset > 0}<span class="shape-start"
-					>+{OFFSET_LABELS[
+			{#if link.offset > 0}<span class="shape-start">
+					+{OFFSET_LABELS[
 						CYCLE_OFFSETS.indexOf(link.offset as (typeof CYCLE_OFFSETS)[number])
-					]}</span
-				>{/if}
+					]}
+				</span>{/if}
 			<ChevronDown size={10} />
 		</button>
 		{#if picking}
@@ -179,17 +179,19 @@
 					</button>
 				{/each}
 				<div class="start-row" role="group" aria-label="Start">
-					<span class="start-label" title="How far into its wave it starts"
-						>Start</span
-					>
+					<span class="start-label" title="How far into its wave it starts">
+						Start
+					</span>
 					{#each CYCLE_OFFSETS as offset, i (offset)}
 						<button
 							type="button"
 							class="start-option"
 							class:active={link.offset === offset}
 							aria-pressed={link.offset === offset}
-							onclick={() => set({ offset })}>{OFFSET_LABELS[i]}</button
+							onclick={() => set({ offset })}
 						>
+							{OFFSET_LABELS[i]}
+						</button>
 					{/each}
 				</div>
 			</div>

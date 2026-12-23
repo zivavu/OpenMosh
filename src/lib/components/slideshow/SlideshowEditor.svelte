@@ -2396,8 +2396,9 @@
 					<span
 						class="tl-tool-label"
 						title="How long the slideshow runs. Add a song and the song sets it."
-						>Length</span
 					>
+						Length
+					</span>
 					<NumberField
 						value={recordDuration}
 						min={1}

@@ -13,9 +13,9 @@
 		/>
 		<span class="text">
 			<span class="name">Number inputs</span>
-			<span class="hint"
-				>Type exact values, or drag a field sideways to change it.</span
-			>
+			<span class="hint">
+				Type exact values, or drag a field sideways to change it.
+			</span>
 		</span>
 	</label>
 	<label class="setting">
@@ -25,9 +25,9 @@
 		/>
 		<span class="text">
 			<span class="name">High contrast</span>
-			<span class="hint"
-				>Brighter text, lines and controls on a darker background.</span
-			>
+			<span class="hint">
+				Brighter text, lines and controls on a darker background.
+			</span>
 		</span>
 	</label>
 	<label class="setting">
@@ -37,11 +37,11 @@
 		/>
 		<span class="text">
 			<span class="name">Optimize large videos</span>
-			<span class="hint"
-				>Videos over 1080p preview from a smaller copy made in the background.
+			<span class="hint">
+				Videos over 1080p preview from a smaller copy made in the background.
 				Export always uses the original. Clicking a video's badge overrides this
-				for that one file.</span
-			>
+				for that one file.
+			</span>
 		</span>
 	</label>
 	<label class="setting">
@@ -51,11 +51,11 @@
 		/>
 		<span class="text">
 			<span class="name">Optimize live generators</span>
-			<span class="hint"
-				>Live gradients and plasma preview at half resolution, so they look
+			<span class="hint">
+				Live gradients and plasma preview at half resolution, so they look
 				softer while you edit. Recorded videos and saved frames always render at
-				full quality.</span
-			>
+				full quality.
+			</span>
 		</span>
 	</label>
 	<label class="setting">
@@ -85,10 +85,10 @@
 		/>
 		<span class="text">
 			<span class="name">Highlight selected layer</span>
-			<span class="hint"
-				>In the editor, outline a layer on the preview when you select it, until
-				the next mosh.</span
-			>
+			<span class="hint">
+				In the editor, outline a layer on the preview when you select it, until
+				the next mosh.
+			</span>
 		</span>
 	</label>
 </PanelModal>

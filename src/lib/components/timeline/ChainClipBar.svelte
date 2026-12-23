@@ -114,9 +114,9 @@
 {#if selectedClips.length > 0}
 	<div class="chain-bar">
 		<span class="chain-title">{title}</span>
-		<span class="tl-tool-label tl-tool-name" title={selectionName}
-			>{selectionName}</span
-		>
+		<span class="tl-tool-label tl-tool-name" title={selectionName}>
+			{selectionName}
+		</span>
 		{@render leading?.()}
 
 		{#if onApplyPreset}
@@ -182,8 +182,10 @@
 		{#if commonMode === "interval" && rollsOnCuts}
 			<span
 				class="tl-tool-label"
-				title="Slideshow clips re-roll their mosh on each cut">each cut</span
+				title="Slideshow clips re-roll their mosh on each cut"
 			>
+				each cut
+			</span>
 		{:else if commonMode === "interval"}
 			<select
 				class="chain-select"

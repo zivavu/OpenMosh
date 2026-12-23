@@ -516,8 +516,10 @@
 				title={onOpenRow
 					? `${row.label}. Click to open it in the panel.`
 					: row.label}
-				onclick={() => onOpenRow?.(row)}>{row.label}</button
+				onclick={() => onOpenRow?.(row)}
 			>
+				{row.label}
+			</button>
 			<button
 				type="button"
 				class="row-size"
@@ -633,8 +635,10 @@
 						editSelected((keys, times) =>
 							setEaseAtTimes(keys, times, option.ease),
 						),
-					)}>{option.label}</button
+					)}
 			>
+				{option.label}
+			</button>
 		{/each}
 		<hr />
 		{#if selected.length === 1}
@@ -645,18 +649,19 @@
 					const at = menu!;
 					menu = null;
 					typing = { x: at.x, y: at.y, ref: selected[0] };
-				}}>Type its time and value…</button
+				}}
 			>
+				Type its time and value…
+			</button>
 		{/if}
 		<button
 			type="button"
 			role="menuitem"
 			class="danger"
 			onclick={() => pick(() => deleteSelected())}
-			>{selected.length > 1
-				? "Delete the selected keys"
-				: "Delete this key"}</button
 		>
+			{selected.length > 1 ? "Delete the selected keys" : "Delete this key"}
+		</button>
 		<button
 			type="button"
 			role="menuitem"
@@ -666,10 +671,9 @@
 					onTracks(new Map(menuRows().map((r) => [r.id, []])));
 					picked = [];
 				})}
-			>Delete every key in {menuRows().length > 1
-				? "these rows"
-				: "this row"}</button
 		>
+			Delete every key in {menuRows().length > 1 ? "these rows" : "this row"}
+		</button>
 		<hr />
 		<button
 			type="button"
@@ -685,8 +689,10 @@
 							]),
 						),
 					),
-				)}>Simplify keys</button
+				)}
 		>
+			Simplify keys
+		</button>
 		{@const span =
 			selected.length > 0
 				? Math.max(...selected.map((p) => keyAt(p))) -
@@ -697,8 +703,9 @@
 				type="button"
 				role="menuitem"
 				onclick={() => pick(() => repeatSelected(option.beats * (60 / bpm)))}
-				>{option.label}</button
 			>
+				{option.label}
+			</button>
 		{/each}
 	</ContextMenu>
 {/if}

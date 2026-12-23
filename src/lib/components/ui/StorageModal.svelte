@@ -444,9 +444,9 @@
 							{#if !keepRefused}
 								<button class="link-btn" onclick={keep}>Protect</button>
 							{:else if installable}
-								<button class="link-btn" onclick={installAndKeep}
-									>Install app</button
-								>
+								<button class="link-btn" onclick={installAndKeep}>
+									Install app
+								</button>
 							{:else}
 								<button class="link-btn" onclick={keep}>Retry</button>
 							{/if}
@@ -602,15 +602,17 @@
 												{#if m.refs > 1}
 													<span
 														class="shared"
-														title="Used by more than one project">shared</span
+														title="Used by more than one project"
 													>
+														shared
+													</span>
 												{/if}
 												<span class="media-size">
 													{fmtBytes(m.size)}{#if m.proxySize > 0}<span
 															class="proxy-size"
 														>
-															+{fmtBytes(m.proxySize)} proxy</span
-														>{/if}
+															+{fmtBytes(m.proxySize)} proxy
+														</span>{/if}
 												</span>
 											</li>
 										{/each}
@@ -676,8 +678,9 @@
 										<span class="row-name" title={e.label}>{e.label}</span>
 									{/if}
 									<span class="modes">
-										<span class="mode mode--{e.mode}">{MODE_LABEL[e.mode]}</span
-										>
+										<span class="mode mode--{e.mode}">
+											{MODE_LABEL[e.mode]}
+										</span>
 									</span>
 									<span class="row-meta">
 										{fmtCount(e.media.length, "file")} · {fmtBytes(
@@ -730,9 +733,9 @@
 												{#if m.refs > 1}
 													<span class="shared">shared</span>
 												{/if}
-												<span class="media-size"
-													>{fmtBytes(m.size + m.proxySize)}</span
-												>
+												<span class="media-size">
+													{fmtBytes(m.size + m.proxySize)}
+												</span>
 											</li>
 										{/each}
 									</ul>
@@ -786,9 +789,9 @@
 													<Image size={11} />
 												{/if}
 												<span class="media-name" title={m.name}>{m.name}</span>
-												<span class="media-size"
-													>{fmtBytes(m.size + m.proxySize)}</span
-												>
+												<span class="media-size">
+													{fmtBytes(m.size + m.proxySize)}
+												</span>
 											</li>
 										{/each}
 									</ul>
@@ -914,9 +917,9 @@
 
 			{#if !isEmpty}
 				<div class="footer">
-					<span class="note"
-						>Shared files count toward every project that uses them.</span
-					>
+					<span class="note">
+						Shared files count toward every project that uses them.
+					</span>
 					<button
 						class="text-btn danger outline"
 						disabled={working}

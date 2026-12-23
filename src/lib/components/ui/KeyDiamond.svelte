@@ -66,8 +66,10 @@
 		<span
 			class="group-tag"
 			style="--group: {group.color}"
-			title={GROUP_HINT.replace("{g}", group.name)}>{group.name}</span
+			title={GROUP_HINT.replace("{g}", group.name)}
 		>
+			{group.name}
+		</span>
 	{/if}
 	{#if keyed}
 		<button
@@ -126,8 +128,10 @@
 				onclick={() => {
 					item.onSelect();
 					menuAt = null;
-				}}>{item.label}</button
+				}}
 			>
+				{item.label}
+			</button>
 		{/each}
 	</ContextMenu>
 {/if}

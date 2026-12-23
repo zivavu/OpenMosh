@@ -176,9 +176,9 @@
 									<span class="combo">
 										{#each chips(combo) as chip, j (j)}
 											{#if chip.mouse}
-												<span class="mouse"
-													><MousePointer2 size={10} />{chip.label}</span
-												>
+												<span class="mouse">
+													<MousePointer2 size={10} />{chip.label}
+												</span>
 											{:else}
 												<kbd>{chip.label}</kbd>
 											{/if}

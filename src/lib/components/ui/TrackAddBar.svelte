@@ -34,8 +34,10 @@
 		<button
 			class="music-hint-dismiss"
 			onclick={dismissMusicHint}
-			aria-label="Dismiss">&#x2715;</button
+			aria-label="Dismiss"
 		>
+			&#x2715;
+		</button>
 	</div>
 {/if}
 

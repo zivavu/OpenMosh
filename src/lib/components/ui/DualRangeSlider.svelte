@@ -104,8 +104,9 @@
 		</div>
 		<div class="labels">
 			<span class="val">{formatValue ? formatValue(valueLow) : valueLow}</span>
-			<span class="val">{formatValue ? formatValue(valueHigh) : valueHigh}</span
-			>
+			<span class="val">
+				{formatValue ? formatValue(valueHigh) : valueHigh}
+			</span>
 		</div>
 	</div>
 {/if}

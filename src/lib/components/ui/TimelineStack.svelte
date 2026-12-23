@@ -442,9 +442,9 @@
 		{/if}
 		<!-- Split so the milliseconds, which change every frame, read as subordinate. -->
 		<span class="tl-clock">
-			{formatTime(clockTime)}<span class="tl-clock-ms"
-				>{formatTimeMs(clockTime).slice(-4)}</span
-			>
+			{formatTime(clockTime)}<span class="tl-clock-ms">
+				{formatTimeMs(clockTime).slice(-4)}
+			</span>
 		</span>
 
 		{@render toolbar?.()}

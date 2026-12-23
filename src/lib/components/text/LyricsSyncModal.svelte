@@ -367,9 +367,9 @@
 						>
 							<span class="line-no">{i + 1}</span>
 							<span class="line-text">{line}</span>
-							<span class="line-time"
-								>{timings[i] != null ? fmt(timings[i]!) : "–"}</span
-							>
+							<span class="line-time">
+								{timings[i] != null ? fmt(timings[i]!) : "–"}
+							</span>
 						</button>
 					</li>
 				{/each}
@@ -391,9 +391,9 @@
 				>
 					<RotateCcw size={12} />Restart
 				</button>
-				<button class="ghost" onclick={() => (phase = "edit")}
-					>Edit lyrics</button
-				>
+				<button class="ghost" onclick={() => (phase = "edit")}>
+					Edit lyrics
+				</button>
 				<button class="ghost" onclick={onClose}>Close</button>
 				<button class="primary" disabled={!allTimed} onclick={apply}>
 					{applied ? "Re-apply" : "Apply to timeline"}

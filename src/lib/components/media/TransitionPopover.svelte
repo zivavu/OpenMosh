@@ -57,9 +57,9 @@
 		{#if transitions.length > 1}
 			<span class="trans-pop-count">{transitions.length} joins</span>
 		{/if}
-		<button class="trans-pop-close" title="Close (Esc)" onclick={onClose}
-			>&#10005;</button
-		>
+		<button class="trans-pop-close" title="Close (Esc)" onclick={onClose}>
+			&#10005;
+		</button>
 	</div>
 	<TransitionRows {transitions} follows idPrefix="jp" {onChange} />
 </div>

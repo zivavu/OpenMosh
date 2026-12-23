@@ -963,11 +963,9 @@
 								{/if}
 								<span class="saved-name">{row.name}</span>
 								{#if row.mode !== "single"}
-									<span class="saved-count"
-										>{row.sourceCount} src{row.sourceCount === 1
-											? ""
-											: "s"}</span
-									>
+									<span class="saved-count">
+										{row.sourceCount} src{row.sourceCount === 1 ? "" : "s"}
+									</span>
 								{/if}
 								<span class="saved-when">{fmtAgo(row.updatedAt)}</span>
 							</button>

@@ -112,15 +112,19 @@
 				class="scale-btn"
 				disabled={bpm <= 0 || bpm >= MAX_BPM}
 				title="Double the BPM, for a detection that counted half the beats"
-				onclick={() => onBpmChange(scaledBpm(bpm, 2))}>×2</button
+				onclick={() => onBpmChange(scaledBpm(bpm, 2))}
 			>
+				×2
+			</button>
 			<button
 				type="button"
 				class="scale-btn"
 				disabled={bpm <= 0 || bpm <= MIN_BPM}
 				title="Halve the BPM, for a detection that counted twice the beats"
-				onclick={() => onBpmChange(scaledBpm(bpm, 0.5))}>÷2</button
+				onclick={() => onBpmChange(scaledBpm(bpm, 0.5))}
 			>
+				÷2
+			</button>
 		</div>
 	</div>
 	<!-- The hint sits on a wrapper: a disabled button doesn't always get the hover. -->
@@ -156,8 +160,10 @@
 		<label
 			class="offset-label"
 			for="{id}-offset"
-			title="Where the first beat falls in the song">Beat offset</label
+			title="Where the first beat falls in the song"
 		>
+			Beat offset
+		</label>
 		<div class="offset-field" title="Where the first beat falls in the song">
 			<NumberField
 				id="{id}-offset"

@@ -140,13 +140,17 @@
 				<button
 					class="ask-btn primary"
 					disabled={busy}
-					onclick={() => answer(mode, edit, true)}>Add the song</button
+					onclick={() => answer(mode, edit, true)}
 				>
+					Add the song
+				</button>
 				<button
 					class="ask-btn"
 					disabled={busy}
-					onclick={() => answer(mode, edit, false)}>Leave it out</button
+					onclick={() => answer(mode, edit, false)}
 				>
+					Leave it out
+				</button>
 				<label class="ask-remember">
 					<Checkbox bind:checked={rememberSong} disabled={busy} />
 					Remember my choice
@@ -171,8 +175,9 @@
 				aria-selected={tab === mode}
 				class:active={tab === mode}
 				onclick={() => (tab = mode)}
-				>{label}<span class="tab-count">{count}</span></button
 			>
+				{label}<span class="tab-count">{count}</span>
+			</button>
 		{/each}
 	</div>
 	{#if tab === "slideshow" && slideshows.length === 0}
@@ -196,10 +201,10 @@
 						{@render frames(edit, "slide")}
 						<span class="text">
 							<span class="name">{recentEditName(edit, names)}</span>
-							<span class="meta"
-								>{edit.sourceCount}
-								{edit.sourceCount === 1 ? "slide" : "slides"}</span
-							>
+							<span class="meta">
+								{edit.sourceCount}
+								{edit.sourceCount === 1 ? "slide" : "slides"}
+							</span>
 						</span>
 						<span class="when">{fmtAgo(edit.updatedAt)}</span>
 					</button>
@@ -230,9 +235,9 @@
 						<span class="text">
 							<span class="name">{recentEditName(edit, names)}</span>
 							{#if previews.get(edit.key)}
-								<span class="meta"
-									>{effectsLine(previews.get(edit.key)!.effects)}</span
-								>
+								<span class="meta">
+									{effectsLine(previews.get(edit.key)!.effects)}
+								</span>
 							{/if}
 						</span>
 						<span class="when">{fmtAgo(edit.updatedAt)}</span>

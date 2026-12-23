@@ -144,8 +144,9 @@
 	<span
 		class="tl-tool-label"
 		title="How long the project runs. Shorter cuts clips crossing the new end back to it; clips wholly past it are kept for when it grows."
-		>Length</span
 	>
+		Length
+	</span>
 	<NumberField
 		value={Math.round(project.length * 10) / 10}
 		min={1}
