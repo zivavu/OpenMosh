@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
 	private var pendingTakePhotoAfterPermission = false
 	private var photo by mutableStateOf<MoshPhoto?>(null)
 	private val hasPhoto get() = photo != null
+	private var stack by mutableStateOf<List<StackedLook>>(emptyList())
 	private var subjectPicks by mutableStateOf<SubjectPicks?>(null)
 	private var cameraFrontFacing by mutableStateOf(false)
 	/** The camera picture as it stands on screen. */
@@ -408,11 +409,11 @@ class MainActivity : ComponentActivity() {
 				fun letDraw() {
 					if (detector != SubjectMaskDetector.ANY || !stillCurrent()) return
 					subjectPicks = shot.picks.getOrPut(detector) {
-						SubjectPicks(subjectSegmenter.emptySegmentation(shot.shown), detected = false)
+						SubjectPicks(subjectSegmenter.emptySegmentation(shot.clean), detected = false)
 					}
 				}
 				try {
-					when (val result = subjectSegmenter.segmentPhoto(shot.shown, detector)) {
+					when (val result = subjectSegmenter.segmentPhoto(shot.clean, detector)) {
 						is PhotoMaskResult.Ready -> {
 							if (stillCurrent() && shot.picks[detector]?.edited != true) {
 								val seg = result.segmentation
@@ -763,12 +764,43 @@ class MainActivity : ComponentActivity() {
 				masking = true
 			}
 
+			fun stackLook() {
+				val base = photo ?: return
+				val item = activeItem ?: return
+				if (captureBusy) return
+				captureBusy = true
+				scope.launch {
+					val moshed = view.capturePage(activePageIndex)
+					captureBusy = false
+					if (moshed == null || photo !== base) return@launch
+					stack = (stack + StackedLook(base, activeTab, item.id)).takeLast(MAX_STACK)
+					changePhoto(base.stacked(moshed))
+					when (activeTab) {
+						FeedTab.RANDOM -> randomPager.scrollToPage(activePageIndex + 1)
+						FeedTab.PRESETS -> presetsPager.scrollToPage((activePageIndex + 1) % presetItems.size)
+					}
+					toastMessage = "Stacked. The next look goes on top"
+				}
+			}
+
+			fun unstackLook() {
+				val last = stack.lastOrNull() ?: return
+				if (captureBusy) return
+				stack = stack.dropLast(1)
+				changePhoto(last.under)
+				activeTab = last.tab
+				val items = if (last.tab == FeedTab.RANDOM) randomItems else presetItems
+				val page = items.indexOfFirst { it.id == last.itemId }
+				if (page < 0) return
+				scope.launch { (if (last.tab == FeedTab.RANDOM) randomPager else presetsPager).scrollToPage(page) }
+			}
+
 			fun drawSubject(stroke: SubjectStroke) {
-				val shown = photo?.shown ?: return
+				val clean = photo?.clean ?: return
 				val drawnOn = subjectPicks ?: return
 				scope.launch {
 					val found = drawnOn.draw(stroke) { strokes, w, h ->
-						subjectSegmenter.segmentDrawn(shown, strokes, w, h)
+						subjectSegmenter.segmentDrawn(clean, strokes, w, h)
 					}
 					if (!found) toastMessage = "Could not find a subject there"
 				}
@@ -802,6 +834,7 @@ class MainActivity : ComponentActivity() {
 			) {
 				disableCamera(persist = true)
 				photo = null
+				stack = emptyList()
 				clearSubjects()
 				subjectSegmenter.resetStream()
 				view.clearSource()
@@ -920,7 +953,12 @@ class MainActivity : ComponentActivity() {
 										add(RailTool(MoshIcons.FlipCamera, "Flip", "Flip camera") { flipCamera() })
 									}
 									if (!cameraEnabled) {
+										// On top, so the tools under a finger don't move when it appears.
+										if (stack.isNotEmpty()) {
+											add(RailTool(MoshIcons.Undo, "Unstack", "Go back to the look underneath", onClick = ::unstackLook))
+										}
 										add(RailTool(MoshIcons.Crop, "Crop", "Crop the photo") { cropping = true })
+										add(RailTool(MoshIcons.Stack, "Stack", "Mosh on top of this look", onClick = ::stackLook))
 									}
 									add(RailTool(maskButton.icon, maskButton.label, maskButton.description, maskButton.tint, ::openMask))
 									add(RailTool(audioButton.icon, audioButton.label, audioButton.description, audioButton.tint) { showingAudio = true })
@@ -1150,7 +1188,7 @@ class MainActivity : ComponentActivity() {
 								onCancel = { cropping = false },
 								onDone = {
 									cropping = false
-									if (it != cropped.framing) showPhoto(cropped.framed(it))
+									if (it != cropped.framing) changePhoto(cropped.framed(it))
 								},
 							)
 						}
@@ -1199,8 +1237,14 @@ class MainActivity : ComponentActivity() {
 	}
 
 	private fun showPhoto(next: MoshPhoto) {
+		stack = emptyList()
+		changePhoto(next)
+	}
+
+	/** Swaps the photo for another take on it. */
+	private fun changePhoto(next: MoshPhoto) {
+		if (next.picks !== photo?.picks) clearSubjects()
 		photo = next
-		clearSubjects()
 		view.setSource(next.shown)
 	}
 
@@ -1358,6 +1402,8 @@ private const val DEAD_ROLL_RETRIES = 4
 private val HOME_EFFECTS = 2..3
 private const val HOME_CLEAN_MILLIS = 900L
 private const val HOME_LOOK_MILLIS = 2600L
+
+private const val MAX_STACK = 10
 
 private const val MAX_RECORDING_SECONDS = 30f
 
