@@ -530,7 +530,7 @@ class MainActivity : ComponentActivity() {
 				val preset = Preset.fromChain(id = id, name = name, links = links, author = null)
 				changeSaved { add(0, preset) }
 				if (sourceItemId != null) savedCopyIds[sourceItemId] = id
-				toastMessage = "Saved \"$name\""
+				toastMessage = "Saved preset \"$name\""
 			}
 
 			fun toggleSave(item: FeedItem?) {
@@ -540,14 +540,14 @@ class MainActivity : ComponentActivity() {
 				if (stored != null) {
 					changeSaved { remove(stored) }
 					savedCopyIds.remove(item.id)
-					toastMessage = "Removed from saved"
+					toastMessage = "Removed from saved presets"
 					return
 				}
 				if (pid != null && isUntouchedStarter(item)) {
 					val liked = pid in likedStarterIds
 					likedStarterIds = if (liked) likedStarterIds - pid else likedStarterIds + pid
 					store.saveLikedIds(likedStarterIds)
-					toastMessage = if (liked) "Removed from saved" else "Saved to library"
+					toastMessage = if (liked) "Removed from saved presets" else "Preset saved"
 					return
 				}
 				saveCustomPreset(defaultNameFor(item), item.links, sourceItemId = item.id)
@@ -1039,7 +1039,7 @@ class MainActivity : ComponentActivity() {
 								onUnlikeStarter = { preset ->
 									likedStarterIds = likedStarterIds - preset.id
 									store.saveLikedIds(likedStarterIds)
-									toastMessage = "Removed from saved"
+									toastMessage = "Removed from saved presets"
 								},
 								onDismiss = { showingLibrary = false },
 							)

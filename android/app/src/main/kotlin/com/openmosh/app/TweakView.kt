@@ -181,7 +181,7 @@ private fun TopBar(state: TweakState, save: SaveAction?, onDone: () -> Unit) {
 			if (save != null) {
 				BareIconButton(
 					icon = if (save.saved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
-					description = if (save.saved) "Saved" else "Save to presets",
+					description = if (save.saved) "Preset saved" else "Save preset",
 					tint = if (save.saved) OpenMoshColors.Live else OpenMoshColors.TextPrimary,
 					enabled = save.saved || state.entries.isNotEmpty(),
 					onClick = save.onClick,
