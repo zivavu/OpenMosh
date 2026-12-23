@@ -3,7 +3,6 @@ package com.openmosh.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.Build
@@ -84,12 +83,9 @@ class MainActivity : ComponentActivity() {
 	private var takingPhoto by mutableStateOf(false)
 	private var cameraWasLiveBeforeTakePhoto = false
 	private var pendingTakePhotoAfterPermission = false
-	private var hasPhoto by mutableStateOf(false)
-	private var currentPhotoBitmap: Bitmap? = null
-	/** The current photo's subjects by detector, so drawn ones survive a look at the other. */
-	private val picksByDetector = mutableMapOf<SubjectMaskDetector, SubjectPicks>()
+	private var photo by mutableStateOf<MoshPhoto?>(null)
+	private val hasPhoto get() = photo != null
 	private var subjectPicks by mutableStateOf<SubjectPicks?>(null)
-	private var photoRevision by mutableIntStateOf(0)
 	private var cameraFrontFacing by mutableStateOf(false)
 	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
 	private var subjectMaskDetector by mutableStateOf(SubjectMaskDetector.ANY)
@@ -162,12 +158,8 @@ class MainActivity : ComponentActivity() {
 			val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
 				if (uri != null) {
 					PhotoLoader.load(contentResolver, uri)?.let { bmp ->
-						currentPhotoBitmap = bmp
-						clearSubjects()
 						disableCamera()
-						view.setSource(bmp)
-						hasPhoto = true
-						photoRevision++
+						showPhoto(MoshPhoto(bmp))
 					} ?: run {
 						toastMessage = "Could not load that photo"
 					}
@@ -384,7 +376,7 @@ class MainActivity : ComponentActivity() {
 				view.audioPunch = audioPunch
 			}
 
-			LaunchedEffect(cameraEnabled, takingPhoto, hasPhoto, photoRevision, subjectMaskMode, subjectMaskDetector, maskRetrySeq) {
+			LaunchedEffect(cameraEnabled, takingPhoto, photo, subjectMaskMode, subjectMaskDetector, maskRetrySeq) {
 				view.subjectMaskMode = subjectMaskMode
 				cameraFeed.analysisEnabled = cameraEnabled && !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
 				if (subjectMaskMode == SubjectMaskMode.OFF) {
@@ -396,30 +388,29 @@ class MainActivity : ComponentActivity() {
 					photoMaskBusy = false
 					return@LaunchedEffect
 				}
-				val bmp = currentPhotoBitmap ?: return@LaunchedEffect
+				val shot = photo ?: return@LaunchedEffect
 				val detector = subjectMaskDetector
-				if (!hasPhoto) return@LaunchedEffect
-				picksByDetector[detector]?.takeIf { it.detected || it.edited }?.let {
+				shot.picks[detector]?.takeIf { it.detected || it.edited }?.let {
 					subjectPicks = it
 					photoMaskBusy = false
 					return@LaunchedEffect
 				}
 				photoMaskBusy = true
 				var retryDownload = false
-				fun stillCurrent() = currentPhotoBitmap === bmp && !cameraEnabled && subjectMaskDetector == detector
+				fun stillCurrent() = photo === shot && !cameraEnabled && subjectMaskDetector == detector
 				fun letDraw() {
 					if (detector != SubjectMaskDetector.ANY || !stillCurrent()) return
-					subjectPicks = picksByDetector.getOrPut(detector) {
-						SubjectPicks(subjectSegmenter.emptySegmentation(bmp), detected = false)
+					subjectPicks = shot.picks.getOrPut(detector) {
+						SubjectPicks(subjectSegmenter.emptySegmentation(shot.shown), detected = false)
 					}
 				}
 				try {
-					when (val result = subjectSegmenter.segmentPhoto(bmp, detector)) {
+					when (val result = subjectSegmenter.segmentPhoto(shot.shown, detector)) {
 						is PhotoMaskResult.Ready -> {
-							if (stillCurrent() && picksByDetector[detector]?.edited != true) {
+							if (stillCurrent() && shot.picks[detector]?.edited != true) {
 								val seg = result.segmentation
 								val picks = SubjectPicks(seg)
-								picksByDetector[detector] = picks
+								shot.picks[detector] = picks
 								subjectPicks = picks
 								if (!masking && !SubjectMaskProcessor.hasSubject(seg.combinedMask)) {
 									toastMessage = if (detector == SubjectMaskDetector.PERSON) {
@@ -708,12 +699,8 @@ class MainActivity : ComponentActivity() {
 					if (bmp != null) {
 						takingPhoto = false
 						cameraWasLiveBeforeTakePhoto = false
-						currentPhotoBitmap = bmp
-						clearSubjects()
 						disableCamera(persist = true)
-						view.setSource(bmp)
-						hasPhoto = true
-						photoRevision++
+						showPhoto(MoshPhoto(bmp))
 					} else {
 						toastMessage = "Camera is still starting"
 					}
@@ -770,11 +757,11 @@ class MainActivity : ComponentActivity() {
 			}
 
 			fun drawSubject(stroke: SubjectStroke) {
-				val photo = currentPhotoBitmap ?: return
+				val shown = photo?.shown ?: return
 				val drawnOn = subjectPicks ?: return
 				scope.launch {
 					val found = drawnOn.draw(stroke) { strokes, w, h ->
-						subjectSegmenter.segmentDrawn(photo, strokes, w, h)
+						subjectSegmenter.segmentDrawn(shown, strokes, w, h)
 					}
 					if (!found) toastMessage = "Could not find a subject there"
 				}
@@ -807,8 +794,7 @@ class MainActivity : ComponentActivity() {
 				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && !isRecording,
 			) {
 				disableCamera(persist = true)
-				hasPhoto = false
-				currentPhotoBitmap = null
+				photo = null
 				clearSubjects()
 				subjectSegmenter.resetStream()
 				view.clearSource()
@@ -1179,8 +1165,13 @@ class MainActivity : ComponentActivity() {
 		syncAudioSuppression()
 	}
 
+	private fun showPhoto(next: MoshPhoto) {
+		photo = next
+		clearSubjects()
+		view.setSource(next.shown)
+	}
+
 	private fun clearSubjects() {
-		picksByDetector.clear()
 		subjectPicks = null
 		view.clearSubjectMask()
 	}
@@ -1207,7 +1198,6 @@ class MainActivity : ComponentActivity() {
 		if (wasCamera) {
 			clearSubjects()
 			subjectSegmenter.resetStream()
-			if (hasPhoto) photoRevision++
 		}
 		view.setCameraActive(false)
 	}

@@ -28,6 +28,9 @@ data class PhotoFraming(
 	val centerY: Float = 0.5f,
 	val zoom: Float = 1f,
 ) {
+	val keepsAll: Boolean
+		get() = ratio == PhotoRatio.ORIGINAL && quarterTurns == 0 && !mirrored && zoom == 1f
+
 	/** The size of a [width] x [height] photo once turned. */
 	fun turnedSize(width: Int, height: Int): Pair<Int, Int> =
 		if (quarterTurns % 2 == 0) width to height else height to width
