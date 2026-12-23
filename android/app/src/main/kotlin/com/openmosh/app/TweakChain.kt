@@ -195,7 +195,7 @@ private fun ScrollState.follow(y: Float, height: Float): Float {
 }
 
 @Composable
-private fun ToolButton(
+fun ToolButton(
 	icon: ImageVector,
 	description: String,
 	label: String?,

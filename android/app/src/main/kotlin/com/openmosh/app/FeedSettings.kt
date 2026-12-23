@@ -37,6 +37,11 @@ class FeedSettings(context: Context) {
 		}
 		set(value) = prefs.edit { putString(PHOTO_RATIO, value.name) }
 
+	/** Seconds between the shutter and the photo; 0 takes it at once. */
+	var photoTimer: Int
+		get() = prefs.getInt(PHOTO_TIMER, 0)
+		set(value) = prefs.edit { putInt(PHOTO_TIMER, value) }
+
 	var audioReactiveMode: AudioReactiveMode
 		get() {
 			val saved = prefs.getString(AUDIO_REACTIVE_MODE, null)
@@ -76,6 +81,7 @@ class FeedSettings(context: Context) {
 		const val CAMERA_ENABLED = "cameraEnabled"
 		const val CAMERA_FRONT = "cameraFront"
 		const val PHOTO_RATIO = "photoRatio"
+		const val PHOTO_TIMER = "photoTimer"
 		const val AUDIO_REACTIVE_MODE = "audioReactiveMode"
 		const val AUDIO_REACTIVE_INTENSITY = "audioReactiveIntensity"
 		const val AUDIO_SMOOTHING = "audioSmoothing"

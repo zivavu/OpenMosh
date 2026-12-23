@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
 			var saveBurst by remember { mutableStateOf<SaveBurst?>(null) }
 			var shutterFlash by remember { mutableStateOf(false) }
 			var photoRatio by remember { mutableStateOf(settings.photoRatio) }
+			var photoTimer by remember { mutableIntStateOf(settings.photoTimer) }
 			var captureBusy by remember { mutableStateOf(false) }
 			var recordingSeconds by remember { mutableFloatStateOf(0f) }
 			var capturedMedia by remember { mutableStateOf<CapturedMedia?>(null) }
@@ -824,6 +825,11 @@ class MainActivity : ComponentActivity() {
 							onRatio = {
 								photoRatio = it
 								settings.photoRatio = it
+							},
+							timer = photoTimer,
+							onTimer = {
+								photoTimer = it
+								settings.photoTimer = it
 							},
 							onFlip = (::flipCamera).takeIf { canFlipCamera },
 							onShutter = ::snapPhotoFromViewfinder,

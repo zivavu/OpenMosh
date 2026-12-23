@@ -354,6 +354,16 @@ object MoshIcons {
 		}
 	}
 
+	val Timer: ImageVector by lazy {
+		icon("Timer") {
+			stroke { circle(12f, 13.5f, 7f) }
+			stroke {
+				moveTo(12f, 13.5f); lineTo(12f, 9.5f)
+				moveTo(9.5f, 3f); lineTo(14.5f, 3f)
+			}
+		}
+	}
+
 	val Turn: ImageVector by lazy {
 		icon("Turn") {
 			stroke {
