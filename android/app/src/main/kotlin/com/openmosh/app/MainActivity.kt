@@ -211,6 +211,7 @@ class MainActivity : ComponentActivity() {
 			var showingAudio by remember { mutableStateOf(false) }
 			var showingSources by remember { mutableStateOf(false) }
 			var masking by remember { mutableStateOf(false) }
+			var cropping by remember { mutableStateOf(false) }
 			var audioReactiveMode by remember { mutableStateOf(settings.audioReactiveMode) }
 			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
@@ -901,6 +902,9 @@ class MainActivity : ComponentActivity() {
 									if (cameraEnabled && canFlipCamera) {
 										add(RailTool(MoshIcons.FlipCamera, "Flip", "Flip camera") { flipCamera() })
 									}
+									if (!cameraEnabled) {
+										add(RailTool(MoshIcons.Crop, "Crop", "Crop the photo") { cropping = true })
+									}
 									add(RailTool(maskButton.icon, maskButton.label, maskButton.description, maskButton.tint, ::openMask))
 									add(RailTool(audioButton.icon, audioButton.label, audioButton.description, audioButton.tint) { showingAudio = true })
 									if (activeTab == FeedTab.RANDOM) {
@@ -1119,6 +1123,18 @@ class MainActivity : ComponentActivity() {
 								},
 								onAddAudioBars = ::addAudioBarsToActive,
 								onDismiss = { showingAudio = false },
+							)
+						}
+
+						val cropped = photo
+						if (cropping && cropped != null) {
+							CropView(
+								photo = cropped,
+								onCancel = { cropping = false },
+								onDone = {
+									cropping = false
+									if (it != cropped.framing) showPhoto(cropped.framed(it))
+								},
 							)
 						}
 

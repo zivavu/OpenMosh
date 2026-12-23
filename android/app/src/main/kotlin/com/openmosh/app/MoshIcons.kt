@@ -345,6 +345,37 @@ object MoshIcons {
 		}
 	}
 
+	val Crop: ImageVector by lazy {
+		icon("Crop") {
+			stroke {
+				moveTo(7f, 3f); lineTo(7f, 17f); lineTo(21f, 17f)
+				moveTo(3f, 7f); lineTo(17f, 7f); lineTo(17f, 21f)
+			}
+		}
+	}
+
+	val Turn: ImageVector by lazy {
+		icon("Turn") {
+			stroke {
+				moveTo(18f, 11.5f)
+				arcTo(6.5f, 6.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, 15.8f, 6.8f)
+				moveTo(18f, 5f); lineTo(18f, 9.2f); lineTo(13.8f, 9.2f)
+			}
+		}
+	}
+
+	val Mirror: ImageVector by lazy {
+		icon("Mirror") {
+			stroke {
+				moveTo(12f, 4f); lineTo(12f, 20f)
+				moveTo(8.5f, 7f); lineTo(8.5f, 17f); lineTo(3.5f, 17f); close()
+			}
+			fill {
+				moveTo(15.5f, 7f); lineTo(15.5f, 17f); lineTo(20.5f, 17f); close()
+			}
+		}
+	}
+
 	val PersonMask: ImageVector by lazy {
 		icon("PersonMask") {
 			stroke {
