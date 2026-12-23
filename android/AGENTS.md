@@ -79,6 +79,8 @@ may run an older catalog than the web.
 
 ## Subjects
 
+- Everything about the mask is in one panel over the picture (`MaskView`), behind the Mask tool:
+  which part is moshed, what to find, which subjects. Nothing of it floats over the feed.
 - "Anything" subjects on a photo come from ML Kit, plus whatever the user draws over. ML Kit takes
   no hints, so drawings go through the bundled MagicTouch model (`MagicTouch`, LiteRT, offline).
   People and the live camera stay on ML Kit alone.
