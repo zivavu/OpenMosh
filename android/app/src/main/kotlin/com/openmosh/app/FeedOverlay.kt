@@ -104,7 +104,7 @@ fun FeedOverlay(
 						TabWord("Random", tab == FeedTab.RANDOM, OpenMoshColors.Mosh) { onTab(FeedTab.RANDOM) }
 						TabWord("Presets", tab == FeedTab.PRESETS, OpenMoshColors.Live) { onTab(FeedTab.PRESETS) }
 					}
-					BareIconButton(MoshIcons.Layers, "Saved looks", onLibrary)
+					BareIconButton(MoshIcons.Layers, "Saved presets", onLibrary)
 				}
 				Row(
 					verticalAlignment = Alignment.Bottom,
@@ -239,7 +239,7 @@ private fun BottomBar(
 				if (!capture.recording) {
 					LookAction(
 						icon = if (saved) MoshIcons.BookmarkFilled else MoshIcons.Bookmark,
-						label = if (saved) "Saved" else "Save",
+						label = if (saved) "Preset saved" else "Save preset",
 						tint = if (saved) OpenMoshColors.Live else Color.White,
 						enabled = hasLook,
 						onClick = onSave,
@@ -286,7 +286,7 @@ private fun LookAction(icon: ImageVector, label: String, tint: Color, enabled: B
 		horizontalAlignment = Alignment.CenterHorizontally,
 		verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
 		modifier = Modifier
-			.size(width = 84.dp, height = 68.dp)
+			.size(width = 104.dp, height = 68.dp)
 			.clip(RowShape)
 			.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
 			.alpha(if (enabled) 1f else 0.38f),

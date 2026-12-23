@@ -59,10 +59,10 @@ fun LibrarySheet(
 	onDismiss: () -> Unit,
 ) {
 	var renaming by remember { mutableStateOf<String?>(null) }
-	MoshSheet("Saved", onDismiss) {
+	MoshSheet("Saved presets", onDismiss) {
 		if (savedPresets.isEmpty() && likedStarters.isEmpty()) {
 			Text(
-				text = "Nothing here yet. Save a look, or double-tap the picture, to keep it.",
+				text = "Nothing here yet. Save a preset, or double-tap the picture, to keep its effects.",
 				style = OpenMoshType.Label,
 				color = OpenMoshColors.TextSecondary,
 				modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 28.dp),
