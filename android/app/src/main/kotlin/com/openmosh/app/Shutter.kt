@@ -28,6 +28,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+val ShutterSize = 74.dp
+
 /** Its ring comes apart under the finger. While [recording] it turns into a stop button. */
 @Composable
 fun Shutter(
@@ -51,7 +53,7 @@ fun Shutter(
 	Box(
 		contentAlignment = Alignment.Center,
 		modifier = modifier
-			.size(74.dp)
+			.size(ShutterSize)
 			.alpha(if (enabled || recording) 1f else 0.45f)
 			.drawBehind {
 				val line = Stroke(3.5.dp.toPx())

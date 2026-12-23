@@ -38,7 +38,7 @@ sealed interface CapturedMedia {
 	data class Video(val file: File) : CapturedMedia
 }
 
-/** What was just captured, to save or share. */
+/** What was just made, to save or share. A still photo comes in already being saved. */
 @Composable
 fun CapturePreview(
 	media: CapturedMedia,
@@ -108,7 +108,7 @@ fun CapturePreview(
 				.safeDrawingPadding()
 				.padding(6.dp),
 		) {
-			BareIconButton(MoshIcons.Close, "Discard", onClose)
+			BareIconButton(MoshIcons.Close, if (savedToGallery) "Close" else "Discard", onClose)
 		}
 
 		Toast(

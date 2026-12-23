@@ -504,6 +504,7 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			val savesPhoto = !cameraEnabled && captureMode == CaptureMode.PHOTO
 			val activePageIndex = if (activeTab == FeedTab.RANDOM) randomPager.currentPage else presetsPager.currentPage
 			val activeItem = when (activeTab) {
 				FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
@@ -591,6 +592,25 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
+			fun saveCapturedMedia() {
+				val media = capturedMedia ?: return
+				if (previewSaving || previewSavedUri != null) return
+				previewSaving = true
+				scope.launch {
+					val uri = when (media) {
+						is CapturedMedia.Photo -> ImageExporter.saveToGallery(this@MainActivity, media.bitmap)
+						is CapturedMedia.Video -> ImageExporter.saveVideoToGallery(this@MainActivity, media.file)
+					}
+					val stillOpen = capturedMedia === media
+					if (stillOpen) previewSaving = false
+					when {
+						uri == null -> toastMessage = "Could not save to gallery"
+						stillOpen -> previewSavedUri = uri
+						else -> toastMessage = "Saved to gallery"
+					}
+				}
+			}
+
 			fun handleShutterClick() {
 				if (isRecording) {
 					stopAndPreviewVideo()
@@ -600,7 +620,7 @@ class MainActivity : ComponentActivity() {
 				when (captureMode) {
 					CaptureMode.PHOTO -> {
 						captureBusy = true
-						shutterFlash = true
+						shutterFlash = !savesPhoto
 						val pageIdx = activePageIndex
 						scope.launch {
 							val bmp = view.capturePage(pageIdx)
@@ -609,6 +629,7 @@ class MainActivity : ComponentActivity() {
 								previewSavedUri = null
 								previewSaving = false
 								capturedMedia = CapturedMedia.Photo(bmp)
+								if (savesPhoto) saveCapturedMedia()
 							} else {
 								toastMessage = "Nothing ready to capture yet"
 							}
@@ -635,25 +656,7 @@ class MainActivity : ComponentActivity() {
 			fun dismissPreview() {
 				val media = capturedMedia
 				capturedMedia = null
-				if (media is CapturedMedia.Photo) media.bitmap.recycle()
-			}
-
-			fun saveCapturedMedia() {
-				val media = capturedMedia ?: return
-				if (previewSaving || previewSavedUri != null) return
-				previewSaving = true
-				scope.launch {
-					val uri = when (media) {
-						is CapturedMedia.Photo -> ImageExporter.saveToGallery(this@MainActivity, media.bitmap)
-						is CapturedMedia.Video -> ImageExporter.saveVideoToGallery(this@MainActivity, media.file)
-					}
-					previewSaving = false
-					if (uri != null) {
-						previewSavedUri = uri
-					} else {
-						toastMessage = "Could not save to gallery"
-					}
-				}
+				if (media is CapturedMedia.Photo && !previewSaving) media.bitmap.recycle()
 			}
 
 			fun openSavedMedia() {
@@ -907,6 +910,7 @@ class MainActivity : ComponentActivity() {
 									seconds = recordingSeconds,
 									maxSeconds = MAX_RECORDING_SECONDS,
 									enabled = !captureBusy && (!cameraEnabled || cameraReady),
+									savesPhoto = savesPhoto,
 									onMode = { captureMode = it },
 									onShutter = ::handleShutterClick,
 								),

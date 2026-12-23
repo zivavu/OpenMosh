@@ -75,7 +75,13 @@ fun BareIconButton(
 
 /** The light pill that keeps the work: Done, Add, Save. */
 @Composable
-fun CommitPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) =
+fun CommitPill(
+	label: String,
+	onClick: () -> Unit,
+	modifier: Modifier = Modifier,
+	enabled: Boolean = true,
+	icon: ImageVector? = null,
+) =
 	Pill(
 		label = label,
 		onClick = onClick,
@@ -83,6 +89,7 @@ fun CommitPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
 		color = if (enabled) OpenMoshColors.Ink else OpenMoshColors.TextSecondary,
 		enabled = enabled,
 		modifier = modifier,
+		icon = icon,
 	)
 
 @Composable
