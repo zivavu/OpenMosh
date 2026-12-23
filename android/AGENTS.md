@@ -77,6 +77,13 @@ may run an older catalog than the web.
   (`SliderRow`'s lambdas) and the chain goes to the renderer through `liveChain`.
 - `EffectParams` ports the web's `visibleWhen` rules by hand; a test fails on a new one.
 
+## Photos
+
+- A `MoshPhoto` keeps the photo as it came next to its `PhotoFraming` (ratio, turn, mirror, cut), so
+  a crop can always be reopened and undone. The feed only ever gets `shown`. A new framing finds the
+  photo's subjects again.
+- Over a still photo the shutter is a "Save photo" pill that saves at once: nothing is left to shoot.
+
 ## Subjects
 
 - Everything about the mask is in one panel over the picture (`MaskView`), behind the Mask tool:
