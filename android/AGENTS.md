@@ -99,6 +99,8 @@ may run an older catalog than the web.
 - `SubjectPicks` holds a photo's subjects, what's picked and the undo. A part drawn out of a picked
   subject takes its place in the selection. A tap toggles a subject, its × deletes it;
   `placeMarks` keeps the ×s clear of the badges and the panels.
+- The mask's Soft edge (`SoftEdge`) fades only outwards, by distance from the subject. Don't blur the
+  mask instead: that eats into the subject.
 
 ## Conventions
 

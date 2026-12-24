@@ -56,6 +56,7 @@ import com.openmosh.engine.CuratedMosh
 import com.openmosh.engine.EffectPack
 import com.openmosh.engine.PhotoFraming
 import com.openmosh.engine.Preset
+import com.openmosh.engine.SoftEdge
 import com.openmosh.engine.StarterPresets
 import com.openmosh.engine.SubjectMaskDetector
 import com.openmosh.engine.SubjectMaskMode
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
 	private var cameraSize by mutableStateOf<Pair<Int, Int>?>(null)
 	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
 	private var subjectMaskDetector by mutableStateOf(SubjectMaskDetector.ANY)
+	private var maskSoftEdge by mutableFloatStateOf(0f)
 	private var isRecording by mutableStateOf(false)
 	private var audioState by mutableStateOf<AudioSourceState>(AudioSourceState.Off)
 	private var toastMessage by mutableStateOf<String?>(null)
@@ -123,6 +125,7 @@ class MainActivity : ComponentActivity() {
 		val settings = FeedSettings(this).also { feedSettings = it }
 		subjectMaskMode = settings.subjectMaskMode
 		subjectMaskDetector = settings.subjectMaskDetector
+		maskSoftEdge = settings.maskSoftEdge
 		view.subjectMaskMode = subjectMaskMode
 		val store = PresetStore(this)
 		val hasBackCamera = cameraFeed.hasCamera(frontFacing = false)
@@ -455,7 +458,10 @@ class MainActivity : ComponentActivity() {
 				if (picks == null) return@LaunchedEffect
 				if (picks.detected || picks.edited) {
 					val picked = picks.selection
-					view.setSubjectMask(withContext(Dispatchers.Default) { picked.mask() })
+					val edge = withContext(Dispatchers.Default) { picked.softEdge() }
+					snapshotFlow { maskSoftEdge }.collect { amount ->
+						view.setSubjectMask(withContext(Dispatchers.Default) { edge.at(amount) })
+					}
 				} else {
 					view.clearSubjectMask()
 				}
@@ -984,6 +990,7 @@ class MainActivity : ComponentActivity() {
 						if (masking && !previewOpen) {
 							MaskView(
 								mode = subjectMaskMode,
+								softEdge = maskSoftEdge,
 								subjects = if (cameraEnabled) null else PhotoSubjects(
 									picks = picks,
 									finding = photoMaskBusy,
@@ -996,6 +1003,11 @@ class MainActivity : ComponentActivity() {
 								),
 								toast = toastMessage,
 								onMode = ::changeMaskMode,
+								onSoftEdge = {
+									val rounded = (it * 100f).roundToInt() / 100f
+									maskSoftEdge = rounded
+									settings.maskSoftEdge = rounded
+								},
 								onDone = { masking = false },
 							)
 						}
@@ -1306,7 +1318,7 @@ class MainActivity : ComponentActivity() {
 			},
 			onAnalysisImage = { image, rotation, front ->
 				subjectSegmenter.processCameraImage(image, rotation, front) { mask ->
-					view.setSubjectMask(mask)
+					view.setSubjectMask(SoftEdge(mask).at(maskSoftEdge))
 				}
 			},
 		)
