@@ -12,23 +12,27 @@
 	let { recording, recordProgress, recordFinalizing, onCancel }: Props =
 		$props();
 
+	let clock: ExportClock | null = null;
 	let elapsed = $state(0);
 	let remaining = $state<number | null>(null);
 	const pct = $derived(Math.round(recordProgress * 100));
 
 	$effect(() => {
 		if (!recording) return;
-		const clock = new ExportClock(performance.now());
+		const current = new ExportClock(performance.now());
+		clock = current;
 		elapsed = 0;
 		remaining = null;
 		const tick = setInterval(() => {
 			const now = performance.now();
-			elapsed = clock.elapsed(now);
-			remaining = recordFinalizing
-				? null
-				: clock.remaining(recordProgress, now);
+			elapsed = current.elapsed(now);
+			remaining = recordFinalizing ? null : current.remaining(now);
 		}, 500);
 		return () => clearInterval(tick);
+	});
+
+	$effect(() => {
+		if (recording) clock?.report(recordProgress, performance.now());
 	});
 
 	// The tab says how far along it is, so a long export can be watched from another tab.
@@ -80,7 +84,7 @@
 					class="progress-fill"
 					style="width: {recordFinalizing
 						? '100%'
-						: `${Math.round(recordProgress * 100)}%`}"
+						: `${recordProgress * 100}%`}"
 				></div>
 			</div>
 			{#if !recordFinalizing}
