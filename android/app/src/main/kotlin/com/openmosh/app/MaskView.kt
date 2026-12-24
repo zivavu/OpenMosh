@@ -39,6 +39,8 @@ class PhotoSubjects(
 	val picks: SubjectPicks?,
 	val finding: Boolean,
 	val detector: SubjectMaskDetector,
+	/** Without people in the photo there's only one thing to find, so nothing to choose. */
+	val hasPeople: Boolean,
 	val onDetector: (SubjectMaskDetector) -> Unit,
 	val onDraw: (SubjectStroke) -> Unit,
 )
@@ -112,9 +114,11 @@ fun MaskView(
 						OptionChip("Pick all", on = false, onClick = picks::pickAll)
 					}
 				}
-				PanelRow("Find") {
-					for ((detector, label) in DETECTORS) {
-						OptionChip(label, detector == shown.detector) { shown.onDetector(detector) }
+				if (shown.hasPeople) {
+					PanelRow("Find") {
+						for ((detector, label) in DETECTORS) {
+							OptionChip(label, detector == shown.detector) { shown.onDetector(detector) }
+						}
 					}
 				}
 			}
@@ -152,7 +156,6 @@ private val PhotoSubjects.status: String
 		return when {
 			finding || picks?.busy == true -> "Finding the subject…"
 			total > 0 -> "${picks?.selectedIds.orEmpty().size} of $total picked"
-			detector == SubjectMaskDetector.PERSON -> "No people found"
 			else -> "Nothing picked yet"
 		}
 	}

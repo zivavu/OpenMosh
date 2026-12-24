@@ -96,6 +96,8 @@ may run an older catalog than the web.
 - "Anything" subjects on a photo come from ML Kit, plus whatever the user draws over. ML Kit takes
   no hints, so drawings go through the bundled MagicTouch model (`MagicTouch`, LiteRT, offline).
   People and the live camera stay on ML Kit alone.
+- A photo is checked for people on the side, and People is only offered where there are some. The
+  user's choice of People is kept for the next photo that has any.
 - `DrawnSubjectFinder` reads the drawing first: a line means the whole object under it, a painted
   or circled area can be a part of one. Where the model finds nothing the paint itself is the
   subject, so a drawing never fails. MagicTouch wants thin hints; fat ones bleed.

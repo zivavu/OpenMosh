@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import androidx.compose.runtime.mutableStateMapOf
 import com.openmosh.engine.PhotoFraming
 import com.openmosh.engine.SubjectMaskDetector
 
@@ -16,7 +17,7 @@ class MoshPhoto private constructor(
 	/** Its subjects by detector, so drawn ones survive a look at the other. */
 	val picks: MutableMap<SubjectMaskDetector, SubjectPicks>,
 ) {
-	constructor(full: Bitmap, framing: PhotoFraming = PhotoFraming()) : this(full, framing, full, mutableMapOf())
+	constructor(full: Bitmap, framing: PhotoFraming = PhotoFraming()) : this(full, framing, full, mutableStateMapOf())
 
 	/** What the feed moshes. */
 	val shown: Bitmap = full.framed(framing)
@@ -24,7 +25,7 @@ class MoshPhoto private constructor(
 	/** [shown] before any look was stacked into it. Subjects are found on this one. */
 	val clean: Bitmap = if (cleanFull === full) shown else cleanFull.framed(framing)
 
-	fun framed(next: PhotoFraming) = MoshPhoto(full, next, cleanFull, mutableMapOf())
+	fun framed(next: PhotoFraming) = MoshPhoto(full, next, cleanFull, mutableStateMapOf())
 
 	/** This photo with a look pressed into it as [moshed]. Its subjects are still where they were. */
 	fun stacked(moshed: Bitmap) = MoshPhoto(moshed, PhotoFraming(), clean, picks)

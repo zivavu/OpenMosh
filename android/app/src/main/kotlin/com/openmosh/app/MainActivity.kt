@@ -75,6 +75,7 @@ import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -99,6 +100,9 @@ class MainActivity : ComponentActivity() {
 	private var cameraSize by mutableStateOf<Pair<Int, Int>?>(null)
 	private var subjectMaskMode by mutableStateOf(SubjectMaskMode.OFF)
 	private var subjectMaskDetector by mutableStateOf(SubjectMaskDetector.ANY)
+	/** What to find in the photo: the chosen one, unless that is people and it has none. */
+	private val photoDetector
+		get() = if (photo?.picks?.get(SubjectMaskDetector.PERSON)?.foundAny == false) SubjectMaskDetector.ANY else subjectMaskDetector
 	private var maskSoftEdge by mutableFloatStateOf(0f)
 	private var isRecording by mutableStateOf(false)
 	private var audioState by mutableStateOf<AudioSourceState>(AudioSourceState.Off)
@@ -404,7 +408,7 @@ class MainActivity : ComponentActivity() {
 				view.audioPunch = audioPunch
 			}
 
-			LaunchedEffect(cameraEnabled, takingPhoto, photo, subjectMaskMode, subjectMaskDetector, maskRetrySeq) {
+			LaunchedEffect(cameraEnabled, takingPhoto, photo, subjectMaskMode, photoDetector, maskRetrySeq) {
 				view.subjectMaskMode = subjectMaskMode
 				cameraFeed.analysisEnabled = cameraEnabled && !takingPhoto && subjectMaskMode != SubjectMaskMode.OFF
 				if (subjectMaskMode == SubjectMaskMode.OFF) {
@@ -417,7 +421,7 @@ class MainActivity : ComponentActivity() {
 					return@LaunchedEffect
 				}
 				val shot = photo ?: return@LaunchedEffect
-				val detector = subjectMaskDetector
+				val detector = photoDetector
 				shot.picks[detector]?.takeIf { it.detected || it.edited }?.let {
 					subjectPicks = it
 					photoMaskBusy = false
@@ -425,7 +429,7 @@ class MainActivity : ComponentActivity() {
 				}
 				photoMaskBusy = true
 				var retryDownload = false
-				fun stillCurrent() = photo === shot && !cameraEnabled && subjectMaskDetector == detector
+				fun stillCurrent() = photo === shot && !cameraEnabled && photoDetector == detector
 				fun letDraw() {
 					if (detector != SubjectMaskDetector.ANY || !stillCurrent()) return
 					subjectPicks = shot.picks.getOrPut(detector) {
@@ -439,13 +443,11 @@ class MainActivity : ComponentActivity() {
 								val seg = result.segmentation
 								val picks = SubjectPicks(seg)
 								shot.picks[detector] = picks
+								// With no people in it, photoDetector moves on and this runs again for anything.
+								if (detector == SubjectMaskDetector.PERSON && !picks.foundAny) return@LaunchedEffect
 								subjectPicks = picks
 								if (!masking && !SubjectMaskProcessor.hasSubject(seg.combinedMask)) {
-									toastMessage = if (detector == SubjectMaskDetector.PERSON) {
-										"No person found in this photo"
-									} else {
-										"No subject found. Tap Mask to draw over one"
-									}
+									toastMessage = "No subject found. Tap Mask to draw over one"
 								}
 							}
 						}
@@ -455,6 +457,10 @@ class MainActivity : ComponentActivity() {
 							retryDownload = true
 						}
 						PhotoMaskResult.Failed -> {
+							if (detector == SubjectMaskDetector.PERSON) {
+								shot.picks[detector] = SubjectPicks(subjectSegmenter.emptySegmentation(shot.clean))
+								return@LaunchedEffect
+							}
 							letDraw()
 							toastMessage = "Could not detect subject"
 						}
@@ -467,6 +473,18 @@ class MainActivity : ComponentActivity() {
 					if (stillCurrent()) {
 						maskRetrySeq++
 					}
+				}
+			}
+
+			// Looks for people on the side, to know whether they're worth offering.
+			LaunchedEffect(cameraEnabled, takingPhoto, photo, subjectMaskMode == SubjectMaskMode.OFF) {
+				val shot = photo ?: return@LaunchedEffect
+				if (cameraEnabled || takingPhoto || subjectMaskMode == SubjectMaskMode.OFF) return@LaunchedEffect
+				snapshotFlow { photoMaskBusy }.first { !it }
+				if (shot.picks[SubjectMaskDetector.PERSON] != null) return@LaunchedEffect
+				val result = subjectSegmenter.segmentPhoto(shot.clean, SubjectMaskDetector.PERSON)
+				if (result is PhotoMaskResult.Ready) {
+					shot.picks.getOrPut(SubjectMaskDetector.PERSON) { SubjectPicks(result.segmentation) }
 				}
 			}
 
@@ -1019,7 +1037,8 @@ class MainActivity : ComponentActivity() {
 								subjects = if (cameraEnabled) null else PhotoSubjects(
 									picks = picks,
 									finding = photoMaskBusy,
-									detector = subjectMaskDetector,
+									detector = photoDetector,
+									hasPeople = photo?.picks?.get(SubjectMaskDetector.PERSON)?.foundAny == true,
 									onDetector = {
 										subjectMaskDetector = it
 										settings.subjectMaskDetector = it
