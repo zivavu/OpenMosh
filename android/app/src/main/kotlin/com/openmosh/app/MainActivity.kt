@@ -220,6 +220,7 @@ class MainActivity : ComponentActivity() {
 			var showingSources by remember { mutableStateOf(false) }
 			var masking by remember { mutableStateOf(false) }
 			var cropping by remember { mutableStateOf(false) }
+			var confirmingHome by remember { mutableStateOf(false) }
 			var audioReactiveMode by remember { mutableStateOf(settings.audioReactiveMode) }
 			var audioReactiveIntensity by remember { mutableFloatStateOf(settings.audioReactiveIntensity) }
 			var audioSmoothing by remember { mutableFloatStateOf(settings.audioSmoothing) }
@@ -827,6 +828,16 @@ class MainActivity : ComponentActivity() {
 				AudioSourceState.Off -> ToggleLook(MoshIcons.AudioBars, "Audio", "Audio: off")
 			}
 
+			fun goHome() {
+				confirmingHome = false
+				disableCamera(persist = true)
+				photo = null
+				stack = emptyList()
+				clearSubjects()
+				subjectSegmenter.resetStream()
+				view.clearSource()
+			}
+
 			BackHandler(enabled = takingPhoto) {
 				cancelTakingPhoto()
 			}
@@ -838,12 +849,7 @@ class MainActivity : ComponentActivity() {
 			BackHandler(
 				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && !isRecording,
 			) {
-				disableCamera(persist = true)
-				photo = null
-				stack = emptyList()
-				clearSubjects()
-				subjectSegmenter.resetStream()
-				view.clearSource()
+				if (hasPhoto) confirmingHome = true else goHome()
 			}
 
 			OpenMoshTheme {
@@ -1202,6 +1208,18 @@ class MainActivity : ComponentActivity() {
 									cropping = false
 									if (it != cropped.framing) changePhoto(cropped.framed(it))
 								},
+							)
+						}
+
+						if (confirmingHome) {
+							DiscardDialog(
+								title = "Discard this photo?",
+								message = "Going home closes it and drops its crop, mask and stacked looks. " +
+									"Anything you saved stays.",
+								keep = "Keep editing",
+								discard = "Discard",
+								onKeep = { confirmingHome = false },
+								onDiscard = ::goHome,
 							)
 						}
 

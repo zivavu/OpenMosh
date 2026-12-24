@@ -83,6 +83,8 @@ may run an older catalog than the web.
   a crop can always be reopened and undone. The feed only ever gets `shown`. A new framing finds the
   photo's subjects again.
 - Going back out of the crop keeps it, the same as Done; only its × throws it away.
+- Going home with a photo open always asks first (`DiscardDialog`), since nothing of it is stored. The
+  live camera has nothing to lose, so it doesn't ask.
 - Stack presses the look on screen into the photo, so the next one goes on top. Subjects are still
   found on `clean`, the photo without any look in it, and `stack` keeps what's underneath to go back to.
 - Over a still photo the shutter is a "Save photo" pill that saves at once: nothing is left to shoot.
