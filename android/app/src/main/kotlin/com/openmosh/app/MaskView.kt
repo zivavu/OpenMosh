@@ -119,6 +119,17 @@ fun MaskView(
 				}
 			}
 			if (mode != SubjectMaskMode.OFF) {
+				if (subjects == null) {
+					PanelRow("Find") {
+						Text(
+							text = "Only people on live camera",
+							style = OpenMoshType.Label,
+							color = OpenMoshColors.TextSecondary,
+							maxLines = 1,
+							modifier = Modifier.padding(end = 12.dp),
+						)
+					}
+				}
 				LevelRow("Soft edge", "fades outwards", softEdge, 0f..1f, onSoftEdge)
 			}
 			PanelRow("Mosh") {
