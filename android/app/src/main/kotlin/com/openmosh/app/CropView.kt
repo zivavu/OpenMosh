@@ -52,7 +52,7 @@ fun CropView(photo: MoshPhoto, onCancel: () -> Unit, onDone: (PhotoFraming) -> U
 	var framing by remember { mutableStateOf(photo.framing) }
 	var touching by remember { mutableStateOf(false) }
 
-	BackHandler(onBack = onCancel)
+	BackHandler { onDone(framing) }
 	Column(
 		Modifier
 			.fillMaxSize()
