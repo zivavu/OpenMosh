@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,9 +37,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -231,55 +228,6 @@ private val ReactOptions = listOf(
 	AudioReactiveMode.FULL to "Full",
 	AudioReactiveMode.OFF to "Off",
 )
-
-/** A share from 0 to 100 as one of the tweak view's sliding rows. */
-@Composable
-private fun LevelRow(
-	name: String,
-	note: String?,
-	value: Float,
-	range: ClosedFloatingPointRange<Float>,
-	onChange: (Float) -> Unit,
-) {
-	val haptics = LocalHapticFeedback.current
-	val latestValue by rememberUpdatedState(value)
-	val latestChange by rememberUpdatedState(onChange)
-	var held by remember { mutableStateOf<Float?>(null) }
-	var from by remember { mutableFloatStateOf(0f) }
-	fun text(at: Float) = "${(at * 100f).roundToInt()}"
-	SliderRow(
-		name = name,
-		nameStyle = OpenMoshType.Label,
-		note = note,
-		range = range.start.toDouble()..range.endInclusive.toDouble(),
-		value = value.toDouble(),
-		valueText = text(value),
-		height = 50.dp,
-		live = held != null,
-		level = { (held ?: value).toDouble() },
-		liveText = { text(held ?: value) },
-		split = { 2f },
-		actions = SliderActions(
-			tapLabel = null,
-			onTap = {},
-			onSlideStart = {
-				from = latestValue
-				held = from
-				true
-			},
-			onSlide = { share, _ ->
-				val next = (from + share * (range.endInclusive - range.start)).coerceIn(range.start, range.endInclusive)
-				if (text(next) != text(held ?: from)) {
-					haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-					latestChange(next)
-				}
-				held = next
-			},
-			onEnd = { held = null },
-			onSet = { latestChange(it.toFloat()) },
-		),
-	)
-}
 
 @Composable
 private fun NowPlaying(
