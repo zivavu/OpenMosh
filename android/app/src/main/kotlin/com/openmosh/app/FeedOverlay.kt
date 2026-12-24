@@ -72,6 +72,8 @@ class RailTool(
 fun FeedOverlay(
 	tab: FeedTab,
 	item: FeedItem?,
+	/** Nothing comes after [item]. */
+	last: Boolean,
 	saved: Boolean,
 	visible: Boolean,
 	peeking: Boolean,
@@ -115,7 +117,7 @@ fun FeedOverlay(
 						.padding(start = 16.dp, end = 10.dp, bottom = 136.dp),
 				) {
 					Box(Modifier.weight(1f)) {
-						if (item != null) LookWords(item, split, onTweak)
+						if (item != null) LookWords(item, last, split, onTweak)
 					}
 					Spacer(Modifier.width(12.dp))
 					Rail(rail)
@@ -167,11 +169,12 @@ fun FeedOverlay(
 
 /** What the look is made of. A word opens its effect. */
 @Composable
-private fun LookWords(item: FeedItem, split: () -> Float, onTweak: (Int) -> Unit) {
+private fun LookWords(item: FeedItem, last: Boolean, split: () -> Float, onTweak: (Int) -> Unit) {
 	Column {
 		if (item.title != null) {
-			if (item.author != null) {
-				Text(item.author, style = OpenMoshType.Tab.overPicture(), color = OpenMoshColors.TextPrimary.copy(alpha = 0.85f), maxLines = 1)
+			val above = listOfNotNull(item.author, "Last preset".takeIf { last }).joinToString(" · ")
+			if (above.isNotEmpty()) {
+				Text(above, style = OpenMoshType.Tab.overPicture(), color = OpenMoshColors.TextPrimary.copy(alpha = 0.85f), maxLines = 1)
 			}
 			SplitText(item.title, OpenMoshType.Title.overPicture(), split)
 		}
