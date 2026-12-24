@@ -97,6 +97,16 @@ class SubjectSelection(val segmentation: PhotoSegmentation, val selectedIds: Set
 	fun mask(): SubjectMaskData =
 		if (selectedIds.size == segmentation.subjects.size) segmentation.combinedMask
 		else SubjectMaskProcessor.composeSubjects(segmentation, selectedIds)
+
+	/** [mask] with a fade around the picked subjects, and none around the specks. */
+	fun softEdge(): SoftEdge {
+		val picked = if (segmentation.subjects.isEmpty()) {
+			PhotoSegmentation.empty(segmentation.maskWidth, segmentation.maskHeight).combinedMask
+		} else {
+			SubjectMaskProcessor.composeSubjects(segmentation, selectedIds)
+		}
+		return SoftEdge(mask(), picked)
+	}
 }
 
 /**
@@ -440,7 +450,7 @@ object SubjectMaskProcessor {
 		)
 	}
 
-	private fun isSolid(alpha: Byte) = (alpha.toInt() and 0xff) >= SUBJECT_PIXEL_THRESHOLD
+	internal fun isSolid(alpha: Byte) = (alpha.toInt() and 0xff) >= SUBJECT_PIXEL_THRESHOLD
 
 	private fun solidArea(alpha: ByteArray) = alpha.count(::isSolid)
 
