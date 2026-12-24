@@ -47,6 +47,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import kotlin.math.abs
 
 val RowShape = RoundedCornerShape(14.dp)
@@ -263,6 +264,39 @@ fun BoxScope.Scrim(at: Alignment, height: Int, strength: Float) {
 
 /** Dark where the words are, then gone without a visible edge. */
 private val ScrimStops = listOf(0f to 0f, 0.25f to 0.22f, 0.5f to 0.62f, 0.75f to 0.9f, 1f to 1f)
+
+/** Asks before work is thrown away. Back or a tap outside keeps it, like the light pill. */
+@Composable
+fun DiscardDialog(
+	title: String,
+	message: String,
+	keep: String,
+	discard: String,
+	onKeep: () -> Unit,
+	onDiscard: () -> Unit,
+) {
+	Dialog(onDismissRequest = onKeep) {
+		Column(
+			verticalArrangement = Arrangement.spacedBy(10.dp),
+			modifier = Modifier
+				.fillMaxWidth()
+				.background(OpenMoshColors.Surface, RoundedCornerShape(24.dp))
+				.padding(20.dp),
+		) {
+			Text(title, style = OpenMoshType.Heading, color = OpenMoshColors.TextPrimary)
+			Text(message, style = OpenMoshType.Label, color = OpenMoshColors.TextSecondary)
+			Row(
+				horizontalArrangement = Arrangement.spacedBy(6.dp),
+				modifier = Modifier
+					.fillMaxWidth()
+					.padding(top = 10.dp),
+			) {
+				QuietPill(discard, onDiscard, Modifier.weight(1f))
+				CommitPill(keep, onKeep, Modifier.weight(1f))
+			}
+		}
+	}
+}
 
 /** A sheet that looks like the tweak view's panel. */
 @OptIn(ExperimentalMaterial3Api::class)
