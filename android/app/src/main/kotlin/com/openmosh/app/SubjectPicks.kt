@@ -23,6 +23,9 @@ class SubjectPicks(
 	private class Drawing(val strokes: List<SubjectStroke>, val before: SubjectSelection)
 	private class Step(val selection: SubjectSelection, val drawing: Drawing?)
 
+	/** Whether the photo itself had any, whatever was drawn or deleted since. */
+	val foundAny = found.subjects.isNotEmpty()
+
 	var selection by mutableStateOf(SubjectSelection(found, found.subjects.mapTo(HashSet()) { it.id }))
 		private set
 	/** Strokes still being turned into a subject. */
