@@ -75,6 +75,11 @@ class FeedSettings(context: Context) {
 		}
 		set(value) = prefs.edit { putString(SUBJECT_MASK_DETECTOR, value.name) }
 
+	/** How far the mask fades out around its subject, 0 to 1. */
+	var maskSoftEdge: Float
+		get() = prefs.getFloat(MASK_SOFT_EDGE, 0f).coerceIn(0f, 1f)
+		set(value) = prefs.edit { putFloat(MASK_SOFT_EDGE, value.coerceIn(0f, 1f)) }
+
 	private companion object {
 		const val MIN = "minEffects"
 		const val MAX = "maxEffects"
@@ -88,6 +93,7 @@ class FeedSettings(context: Context) {
 		const val AUDIO_PUNCH = "audioPunch"
 		const val SUBJECT_MASK_MODE = "subjectMaskMode"
 		const val SUBJECT_MASK_DETECTOR = "subjectMaskDetector"
+		const val MASK_SOFT_EDGE = "maskSoftEdge"
 		const val DEFAULT_REACTIVE_INTENSITY = 0.8f
 	}
 }

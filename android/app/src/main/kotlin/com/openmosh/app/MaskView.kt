@@ -47,9 +47,11 @@ class PhotoSubjects(
 @Composable
 fun MaskView(
 	mode: SubjectMaskMode,
+	softEdge: Float,
 	subjects: PhotoSubjects?,
 	toast: String?,
 	onMode: (SubjectMaskMode) -> Unit,
+	onSoftEdge: (Float) -> Unit,
 	onDone: () -> Unit,
 ) {
 	val shown = subjects.takeIf { mode != SubjectMaskMode.OFF }
@@ -115,6 +117,9 @@ fun MaskView(
 						OptionChip(label, detector == shown.detector) { shown.onDetector(detector) }
 					}
 				}
+			}
+			if (mode != SubjectMaskMode.OFF) {
+				LevelRow("Soft edge", "fades outwards", softEdge, 0f..1f, onSoftEdge)
 			}
 			PanelRow("Mosh") {
 				for ((option, label) in MODES) OptionChip(label, option == mode) { onMode(option) }
