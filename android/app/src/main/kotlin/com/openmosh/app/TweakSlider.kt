@@ -14,7 +14,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -29,11 +33,13 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -158,6 +164,55 @@ fun SliderRow(
 			}
 		}
 	}
+}
+
+/** A share from 0 to 100 as a [SliderRow]. */
+@Composable
+fun LevelRow(
+	name: String,
+	note: String?,
+	value: Float,
+	range: ClosedFloatingPointRange<Float>,
+	onChange: (Float) -> Unit,
+) {
+	val haptics = LocalHapticFeedback.current
+	val latestValue by rememberUpdatedState(value)
+	val latestChange by rememberUpdatedState(onChange)
+	var held by remember { mutableStateOf<Float?>(null) }
+	var from by remember { mutableFloatStateOf(0f) }
+	fun text(at: Float) = "${(at * 100f).roundToInt()}"
+	SliderRow(
+		name = name,
+		nameStyle = OpenMoshType.Label,
+		note = note,
+		range = range.start.toDouble()..range.endInclusive.toDouble(),
+		value = value.toDouble(),
+		valueText = text(value),
+		height = 50.dp,
+		live = held != null,
+		level = { (held ?: value).toDouble() },
+		liveText = { text(held ?: value) },
+		split = { 2f },
+		actions = SliderActions(
+			tapLabel = null,
+			onTap = {},
+			onSlideStart = {
+				from = latestValue
+				held = from
+				true
+			},
+			onSlide = { share, _ ->
+				val next = (from + share * (range.endInclusive - range.start)).coerceIn(range.start, range.endInclusive)
+				if (text(next) != text(held ?: from)) {
+					haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+					latestChange(next)
+				}
+				held = next
+			},
+			onEnd = { held = null },
+			onSet = { latestChange(it.toFloat()) },
+		),
+	)
 }
 
 /** On its own, so a tick recomposes this and nothing around it. */
