@@ -45,8 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -294,6 +298,18 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 			val presetsPager = rememberPagerState(pageCount = { presetItems.size.coerceAtLeast(1) })
+
+			val atPresetsEnd = remember {
+				object : NestedScrollConnection {
+					override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+						val pulledPast = available.y < 0f && !presetsPager.canScrollForward
+						if (pulledPast && source == NestedScrollSource.UserInput && toastMessage == null) {
+							toastMessage = "That's the last preset"
+						}
+						return Offset.Zero
+					}
+				}
+			}
 
 			/** Changes and stores the saved presets, with the Presets feed staying on its item as others shift. */
 			fun changeSaved(change: MutableList<Preset>.() -> Unit) {
@@ -896,7 +912,9 @@ class MainActivity : ComponentActivity() {
 							VerticalPager(
 								state = pager,
 								userScrollEnabled = !showingTweak && !previewOpen && !masking,
-								modifier = Modifier.fillMaxSize(),
+								modifier = Modifier
+									.fillMaxSize()
+									.then(if (activeTab == FeedTab.PRESETS) Modifier.nestedScroll(atPresetsEnd) else Modifier),
 							) {
 								Box(
 									Modifier
@@ -947,6 +965,7 @@ class MainActivity : ComponentActivity() {
 							FeedOverlay(
 								tab = activeTab,
 								item = activeItem,
+								last = activeTab == FeedTab.PRESETS && activePageIndex == presetItems.lastIndex,
 								saved = activeSaved,
 								visible = chromeVisible && !showingTweak && !previewOpen,
 								peeking = peekingOriginal,
