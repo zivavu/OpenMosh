@@ -73,6 +73,7 @@ import * as ridgelines from "./ridgelines";
 import * as aura from "./aura";
 import * as brushwork from "./brushwork";
 import * as quadCrush from "./quad-crush";
+import * as dither from "./dither";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -161,6 +162,7 @@ export const CATALOG: CatalogEffect[] = [
 	aura,
 	brushwork,
 	quadCrush,
+	dither,
 	motionMask,
 	tracking,
 	caption,
