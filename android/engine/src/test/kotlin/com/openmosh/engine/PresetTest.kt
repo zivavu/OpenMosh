@@ -19,7 +19,7 @@ class PresetTest {
 			val chain = preset.toChain(pack)
 			assertEquals(preset.name, preset.effects.size, chain.size)
 			for (link in chain) {
-				assertTrue("${preset.name}:${link.effect.id}", link.effect.isSinglePass)
+				assertTrue("${preset.name}:${link.effect.id}", link.effect.isSupported)
 				Uniforms.resolve(link.effect, link.values)
 				for (p in link.effect.params.filterIsInstance<Param.Range>()) {
 					val v = link.values.getValue(p.key) as Double
