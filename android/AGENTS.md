@@ -51,8 +51,13 @@ may run an older catalog than the web.
   ported from its web file before it runs. The engine runs `isSinglePass` and `isMultiPass`
   effects (plain pre-passes at half size), plus hand-ported Glow and Audio Bars: no feedback,
   pre-pass skip rules or `isNoop` rules on a multi-pass effect yet.
+- Aim for about 16 ms a frame at 1080x1350 on a mid-range phone (timed on an Adreno 620). Work
+  that comes out smooth (blurs, distances, noise, streaks) goes into a pre-pass, a quarter of the
+  pixels.
 - `CuratedMosh` ports the web's curated mosh (`editor/curated-mosh.ts`, `rollCurated`)
   and `FrameCheck` its dead frame check (`editor/frame-check.ts`). Change them together.
+  On purpose, only Android weighs restyling over bending (`WEIGHTS`, `BENDING`): its feed is
+  mostly faces.
 
 ## Look
 

@@ -31,6 +31,12 @@ object CuratedMosh {
 		"edges", "sobel-neon", "pixel-shifter", "fiber-displace", "swirl", "kaleido",
 	)
 
+	/** The feed is mostly faces, so what restyles one outweighs what bends it, unlike on the web. */
+	private val WEIGHTS = mapOf("redraw" to 3.2, "warp" to 0.4, "symmetry" to 0.25)
+
+	/** Families that bend the picture, kept out of a roll that a redrawn one leads. */
+	private val BENDING = setOf("warp", "symmetry")
+
 	/** Effects a roll for a still photo may pick, and the engine can run. */
 	fun pool(pack: EffectPack): List<Effect> =
 		pack.effects.filter {
@@ -64,9 +70,10 @@ object CuratedMosh {
 				val heroes = open.filter { rule(it).hero }
 				if (heroes.isNotEmpty()) open = heroes
 			}
+			if (picked.firstOrNull()?.let(::family) == "redraw") open = open.filter { family(it) !in BENDING }
 			if (open.isEmpty()) break
 			val families = open.map(::family).distinct()
-			val chosen = weightedPick(families, random) { pack.families.getValue(it).weight }
+			val chosen = weightedPick(families, random) { WEIGHTS[it] ?: pack.families.getValue(it).weight }
 			val members = open.filter { family(it) == chosen }
 			val effect = members[floor(random.nextDouble() * members.size).toInt()]
 			picked += effect
