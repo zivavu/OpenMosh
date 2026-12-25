@@ -6,6 +6,71 @@ import kotlinx.serialization.json.JsonPrimitive
 object StarterPresets {
 	val ALL: List<Preset> = listOf(
 		preset(
+			id = "starter-molten",
+			name = "Molten",
+			author = "@openmosh",
+			fx("chrome", "amount" to 0.95, "metal" to "silver", "relief" to 0.55, "bands" to 1.8, "ripple" to 0.3, "speed" to 0.6),
+			fx("prism-flare", "amount" to 0.45, "length" to 260.0, "cutoff" to 0.7, "angle" to 24.0, "rays" to 0.3),
+		),
+		preset(
+			id = "starter-golden-repair",
+			name = "Golden Repair",
+			author = "@openmosh",
+			fx("kintsugi", "amount" to 1.0, "metal" to "gold", "size" to 210.0, "width" to 5.0, "hairlines" to 0.45, "glaze" to 0.6, "seed" to 4.0, "speed" to 0.6),
+			fx("vignette", "amount" to 0.4, "feather" to 0.85),
+		),
+		preset(
+			id = "starter-cut-and-paste",
+			name = "Cut and Paste",
+			author = "@openmosh",
+			fx("patchwork", "amount" to 0.7, "palette" to "riot", "cuts" to 5.0, "gap" to 0.0, "seed" to 7.0, "sync" to "free", "speed" to 0.5, "division" to "1"),
+			fx("grain", "amount" to 0.18, "rgb" to 0.0, "blendMode" to "softlight"),
+		),
+		preset(
+			id = "starter-wet-paint",
+			name = "Wet Paint",
+			author = "@openmosh",
+			fx("brushwork", "amount" to 1.0, "length" to 30.0, "bristle" to 0.6, "vivid" to 0.55, "hue" to 0.35, "speed" to 0.5),
+		),
+		preset(
+			id = "starter-legal-tender",
+			name = "Legal Tender",
+			author = "@openmosh",
+			fx("engraving", "amount" to 1.0, "ink" to "banknote", "spacing" to 7.0, "wrap" to 0.55, "angle" to 28.0, "hatch" to 0.6),
+		),
+		preset(
+			id = "starter-aura-photo",
+			name = "Aura Photo",
+			author = "@openmosh",
+			fx("aura", "amount" to 0.9, "palette" to "acid", "detail" to 0.65, "cycle" to 1.0, "drift" to 0.4, "grain" to 0.45, "speed" to 0.5),
+		),
+		preset(
+			id = "starter-rare-pull",
+			name = "Rare Pull",
+			author = "@openmosh",
+			fx("holo-foil", "amount" to 0.85, "foil" to "shards", "size" to 64.0, "sparkle" to 0.5, "pastel" to 0.35, "speed" to 0.6),
+			fx("vignette", "amount" to 0.35, "feather" to 0.9),
+		),
+		preset(
+			id = "starter-dead-frequency",
+			name = "Dead Frequency",
+			author = "@openmosh",
+			fx("ridgelines", "amount" to 1.0, "ink" to "white", "spacing" to 9.0, "height" to 0.55, "width" to 1.4, "fill" to 0.15, "signal" to 0.3, "speed" to 0.8),
+			fx("channel-split", "mode" to "linear", "amount" to 3.0, "angle" to 0.0, "falloff" to 0.5, "speed" to 1.0, "saturation" to 0.5),
+		),
+		preset(
+			id = "starter-pocket-camera",
+			name = "Pocket Camera",
+			author = "@openmosh",
+			fx("dither", "amount" to 1.0, "palette" to "handheld", "pattern" to "bayer", "size" to 3.5, "contrast" to 0.5, "corrupt" to 0.2, "speed" to 2.0),
+		),
+		preset(
+			id = "starter-dusk-lines",
+			name = "Dusk Lines",
+			author = "@openmosh",
+			fx("moire", "amount" to 1.0, "colors" to "dusk", "spacing" to 9.0, "bend" to 0.55, "spread" to 20.0, "angle" to 20.0, "speed" to 0.4),
+		),
+		preset(
 			id = "starter-vhs-dropout",
 			name = "VHS Dropout",
 			author = "@openmosh",
