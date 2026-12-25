@@ -24,9 +24,9 @@ object CuratedMosh {
 	/** Where every other range param lands in its mosh range. */
 	private val PARAM_SHARE = 0.15 to 0.7
 
-	/** Effects that don't suit a feed of photos: flashes, camera moves, and looks that wear thin. */
+	/** Effects that don't suit a feed of photos: flashes, camera moves, looks that wear thin, and Ghosting, which burns bright faces out. */
 	val LEFT_OUT = setOf(
-		"strobe", "rgb-strobe", "shake", "zoom", "tile", "jitter", "resize-glitch",
+		"strobe", "rgb-strobe", "shake", "zoom", "tile", "jitter", "resize-glitch", "ghosting",
 		"emboss", "relief", "posterize", "pixelate", "ink-fade",
 		"edges", "sobel-neon", "pixel-shifter", "fiber-displace", "swirl", "kaleido",
 	)

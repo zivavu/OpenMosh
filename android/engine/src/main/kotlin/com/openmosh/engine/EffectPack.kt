@@ -78,6 +78,11 @@ data class Effect(
 	val isSinglePass: Boolean
 		get() = prePasses.isEmpty() && !main.feedback && uniforms != null && !needsAudio
 
+	/** Plain passes ahead of the main one, each drawn once with nothing carried between frames. */
+	val isMultiPass: Boolean
+		get() = prePasses.isNotEmpty() && prePasses.none { it.pyramid || it.feedback || it.conditional } &&
+			!main.feedback && uniforms != null && !needsAudio && ISNOOP_RULE !in handPort
+
 	/** Hand-ported single-pass audio spectrum visualizer. */
 	val isAudioBars: Boolean
 		get() = id == "audio-bars" && prePasses.isEmpty()
@@ -88,9 +93,14 @@ data class Effect(
 
 	/** Every effect the Android renderer can run. */
 	val isSupported: Boolean
-		get() = isSinglePass || isAudioBars || isGlow
+		get() = isSinglePass || isMultiPass || isAudioBars || isGlow
 
 	fun defaults(): Map<String, Any> = params.associate { it.key to it.defaultValue }
+
+	private companion object {
+		/** Values at which the web skips the effect whole; its half-size passes would soften the picture. */
+		const val ISNOOP_RULE = "isNoop rule"
+	}
 }
 
 @Serializable
