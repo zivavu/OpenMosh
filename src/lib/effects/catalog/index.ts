@@ -74,6 +74,7 @@ import * as aura from "./aura";
 import * as brushwork from "./brushwork";
 import * as quadCrush from "./quad-crush";
 import * as dither from "./dither";
+import * as moire from "./moire";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -163,6 +164,7 @@ export const CATALOG: CatalogEffect[] = [
 	brushwork,
 	quadCrush,
 	dither,
+	moire,
 	motionMask,
 	tracking,
 	caption,
