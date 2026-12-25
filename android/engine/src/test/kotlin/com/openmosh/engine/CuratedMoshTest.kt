@@ -57,6 +57,18 @@ class CuratedMoshTest {
 	}
 
 	@Test
+	fun neverBendsAPictureThatARedrawnLookLeads() {
+		var led = 0
+		repeat(500) { seed ->
+			val families = CuratedMosh.pick(pack, pool, 5, Random(seed)).map { it.curation!!.family }
+			if (families.first() != "redraw") return@repeat
+			led++
+			assertTrue("seed $seed: $families", families.none { it == "warp" || it == "symmetry" })
+		}
+		assertTrue("$led of 500 led by a redrawn look", led in 150..350)
+	}
+
+	@Test
 	fun setsEachAmountWhereAHeroOrASupportLands() {
 		repeat(200) { seed ->
 			val chain = CuratedMosh.roll(pack, Random(seed))
