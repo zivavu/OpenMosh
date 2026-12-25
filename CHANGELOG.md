@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.0.14](https://github.com/zivavu/OpenMosh/compare/v1.0.13...v1.0.14) (2026-12-25)
+
+
+### Added
+
+* Cast a picture in metal with Liquid Chrome ([a08c282](https://github.com/zivavu/OpenMosh/commit/a08c28256bc15366f2d0c08ef1f0c997798d5d3d))
+* Cover a picture in rainbow foil with Holo Foil ([0ff8d61](https://github.com/zivavu/OpenMosh/commit/0ff8d61e4ead619402a7363fe9013056e9868bc1))
+* Crack a picture and mend it in gold with Kintsugi ([d2c3075](https://github.com/zivavu/OpenMosh/commit/d2c3075b2503b7edd9594cd3ef0a4a9fcd228377))
+* Crush calm areas into blocks with Quad Crush ([d83a646](https://github.com/zivavu/OpenMosh/commit/d83a646e703d716d634d48308508bda971641475))
+* Cut a picture into mismatched prints with Patchwork ([49cf894](https://github.com/zivavu/OpenMosh/commit/49cf8946f0b60baa5705dfd05b5cad5f86586300))
+* Draw a picture in crossing lines with Moiré ([b245697](https://github.com/zivavu/OpenMosh/commit/b2456977591a45ddd6f4abc969ce5789c5876979))
+* Draw a picture in etched lines with Engraving ([796a4fb](https://github.com/zivavu/OpenMosh/commit/796a4fb7a71d5a313f33fb8188b454ccaa1aee65))
+* Give Erase the same brush ring and controls as Cutout ([71e984d](https://github.com/zivavu/OpenMosh/commit/71e984d6fb12ecf061c80c43d0d4c6e804a230c8))
+* Glow a picture in soft gradients with Aura ([cd1f3ad](https://github.com/zivavu/OpenMosh/commit/cd1f3ad3c1d3412e678e9e3c4f6f757c6ef3e65b))
+* Paint along a picture's contours with Brushwork ([a641d87](https://github.com/zivavu/OpenMosh/commit/a641d87e087878735a3459536ca802ab9ada4385))
+* Pick colors from the picture with a pipette ([853bcc2](https://github.com/zivavu/OpenMosh/commit/853bcc2b5051b78f7cf1ab71ad3933da552842ff))
+* Plot a picture as stacked traces with Ridgelines ([30cf3c3](https://github.com/zivavu/OpenMosh/commit/30cf3c300f874fe1954d7b8d05d70e5efe6570ca))
+* Reduce a picture to a few colors with Dither ([5802007](https://github.com/zivavu/OpenMosh/commit/5802007eed937ae5af262a6b58720f46b0d90366))
+* Scroll the lane list while dragging a lane past its edge ([2046853](https://github.com/zivavu/OpenMosh/commit/204685351ebcc216968ab0be67dfd1db81a28762))
+* Split highlights into rainbows with Prism Flare ([d4b19cc](https://github.com/zivavu/OpenMosh/commit/d4b19cc6eacc0e7ff20502a8f9b56193b2a47082))
+* Stretch a net of triangles over a picture with Wire Mesh ([a180032](https://github.com/zivavu/OpenMosh/commit/a180032abaefc8f34c257c7322bb540eccfa63b9))
+
+
+### Fixed
+
+* Fit a cropped layer's selection box to its crop ([6d27998](https://github.com/zivavu/OpenMosh/commit/6d2799868f22abe1a8e44049cd77f8e74c462370))
+* Keep an export's time left from jumping on slower devices ([2184f8b](https://github.com/zivavu/OpenMosh/commit/2184f8ba674e879f97ab56b004b6c97a2cd7e056))
+
 ## [1.0.13](https://github.com/zivavu/OpenMosh/compare/v1.0.12...v1.0.13) (2026-12-17)
 
 Ctrl+V onto selected clips gives them the copied clip's effects, fades and volume, on any kind of lane and across kinds, and each clip keeps its own media, words or sound. Slideshows have a Style setting, Curated or Random, that every roll follows. Shift-click picks a range of clips even when it lands on a clip's edge. Exports can be cancelled from the first moment. A slideshow export retries a slide that fails to load, where before that slide stayed blank for the rest of the video. The upload screen recovers when the browser drops its graphics context, which used to show a shader error.
