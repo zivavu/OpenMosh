@@ -71,6 +71,7 @@ import * as chrome from "./chrome";
 import * as engraving from "./engraving";
 import * as ridgelines from "./ridgelines";
 import * as aura from "./aura";
+import * as brushwork from "./brushwork";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -157,6 +158,7 @@ export const CATALOG: CatalogEffect[] = [
 	engraving,
 	ridgelines,
 	aura,
+	brushwork,
 	motionMask,
 	tracking,
 	caption,
