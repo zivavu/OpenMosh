@@ -70,6 +70,7 @@ import * as stylizeGlitch from "./stylize-glitch";
 import * as chrome from "./chrome";
 import * as engraving from "./engraving";
 import * as ridgelines from "./ridgelines";
+import * as aura from "./aura";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -155,6 +156,7 @@ export const CATALOG: CatalogEffect[] = [
 	chrome,
 	engraving,
 	ridgelines,
+	aura,
 	motionMask,
 	tracking,
 	caption,
