@@ -32,6 +32,28 @@ class SoftEdgeTest {
 	}
 
 	@Test
+	fun fadesInwardsAndLeavesTheOutsideAlone() {
+		val soft = SoftEdge(mask { x, _ -> if (x < 50) 255 else 0 }).at(-0.4f) // reaches 10 px
+		for (x in 50 until size) assertEquals(0, soft.at(x, 50))
+		for (x in 41..49) assertTrue("fades at $x", soft.at(x, 50) < soft.at(x - 1, 50))
+		assertEquals(127.5, soft.at(45, 50).toDouble(), 1.0)
+		for (x in 0..40) assertEquals(255, soft.at(x, 50))
+	}
+
+	@Test
+	fun aSmallSubjectKeepsItsMiddleWhenFadedInwards() {
+		val soft = SoftEdge(mask { x, y -> if (x in 45..55 && y in 45..55) 255 else 0 }).at(-1f)
+		assertEquals(255, soft.at(50, 50))
+		assertTrue(soft.at(45, 50) < 40)
+	}
+
+	@Test
+	fun aMaskWithNoEdgeStaysSolidWhenFadedInwards() {
+		val full = mask { _, _ -> 255 }
+		assertArrayEquals(full.alpha, SoftEdge(full).at(-1f).alpha)
+	}
+
+	@Test
 	fun fadesTheSameInEveryDirection() {
 		val soft = SoftEdge(mask { x, y -> if (x == 50 && y == 50) 255 else 0 }).at(1f)
 		assertEquals(soft.at(60, 50), soft.at(40, 50))
@@ -49,6 +71,7 @@ class SoftEdgeTest {
 	@Test
 	fun nothingFoundStaysEmpty() {
 		assertArrayEquals(ByteArray(size * size), SoftEdge(mask { _, _ -> 0 }).at(1f).alpha)
+		assertArrayEquals(ByteArray(size * size), SoftEdge(mask { _, _ -> 0 }).at(-1f).alpha)
 	}
 
 	@Test
