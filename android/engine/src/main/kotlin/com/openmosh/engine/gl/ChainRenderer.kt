@@ -80,6 +80,9 @@ private class CompiledProgram(val handle: Int, uniformNames: List<String>) {
 	}
 }
 
+/** Two half-size targets pre-passes ping-pong through, as on the web. */
+private class HalfTargets(val w: Int, val h: Int, val textures: IntArray, val fbos: IntArray)
+
 private class PyramidLevel(
 	val w: Int,
 	val h: Int,
@@ -98,7 +101,7 @@ private class MaskCompositeProgram(val handle: Int) {
 }
 
 /**
- * Runs chains of single-pass effects over a source texture, ping-ponging through two
+ * Runs chains of effects over a source texture, ping-ponging through two
  * framebuffers at the target [Frame]'s size; [present] scales a frame onto the screen.
  * Textures keep the web's orientation: row 0 is the picture's top, so the screen draw
  * flips (u_flipY = -1) and every framebuffer draw doesn't.
@@ -106,6 +109,8 @@ private class MaskCompositeProgram(val handle: Int) {
  */
 class ChainRenderer(private val pack: EffectPack) {
 	private val programs = HashMap<String, CompiledProgram>()
+	private val prePrograms = HashMap<String, List<CompiledProgram>>()
+	private val halfTargets = ArrayList<HalfTargets>()
 	private val broken = HashSet<String>()
 	private val colorAttachment = intArrayOf(GLES30.GL_COLOR_ATTACHMENT0)
 	private val tmpId = IntArray(1)
@@ -150,6 +155,8 @@ class ChainRenderer(private val pack: EffectPack) {
 
 	fun onSurfaceCreated() {
 		programs.clear()
+		prePrograms.clear()
+		halfTargets.clear()
 		broken.clear()
 		framePool.clear()
 		poolW = 0
@@ -669,6 +676,10 @@ class ChainRenderer(private val pack: EffectPack) {
 			}
 			if (link.effect.isGlow) {
 				runGlow(prog, uniforms, input, dstFbo, passW, passH, frameW, frameH)
+			} else if (link.effect.isMultiPass) {
+				val form = runPrePasses(link.effect, clock, uniforms, input, passW, passH, frameW, frameH)
+				bindOffscreen(dstFbo, passW, passH)
+				draw(prog, true, clock, uniforms, form, 0, frameW, frameH, original = input)
 			} else {
 				bindOffscreen(dstFbo, passW, passH)
 				var boundSpectrum = 0
@@ -687,7 +698,7 @@ class ChainRenderer(private val pack: EffectPack) {
 						boundSpectrum = uploadSpectrum(bytes, barCount)
 					}
 				}
-				draw(prog, link, clock, uniforms, input, boundSpectrum, frameW, frameH)
+				draw(prog, link.effect.main.linearFilter, clock, uniforms, input, boundSpectrum, frameW, frameH)
 			}
 			if (last) {
 				if (outputToPing) finalTex = pingTargets[ping]
@@ -751,25 +762,67 @@ class ChainRenderer(private val pack: EffectPack) {
 		GLES30.glViewport(0, 0, w, h)
 	}
 
+	/** Runs an effect's pre-passes at half size and returns the last one's texture. */
+	private fun runPrePasses(
+		effect: Effect,
+		clock: EffectClock,
+		uniforms: List<UniformValue>,
+		input: Int,
+		passW: Int,
+		passH: Int,
+		frameW: Float,
+		frameH: Float,
+	): Int {
+		val half = halfTargets(max(1, (passW / 2.0).roundToInt()), max(1, (passH / 2.0).roundToInt()))
+		var from = input
+		prePrograms.getValue(effect.id).forEachIndexed { p, prog ->
+			bindOffscreen(half.fbos[p % 2], half.w, half.h)
+			draw(prog, effect.prePasses[p].linearFilter, clock, uniforms, from, 0, frameW, frameH, original = input)
+			from = half.textures[p % 2]
+		}
+		return from
+	}
+
+	/** Kept for the last few sizes: the screen, the thumbnail samples and the previews take turns. */
+	private fun halfTargets(w: Int, h: Int): HalfTargets {
+		val at = halfTargets.indexOfFirst { it.w == w && it.h == h }
+		if (at >= 0) return halfTargets.removeAt(at).also(halfTargets::add)
+		if (halfTargets.size >= MAX_HALF_TARGETS) {
+			val old = halfTargets.removeAt(0)
+			GLES30.glDeleteFramebuffers(2, old.fbos, 0)
+			GLES30.glDeleteTextures(2, old.textures, 0)
+		}
+		val textures = IntArray(2) { Gl.hdrTexture(w, h, supportsHalfFloat) }
+		return HalfTargets(w, h, textures, IntArray(2) { Gl.framebuffer(textures[it]) }).also(halfTargets::add)
+	}
+
 	private fun draw(
 		prog: CompiledProgram,
-		link: ChainLink,
+		linear: Boolean,
 		clock: EffectClock,
 		uniforms: List<UniformValue>,
 		input: Int,
 		spectrumTexture: Int,
 		frameW: Float,
 		frameH: Float,
+		original: Int = 0,
 	) {
 		GLES30.glUseProgram(prog.handle)
 		GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 		GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, input)
-		Gl.clampAndFilter(linear = link.effect.main.linearFilter)
+		Gl.clampAndFilter(linear = linear)
 		if (prog.uTexture >= 0) GLES30.glUniform1i(prog.uTexture, 0)
 		if (prog.uSpectrum >= 0 && spectrumTexture != 0) {
 			GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
 			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, spectrumTexture)
 			GLES30.glUniform1i(prog.uSpectrum, 1)
+			GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+		}
+		if (prog.uOriginal >= 0 && original != 0) {
+			GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+			GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, original)
+			Gl.clampAndFilter(linear = false)
+			GLES30.glUniform1i(prog.uOriginal, 2)
 			GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
 		}
 		if (prog.uFlipY >= 0) GLES30.glUniform1f(prog.uFlipY, 1f)
@@ -958,6 +1011,10 @@ class ChainRenderer(private val pack: EffectPack) {
 					glowUpsample = CompiledProgram(Gl.program(pack.vertex, effect.prePasses[1].fragment), names)
 				}
 			}
+			if (effect.isMultiPass) {
+				prePrograms[effect.id] =
+					effect.prePasses.map { CompiledProgram(Gl.program(pack.vertex, it.fragment), names) }
+			}
 			val handle = Gl.program(pack.vertex, effect.main.fragment)
 			CompiledProgram(handle, names)
 		}
@@ -1006,6 +1063,7 @@ private const val PREVIEW_SECONDS = 1.0
 private const val MAX_POOLED_FRAMES = 8
 private const val MAX_SPECTRUM_BARS = 128
 private const val MAX_PYRAMID_LEVELS = 12
+private const val MAX_HALF_TARGETS = 3
 private val LN2 = ln(2.0)
 
 private const val PYRAMID_DOWN_FRAGMENT = """#version 300 es

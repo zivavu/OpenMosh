@@ -48,8 +48,9 @@ may run an older catalog than the web.
 - `Uniforms.resolve` mirrors `index-fx/bindings.ts`; `EffectClock` mirrors the
   renderer's `getEffectTime`. Change them together with the web side.
 - An effect whose `uniforms` is null, or whose `handPort` lists something, needs Kotlin
-  ported from its web file before it runs. The engine only runs `isSinglePass` effects
-  so far: no pre-passes, feedback, audio, beat sync or hand-ported rules yet.
+  ported from its web file before it runs. The engine runs `isSinglePass` and `isMultiPass`
+  effects (plain pre-passes at half size), plus hand-ported Glow and Audio Bars: no feedback,
+  pre-pass skip rules or `isNoop` rules on a multi-pass effect yet.
 - `CuratedMosh` ports the web's curated mosh (`editor/curated-mosh.ts`, `rollCurated`)
   and `FrameCheck` its dead frame check (`editor/frame-check.ts`). Change them together.
 

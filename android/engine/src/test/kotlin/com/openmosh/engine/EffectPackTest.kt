@@ -2,6 +2,7 @@ package com.openmosh.engine
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,6 +40,28 @@ class EffectPackTest {
 		val runnable = pack.effects.filter { it.isSinglePass }
 		assertTrue(runnable.size > 40)
 		for (effect in runnable) Uniforms.resolve(effect, effect.defaults())
+	}
+
+	@Test
+	fun everyMultiPassShaderUniformIsProvided() {
+		val builtins = setOf("u_texture", "u_original", "u_flipY", "u_resolution", "u_time", "u_delta", "u_mediaFill")
+		val uniformRegex = Regex("""uniform\s+(?:highp\s+)?\w+\s+(u_\w+)\s*;""")
+		val multiPass = pack.effects.filter { it.isMultiPass }
+		assertTrue(multiPass.isNotEmpty())
+		for (effect in multiPass) {
+			val bound = effect.uniforms.orEmpty().map { it.uniform }.toSet()
+			for (pass in effect.prePasses + effect.main) {
+				val declared = uniformRegex.findAll(pass.fragment).map { it.groupValues[1] }.toSet()
+				val missing = declared - bound - builtins
+				assertTrue("${effect.id} missing uniforms: $missing", missing.isEmpty())
+			}
+			Uniforms.resolve(effect, effect.defaults())
+		}
+	}
+
+	@Test
+	fun leavesOutMultiPassEffectsWithRulesOfTheirOwn() {
+		for (id in listOf("blur", "neon-edges", "datamosh")) assertFalse(id, pack.effect(id)!!.isSupported)
 	}
 
 	@Test
