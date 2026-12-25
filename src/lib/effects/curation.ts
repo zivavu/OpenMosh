@@ -115,6 +115,7 @@ export const CURATION: Record<string, Curation> = {
 	"screen-jump": c("glitch", "displace", "intensity"),
 	"resize-glitch": c("glitch", "displace", "chance"),
 	"stylize-glitch": c("glitch", "displace", "level"),
+	"quad-crush": c("glitch", "displace", "amount"),
 	"channel-split": c("glitch", "rgb", "amount"),
 	"rgb-burst": c("glitch", "rgb", "amplitude"),
 	stereoscopic: c("glitch", "rgb", "depth"),
