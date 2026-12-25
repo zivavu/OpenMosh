@@ -134,7 +134,7 @@ fun MaskView(
 						)
 					}
 				}
-				LevelRow("Soft edge", "fades outwards", softEdge, 0f..1f, onSoftEdge)
+				LevelRow("Soft edge", "inwards to outwards", softEdge, -1f..1f, onSoftEdge)
 			}
 			PanelRow("Mosh") {
 				for ((option, label) in MODES) OptionChip(label, option == mode) { onMode(option) }

@@ -75,10 +75,10 @@ class FeedSettings(context: Context) {
 		}
 		set(value) = prefs.edit { putString(SUBJECT_MASK_DETECTOR, value.name) }
 
-	/** How far the mask fades out around its subject, 0 to 1. */
+	/** How far the mask fades at its subject's edge: up to 1 outwards, down to -1 inwards. */
 	var maskSoftEdge: Float
-		get() = prefs.getFloat(MASK_SOFT_EDGE, 0f).coerceIn(0f, 1f)
-		set(value) = prefs.edit { putFloat(MASK_SOFT_EDGE, value.coerceIn(0f, 1f)) }
+		get() = prefs.getFloat(MASK_SOFT_EDGE, 0f).coerceIn(-1f, 1f)
+		set(value) = prefs.edit { putFloat(MASK_SOFT_EDGE, value.coerceIn(-1f, 1f)) }
 
 	private companion object {
 		const val MIN = "minEffects"
