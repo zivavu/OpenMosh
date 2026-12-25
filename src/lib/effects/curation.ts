@@ -150,6 +150,7 @@ export const CURATION: Record<string, Curation> = {
 
 	glow: c("light", "light", "amount"),
 	"prism-flare": c("light", "light", "amount"),
+	"holo-foil": c("light", "light", "amount"),
 	"liquid-light": c("light", "light"),
 	ghosting: c("light", "light"),
 	blur: c("light", "focus", "radius"),
