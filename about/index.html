@@ -60,10 +60,13 @@
 						One image or video. Hit Mosh and you get a random stack of glitch
 						effects. Tweak them one at a time, or lock the ones you like and
 						roll the rest again. The Curated style picks effects that work
-						together and runs them in a sensible order. Add a song and any
-						effect setting can follow a frequency band of it, so the distortion
-						moves with the music. Animated GIFs come in as short clips, and SVGs
-						are redrawn sharp at the output size.
+						together and runs them in a sensible order. Add a song and an effect
+						slider can follow a frequency band of it, so the distortion moves
+						with the music. Sliders can also cycle on the beat. Animated GIFs
+						come in as short clips, and SVGs are redrawn sharp at the output
+						size. If you have nothing to start from, OpenMosh can generate
+						gradients, plasma and rings, and you can keep changing them after
+						you've added effects.
 					</p>
 					<img
 						src="/assets/screenshots/single.webp"
@@ -77,14 +80,16 @@
 				<article class="mode">
 					<h3>Editor</h3>
 					<p>
-						A timeline built around your song. Lay your media out as clips on
-						layers, give each clip its own mosh, and run effect lanes over the
-						whole frame. Text has its own lanes. Any clip can be cropped, keyed,
-						erased by hand or stripped of its still background, and play at its
-						own speed. 3D models go on layers too (OBJ, STL, GLB, FBX and PLY),
-						and animated ones play their animation. Save the project as a
-						<code>.openmosh</code> file and the media, the song and the fonts
-						travel with it.
+						A timeline for longer edits, with or without a song. Lay your media
+						out as clips on layers, give each clip its own mosh, add transitions
+						between clips, and run effect lanes over the whole frame. Effect
+						sliders can be keyframed, and so can a layer's position, size,
+						rotation and opacity. Text has its own lanes and can appear word by
+						word on the beat. You can crop a clip, key out a color, erase parts
+						by hand, cut away the background or change its speed. 3D models go
+						on layers too (OBJ, STL, GLB, FBX and PLY), and animated GLB and FBX
+						files play their animation. A saved slideshow or single edit can
+						come in as one clip.
 					</p>
 					<img
 						src="/assets/screenshots/editor.webp"
@@ -100,8 +105,8 @@
 					<p>
 						The fast one. Throw in a pile of images or videos and a track.
 						OpenMosh finds the BPM and cuts between them on the beat, with
-						effects firing on the grid. No track? Set the tempo and length
-						yourself. Slideshows and single edits save to project files too.
+						effects firing on the grid. If it hears the beat wrong, tap it in
+						yourself. Without a track, you set the tempo and length.
 					</p>
 				</article>
 			</section>
@@ -110,36 +115,59 @@
 				<h2 class="rack-label">71 effects</h2>
 				<p>
 					They start with the tame ones (pixelate, posterize, blur) and go
-					through the usual glitch vocabulary: data bend, pixel sort, VHS,
-					channel split. Some follow motion, or whatever part of the frame
+					through the usual glitch vocabulary: data bend, datamosh, pixel sort,
+					VHS, channel split. Some follow motion, or whatever part of the frame
 					stands out. A Mask effect keeps the effects above it inside a shape, a
-					gradient, the bright parts of the picture, colors you pick or an area
-					you paint. Strobes, rolls and pulses can run free or lock to the beat.
+					gradient, the bright parts of the picture, colors you pick, an area
+					you paint or an image you load. Strobes, rolls and pulses can run free
+					or lock to the beat.
 				</p>
 			</section>
 
 			<section>
 				<h2 class="rack-label">Your files stay yours</h2>
 				<p>
-					There's no account, no server and no upload. Your files are read
-					straight from disk, your GPU renders them with WebGL2 and your browser
-					writes the export. Projects are kept in the browser's own storage, and
-					after the first visit OpenMosh works offline. Two things go over the
-					network, and only when you use them: a message you send through the
-					feedback form, and a font you add from a link.
+					There's no account and no upload. Your files are read straight from
+					disk, your GPU renders them with WebGL2 and your browser writes the
+					export. After the first visit OpenMosh works offline, except for text
+					fonts and a few codecs, which download the first time you use them.
+				</p>
+				<p>
+					Only two things involve another service, and only when you use them.
+					The feedback form emails me your message along with your browser,
+					screen size and current effect settings, including any caption text in
+					them. A crash report adds the error, which can include a file name. A
+					font you add from a link is downloaded from that link.
+				</p>
+			</section>
+
+			<section>
+				<h2 class="rack-label">Saving your work</h2>
+				<p>
+					Projects are kept in the browser's own storage. Browsers can clear
+					that, so save a file now and then. A project file carries its media,
+					song and fonts with it, whichever mode it came from. A backup, from
+					the storage dialog, holds everything OpenMosh has saved in that
+					browser.
 				</p>
 			</section>
 
 			<section>
 				<h2 class="rack-label">Export and requirements</h2>
 				<p>
-					Videos export as WebM or MP4 with sound. MP4 needs a browser that can
-					encode H.264, as Chrome and Edge can. There's no GIF export. A recent
-					Chromium browser (Chrome, Edge, Brave, Arc) is what OpenMosh is built
-					and tested on. Firefox and Safari can load it, but their support for
-					the video encoder that export needs is newer and patchier. Any GPU
-					from the last ten years previews fine, and long exports finish faster
-					on a CPU with more cores.
+					Videos export with sound as WebM or MP4, and any frame can be saved as
+					a PNG or JPG. MP4 is the one to pick for iPhones and Instagram, and it
+					needs a browser that can encode H.264. WebM can keep a transparent
+					background. There's no GIF export.
+				</p>
+				<p>
+					OpenMosh is built and tested on recent Chromium browsers (Chrome,
+					Edge, Brave, Arc). Firefox works too, with a lower frame rate and
+					slower exports. Safari may load it, but its support for the video
+					encoder that export needs is newer and patchier. Phones and tablets
+					get Single mode only; the Editor and Slideshow need a desktop browser.
+					Any GPU from the last ten years previews fine, though 4K video can
+					still make a machine struggle.
 				</p>
 			</section>
 
