@@ -543,11 +543,14 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			val savesPhoto = !cameraEnabled && captureMode == CaptureMode.PHOTO
-			val activePageIndex = if (activeTab == FeedTab.RANDOM) randomPager.currentPage else presetsPager.currentPage
-			val activeItem = when (activeTab) {
-				FeedTab.RANDOM -> randomItems.getOrNull(randomPager.currentPage)
-				FeedTab.PRESETS -> presetItems.getOrNull(presetsPager.currentPage)
+			// State, since Compose keeps the first `::reference` to a local function (they all compare
+			// equal), and a plain value it captured would stay the old look.
+			val savesPhoto by remember { derivedStateOf { !cameraEnabled && captureMode == CaptureMode.PHOTO } }
+			val activePageIndex by remember {
+				derivedStateOf { if (activeTab == FeedTab.RANDOM) randomPager.currentPage else presetsPager.currentPage }
+			}
+			val activeItem by remember(pack) {
+				derivedStateOf { (if (activeTab == FeedTab.RANDOM) randomItems else presetItems).getOrNull(activePageIndex) }
 			}
 
 			fun savedCopyOf(item: FeedItem): Preset? =
@@ -808,17 +811,18 @@ class MainActivity : ComponentActivity() {
 			fun stackLook() {
 				val base = photo ?: return
 				val item = activeItem ?: return
+				val page = activePageIndex
 				if (captureBusy) return
 				captureBusy = true
 				scope.launch {
-					val moshed = view.capturePage(activePageIndex)
+					val moshed = view.capturePage(page)
 					captureBusy = false
 					if (moshed == null || photo !== base) return@launch
 					stack = (stack + StackedLook(base, activeTab, item.id)).takeLast(MAX_STACK)
 					changePhoto(base.stacked(moshed))
 					when (activeTab) {
-						FeedTab.RANDOM -> randomPager.scrollToPage(activePageIndex + 1)
-						FeedTab.PRESETS -> presetsPager.scrollToPage((activePageIndex + 1) % presetItems.size)
+						FeedTab.RANDOM -> randomPager.scrollToPage(page + 1)
+						FeedTab.PRESETS -> presetsPager.scrollToPage((page + 1) % presetItems.size)
 					}
 					toastMessage = "Stacked. The next look goes on top"
 				}
@@ -1086,7 +1090,7 @@ class MainActivity : ComponentActivity() {
 
 						val tweaking = tweak
 						if (tweaking != null && activeItem != null && !previewOpen && !masking) {
-							val savesItself = savedPresets.any { it.id == activeItem.presetId }
+							val savesItself = savedPresets.any { it.id == activeItem?.presetId }
 							TweakView(
 								pack = pack,
 								state = tweaking,
