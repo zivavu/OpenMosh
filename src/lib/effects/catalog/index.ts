@@ -67,6 +67,7 @@ import * as fastMosh from "./fast-mosh";
 import * as datamosh from "./datamosh";
 import * as resizeGlitch from "./resize-glitch";
 import * as stylizeGlitch from "./stylize-glitch";
+import * as chrome from "./chrome";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -149,6 +150,7 @@ export const CATALOG: CatalogEffect[] = [
 	datamosh,
 	resizeGlitch,
 	stylizeGlitch,
+	chrome,
 	motionMask,
 	tracking,
 	caption,
