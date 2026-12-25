@@ -137,6 +137,7 @@ export const CURATION: Record<string, Curation> = {
 	relief: c("stylize", "edges", "amount"),
 	"flow-contours": c("stylize", "edges"),
 	chrome: c("stylize", "redraw", "amount"),
+	engraving: c("stylize", "redraw", "amount"),
 
 	glow: c("light", "light", "amount"),
 	"liquid-light": c("light", "light"),
