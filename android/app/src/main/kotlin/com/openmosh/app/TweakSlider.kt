@@ -166,7 +166,7 @@ fun SliderRow(
 	}
 }
 
-/** A share from 0 to 100 as a [SliderRow]. */
+/** A share as a [SliderRow], shown in hundredths: 0 to 100, or -100 to 100 when [range] goes below zero. */
 @Composable
 fun LevelRow(
 	name: String,
