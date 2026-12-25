@@ -146,6 +146,7 @@ export const CURATION: Record<string, Curation> = {
 	dither: c("stylize", "redraw", "amount"),
 	moire: c("stylize", "redraw", "amount"),
 	kintsugi: c("stylize", "redraw", "amount"),
+	"wire-mesh": c("stylize", "redraw", "amount"),
 
 	glow: c("light", "light", "amount"),
 	"prism-flare": c("light", "light", "amount"),
