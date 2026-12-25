@@ -79,6 +79,7 @@ import * as patchwork from "./patchwork";
 import * as prismFlare from "./prism-flare";
 import * as kintsugi from "./kintsugi";
 import * as wireMesh from "./wire-mesh";
+import * as holoFoil from "./holo-foil";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -173,6 +174,7 @@ export const CATALOG: CatalogEffect[] = [
 	prismFlare,
 	kintsugi,
 	wireMesh,
+	holoFoil,
 	motionMask,
 	tracking,
 	caption,
