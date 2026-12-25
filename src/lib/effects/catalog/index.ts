@@ -76,6 +76,7 @@ import * as quadCrush from "./quad-crush";
 import * as dither from "./dither";
 import * as moire from "./moire";
 import * as patchwork from "./patchwork";
+import * as prismFlare from "./prism-flare";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -167,6 +168,7 @@ export const CATALOG: CatalogEffect[] = [
 	dither,
 	moire,
 	patchwork,
+	prismFlare,
 	motionMask,
 	tracking,
 	caption,
