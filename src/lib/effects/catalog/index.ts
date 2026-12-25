@@ -69,6 +69,7 @@ import * as resizeGlitch from "./resize-glitch";
 import * as stylizeGlitch from "./stylize-glitch";
 import * as chrome from "./chrome";
 import * as engraving from "./engraving";
+import * as ridgelines from "./ridgelines";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -153,6 +154,7 @@ export const CATALOG: CatalogEffect[] = [
 	stylizeGlitch,
 	chrome,
 	engraving,
+	ridgelines,
 	motionMask,
 	tracking,
 	caption,
