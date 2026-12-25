@@ -57,6 +57,11 @@
 			"cap": 1,
 			"hero": true
 		},
+		"redraw": {
+			"weight": 2,
+			"cap": 1,
+			"hero": true
+		},
 		"light": {
 			"weight": 0.8,
 			"cap": 1,
@@ -6309,6 +6314,1971 @@
 			"handPort": [
 				"param visibility rules"
 			]
+		},
+		{
+			"id": "chrome",
+			"name": "Liquid Chrome",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.9,
+					"moshMin": 0.4
+				},
+				{
+					"key": "metal",
+					"label": "Metal",
+					"type": "select",
+					"default": "silver",
+					"options": [
+						{
+							"label": "Silver",
+							"value": "silver"
+						},
+						{
+							"label": "Gold",
+							"value": "gold"
+						},
+						{
+							"label": "Oil slick",
+							"value": "oil"
+						},
+						{
+							"label": "Rose",
+							"value": "rose"
+						}
+					]
+				},
+				{
+					"key": "relief",
+					"label": "Relief",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.5,
+					"moshMin": 0.2
+				},
+				{
+					"key": "bands",
+					"label": "Reflections",
+					"type": "range",
+					"min": 0.5,
+					"max": 5,
+					"step": 0.1,
+					"default": 1.8,
+					"moshMax": 3.5
+				},
+				{
+					"key": "ripple",
+					"label": "Ripple",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.25
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.6
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 5.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 5.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_relief;\nuniform float u_bands;\nuniform float u_ripple;\nuniform int u_metal;\nfloat tone(vec2 uv) { return luma(texture(u_texture, uv).rgb); }\n// One turn of a studio: dark floor, a rise to the softbox, a hard horizon, a dim ceiling.\nfloat studio(float x) {\n  x = fract(x);\n  float rise = pow(smoothstep(0.0, 0.46, x), 1.7);\n  float ceiling = mix(0.05, 0.75, smoothstep(0.52, 0.93, x)) * (1.0 - smoothstep(0.93, 1.0, x));\n  return mix(rise, ceiling, smoothstep(0.47, 0.53, x));\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 px = 3.0 / u_resolution;\n  float h = tone(v_uv);\n  vec2 slope = vec2(tone(v_uv + vec2(px.x, 0.0)) - tone(v_uv - vec2(px.x, 0.0)),\n                    tone(v_uv + vec2(0.0, px.y)) - tone(v_uv - vec2(0.0, px.y)));\n  vec2 q = v_uv * u_resolution / 170.0;\n  vec2 drift = vec2(u_time * 0.21, -u_time * 0.13);\n  float w = vnoise(q + drift);\n  vec2 swell = vec2(vnoise(q + drift + vec2(0.35, 0.0)) - w, vnoise(q + drift + vec2(0.0, 0.35)) - w);\n\n  vec3 n = normalize(vec3(-slope * mix(2.0, 22.0, u_relief) - swell * u_ripple * 1.6, 1.0));\n  vec2 r = 2.0 * n.z * n.xy;\n  float x = h * u_bands + r.y * 0.42 + r.x * 0.2 + w * u_ripple * 0.5 + u_time * 0.04;\n  float shine = studio(x);\n  float rim = 1.0 - n.z;\n\n  vec3 metal;\n  if (u_metal == 1) {\n    metal = mix(vec3(0.10, 0.03, 0.0), vec3(0.86, 0.50, 0.10), smoothstep(0.0, 0.55, shine));\n    metal = mix(metal, vec3(1.0, 0.95, 0.74), smoothstep(0.5, 1.0, shine));\n  } else if (u_metal == 2) {\n    vec3 film = 0.5 + 0.5 * cos(6.28318 * (x * 0.55 + rim * 1.4 + vec3(0.0, 0.33, 0.62)));\n    metal = mix(film * 0.55, mix(film, vec3(1.0), 0.45), shine) * (0.12 + 1.05 * shine);\n  } else if (u_metal == 3) {\n    metal = mix(vec3(0.10, 0.0, 0.09), vec3(0.93, 0.32, 0.52), smoothstep(0.0, 0.6, shine));\n    metal = mix(metal, vec3(1.0, 0.92, 0.90), smoothstep(0.5, 1.0, shine));\n  } else {\n    metal = mix(vec3(0.02, 0.03, 0.06), vec3(0.58, 0.66, 0.78), smoothstep(0.0, 0.6, shine));\n    metal = mix(metal, vec3(1.0), smoothstep(0.45, 1.0, shine));\n  }\n  float detail = clamp((luma(src.rgb) + 0.06) / (h + 0.06), 0.25, 1.7);\n  metal = clamp(metal * mix(1.0, detail, 0.85), 0.0, 1.0);\n  outColor = vec4(mix(src.rgb, metal, u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_metal",
+					"param": "metal",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_relief",
+					"param": "relief"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_bands",
+					"param": "bands"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_ripple",
+					"param": "ripple"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "engraving",
+			"name": "Engraving",
+			"animated": false,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 1,
+					"moshMin": 0.4
+				},
+				{
+					"key": "ink",
+					"label": "Ink",
+					"type": "select",
+					"default": "etching",
+					"options": [
+						{
+							"label": "Etching",
+							"value": "etching"
+						},
+						{
+							"label": "Banknote",
+							"value": "banknote"
+						},
+						{
+							"label": "Blueprint",
+							"value": "blueprint"
+						},
+						{
+							"label": "Neon",
+							"value": "neon"
+						},
+						{
+							"label": "Picture",
+							"value": "picture"
+						}
+					]
+				},
+				{
+					"key": "spacing",
+					"label": "Line Spacing",
+					"type": "range",
+					"min": 4,
+					"max": 20,
+					"step": 0.5,
+					"default": 7,
+					"moshMax": 12
+				},
+				{
+					"key": "wrap",
+					"label": "Wrap",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.5
+				},
+				{
+					"key": "angle",
+					"label": "Angle",
+					"type": "range",
+					"min": 0,
+					"max": 180,
+					"step": 1,
+					"default": 28
+				},
+				{
+					"key": "hatch",
+					"label": "Cross-hatch",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.6
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 6.50;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 6.50;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_spacing;\nuniform float u_wrap;\nuniform float u_angle;\nuniform float u_hatch;\nuniform int u_ink;\nfloat ruled(vec2 p, float angle, float bend, float weight) {\n  float s = dot(p, vec2(-sin(angle), cos(angle))) / u_spacing + bend;\n  float d = abs(fract(s) - 0.5) * 2.0;\n  float aa = clamp(fwidth(s) * 1.6, 0.02, 1.0);\n  return weight <= 0.0 ? 0.0 : smoothstep(1.0 - weight - aa, 1.0 - weight + aa, d);\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution;\n  float form = luma(texture(u_texture, v_uv).rgb);\n  // Local contrast pushed up, so lashes and lips survive being drawn in lines.\n  float tone = clamp(luma(src.rgb) + (luma(src.rgb) - form) * 0.9, 0.0, 1.0);\n  float dark = 1.0 - smoothstep(0.04, 0.94, tone);\n  float bend = form * u_wrap * 90.0 / u_spacing;\n  float a = radians(u_angle);\n  float lines = ruled(p, a, bend, dark * 0.95);\n  float deep = smoothstep(0.45, 0.95, dark) * u_hatch;\n  lines = max(lines, ruled(p, a + 1.15, -bend * 0.6, deep * 0.75));\n\n  vec3 paper = vec3(0.945, 0.915, 0.85);\n  vec3 ink = vec3(0.09, 0.075, 0.08);\n  if (u_ink == 1) { paper = vec3(0.86, 0.90, 0.80); ink = vec3(0.03, 0.24, 0.19); }\n  else if (u_ink == 2) { paper = vec3(0.80, 0.90, 1.0); ink = vec3(0.03, 0.13, 0.42); }\n  else if (u_ink == 3) {\n    // Light drawn on black: the lines swell with brightness instead.\n    float lit = ruled(p, a, bend, smoothstep(0.08, 1.0, tone) * 0.8);\n    lit = max(lit, ruled(p, a + 1.15, -bend * 0.6, smoothstep(0.6, 1.0, tone) * u_hatch * 0.5));\n    vec3 beam = mix(vec3(0.20, 0.25, 1.0), vec3(1.0, 0.16, 0.62), smoothstep(0.1, 0.5, form));\n    beam = mix(beam, vec3(0.45, 1.0, 0.95), smoothstep(0.5, 0.85, form));\n    paper = vec3(0.025, 0.01, 0.06) + beam * 0.1 * tone;\n    ink = beam;\n    lines = lit;\n  } else if (u_ink == 4) {\n    paper = mix(vec3(0.97, 0.95, 0.91), src.rgb, 0.22);\n    ink = src.rgb * src.rgb * 0.75;\n  }\n  outColor = vec4(mix(src.rgb, mix(paper, ink, lines), u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_ink",
+					"param": "ink",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3,
+						4
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_spacing",
+					"param": "spacing"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_wrap",
+					"param": "wrap"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_angle",
+					"param": "angle"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_hatch",
+					"param": "hatch"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "ridgelines",
+			"name": "Ridgelines",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 1,
+					"moshMin": 0.4
+				},
+				{
+					"key": "ink",
+					"label": "Ink",
+					"type": "select",
+					"default": "white",
+					"options": [
+						{
+							"label": "White",
+							"value": "white"
+						},
+						{
+							"label": "Picture",
+							"value": "picture"
+						},
+						{
+							"label": "Heat",
+							"value": "heat"
+						},
+						{
+							"label": "Ice",
+							"value": "ice"
+						}
+					]
+				},
+				{
+					"key": "spacing",
+					"label": "Row Spacing",
+					"type": "range",
+					"min": 5,
+					"max": 30,
+					"step": 0.5,
+					"default": 9,
+					"moshMax": 16
+				},
+				{
+					"key": "height",
+					"label": "Height",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.55,
+					"moshMin": 0.25
+				},
+				{
+					"key": "width",
+					"label": "Line Width",
+					"type": "range",
+					"min": 0.5,
+					"max": 4,
+					"step": 0.1,
+					"default": 1.3,
+					"moshMax": 2.5
+				},
+				{
+					"key": "fill",
+					"label": "Picture Fill",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.12,
+					"moshMax": 0.5
+				},
+				{
+					"key": "signal",
+					"label": "Signal",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.2
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.8
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 2.60;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 2.60;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_spacing;\nuniform float u_height;\nuniform float u_width;\nuniform float u_fill;\nuniform float u_signal;\nuniform int u_ink;\nconst int ROWS = 9;\nfloat reach() { return u_spacing * mix(0.0, 7.0, u_height); }\nfloat climb(float x, float row) {\n  float h = luma(texture(u_texture, vec2(x, (row + 0.5) * u_spacing) / u_resolution).rgb);\n  return h * h * (1.6 - 0.6 * h);\n}\nfloat trace(float x, float row, float h) {\n  float buzz = vnoise(vec2(x * 0.16 + u_time * 5.0, row * 7.3)) - 0.5;\n  return (row + 0.5) * u_spacing - reach() * clamp(h + buzz * u_signal * (0.12 + 0.35 * h), 0.0, 1.0);\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution;\n  float front = floor((p.y + reach()) / u_spacing + 0.5);\n  float line = 0.0;\n  float at = p.y;\n  float under = 0.0;\n  // From the nearest row back: the first trace above this pixel hides everything behind it.\n  for (int i = 0; i < ROWS; i++) {\n    float row = front - float(i);\n    float h = climb(p.x, row);\n    float y = trace(p.x, row, h);\n    float slope = (h - climb(p.x + 1.0, row)) * reach();\n    float d = (p.y - y) / sqrt(1.0 + slope * slope);\n    float aa = max(u_resolution.y * abs(dFdy(v_uv.y)), 0.6);\n    line = max(line, (1.0 - under) * (1.0 - smoothstep(u_width * 0.5, u_width * 0.5 + aa, abs(d))));\n    if (d > 0.0) { at = (row + 0.5) * u_spacing; under = 1.0; break; }\n  }\n  vec3 lit = texture(u_texture, vec2(p.x, at) / u_resolution).rgb;\n  float h = luma(lit);\n  vec3 ink = vec3(0.96, 0.97, 1.0) * (0.35 + 0.75 * smoothstep(0.02, 0.5, h));\n  if (u_ink == 1) ink = clamp(lit / max(max(lit.r, max(lit.g, lit.b)), 0.08), 0.0, 1.0) * (0.35 + 0.8 * smoothstep(0.0, 0.6, h));\n  else if (u_ink == 2) {\n    ink = mix(vec3(0.42, 0.0, 0.42), vec3(1.0, 0.16, 0.22), smoothstep(0.08, 0.38, h));\n    ink = mix(ink, vec3(1.0, 0.86, 0.36), smoothstep(0.38, 0.8, h));\n  } else if (u_ink == 3) {\n    ink = mix(vec3(0.10, 0.16, 0.62), vec3(0.10, 0.78, 0.92), smoothstep(0.08, 0.42, h));\n    ink = mix(ink, vec3(0.93, 1.0, 0.97), smoothstep(0.42, 0.85, h));\n  }\n  vec3 plot = mix(vec3(0.012, 0.012, 0.02) + src.rgb * u_fill, ink, line);\n  outColor = vec4(mix(src.rgb, plot, u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_ink",
+					"param": "ink",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_spacing",
+					"param": "spacing"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_height",
+					"param": "height"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_width",
+					"param": "width"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_fill",
+					"param": "fill"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_signal",
+					"param": "signal"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "aura",
+			"name": "Aura",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "color",
+				"family": "palette",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.9,
+					"moshMin": 0.4
+				},
+				{
+					"key": "palette",
+					"label": "Palette",
+					"type": "select",
+					"default": "acid",
+					"options": [
+						{
+							"label": "Acid",
+							"value": "acid"
+						},
+						{
+							"label": "Ember",
+							"value": "ember"
+						},
+						{
+							"label": "Lagoon",
+							"value": "lagoon"
+						},
+						{
+							"label": "Candy",
+							"value": "candy"
+						},
+						{
+							"label": "Ultraviolet",
+							"value": "ultraviolet"
+						}
+					]
+				},
+				{
+					"key": "detail",
+					"label": "Detail",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.6,
+					"moshMin": 0.3
+				},
+				{
+					"key": "cycle",
+					"label": "Color Turns",
+					"type": "range",
+					"min": 0.5,
+					"max": 3,
+					"step": 0.05,
+					"default": 1,
+					"moshMax": 2
+				},
+				{
+					"key": "drift",
+					"label": "Drift",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.35
+				},
+				{
+					"key": "grain",
+					"label": "Grain",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.4
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.5
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 13.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 13.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_detail;\nuniform float u_cycle;\nuniform float u_drift;\nuniform float u_grain;\nuniform int u_palette;\nconst vec3 STOPS[25] = vec3[25](\n  vec3(0.05, 0.02, 0.22), vec3(0.42, 0.05, 0.85), vec3(1.00, 0.18, 0.42), vec3(1.00, 0.72, 0.10), vec3(0.86, 1.00, 0.42),\n  vec3(0.07, 0.01, 0.05), vec3(0.48, 0.02, 0.10), vec3(0.96, 0.22, 0.05), vec3(1.00, 0.60, 0.22), vec3(1.00, 0.93, 0.76),\n  vec3(0.01, 0.05, 0.16), vec3(0.00, 0.26, 0.52), vec3(0.00, 0.68, 0.66), vec3(0.55, 0.96, 0.62), vec3(0.97, 1.00, 0.84),\n  vec3(0.20, 0.10, 0.52), vec3(0.58, 0.34, 0.96), vec3(1.00, 0.48, 0.74), vec3(1.00, 0.74, 0.62), vec3(0.98, 0.97, 0.86),\n  vec3(0.02, 0.00, 0.10), vec3(0.16, 0.05, 0.62), vec3(0.24, 0.32, 1.00), vec3(0.80, 0.40, 1.00), vec3(1.00, 0.86, 1.00)\n);\nvec3 ramp(float x) {\n  // There and back past the last stop, so extra turns never jump.\n  x = abs(mod(x + 1.0, 2.0) - 1.0) * 4.0;\n  int i = int(min(floor(x), 3.0));\n  float f = x - float(i);\n  return mix(STOPS[u_palette * 5 + i], STOPS[u_palette * 5 + i + 1], f * f * (3.0 - 2.0 * f));\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution;\n  float soft = luma(texture(u_texture, v_uv).rgb);\n  float haze = fbm(p / 260.0 + vec2(u_time * 0.12, -u_time * 0.08)) - 0.5;\n  float speck = hash(floor(p * 1.1) + 0.5) - 0.5;\n  float x = clamp((soft - 0.08) * 1.25, 0.0, 1.0) * u_cycle + haze * u_drift + speck * u_grain * 0.22;\n  vec3 glow = ramp(max(x, 0.0));\n  float press = (luma(src.rgb) + 0.05) / (soft + 0.05);\n  glow = clamp(glow * mix(1.0, clamp(press, 0.12, 1.55), u_detail), 0.0, 1.0);\n  outColor = vec4(mix(src.rgb, glow, u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_palette",
+					"param": "palette",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3,
+						4
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_detail",
+					"param": "detail"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_cycle",
+					"param": "cycle"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_drift",
+					"param": "drift"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_grain",
+					"param": "grain"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "brushwork",
+			"name": "Brushwork",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 1,
+					"moshMin": 0.4
+				},
+				{
+					"key": "length",
+					"label": "Stroke Length",
+					"type": "range",
+					"min": 4,
+					"max": 48,
+					"step": 1,
+					"default": 26,
+					"moshMin": 12
+				},
+				{
+					"key": "bristle",
+					"label": "Bristles",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.55
+				},
+				{
+					"key": "vivid",
+					"label": "Vivid",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.45
+				},
+				{
+					"key": "hue",
+					"label": "Hue Drift",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.2
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.6
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nuniform vec2 u_resolution;\nvoid main() {\n  vec2 s = 1.5 / u_resolution;\n  vec3 l = texture(u_texture, v_uv - vec2(s.x, 0.0)).rgb;\n  vec3 r = texture(u_texture, v_uv + vec2(s.x, 0.0)).rgb;\n  vec3 t = texture(u_texture, v_uv - vec2(0.0, s.y)).rgb;\n  vec3 b = texture(u_texture, v_uv + vec2(0.0, s.y)).rgb;\n  vec3 gx = r - l;\n  vec3 gy = b - t;\n  // Square-rooted scale, so faint skin gradients survive 8 bits where there is no half float.\n  vec3 j = vec3(dot(gx, gx), dot(gy, gy), dot(gx, gy));\n  float m = max(j.x + j.y, 1e-6);\n  outColor = vec4(j.xy / m * sqrt(m) * 0.5, j.z / m * sqrt(m) * 0.5 + 0.5, 1.0);\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform vec2 u_resolution;\nuniform float u_length;\nvoid main() {\n  vec4 sum = vec4(0.0);\n  float total = 0.0;\n  for (int i = -4; i <= 4; i++) {\n    float w = exp(-float(i * i) / 6.5);\n    vec2 at = v_uv;\n    at.x += float(i) * 3.6 / u_resolution.x;\n    sum += texture(u_texture, at) * w;\n    total += w;\n  }\n  // Coarser bristles on longer strokes: finer than a stride they break into beads.\n  vec2 comb = u_resolution * min(0.55, 1.05 / (u_length / 8.0));\n  outColor = vec4(sum.xyz / total, 1.0);\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform vec2 u_resolution;\nuniform float u_length;\nvoid main() {\n  vec4 sum = vec4(0.0);\n  float total = 0.0;\n  for (int i = -4; i <= 4; i++) {\n    float w = exp(-float(i * i) / 6.5);\n    vec2 at = v_uv;\n    at.y += float(i) * 3.6 / u_resolution.y;\n    sum += texture(u_texture, at) * w;\n    total += w;\n  }\n  // Coarser bristles on longer strokes: finer than a stride they break into beads.\n  vec2 comb = u_resolution * min(0.55, 1.05 / (u_length / 8.0));\n  outColor = vec4(sum.xyz / total, vnoise(v_uv * comb));\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_length;\nuniform float u_bristle;\nuniform float u_vivid;\nuniform float u_hue;\nconst int STEPS = 8;\n// The stroke's direction out of a field sample: the tensor's minor axis, by half angles.\nvec2 along(vec3 field) {\n  vec3 j = field - vec3(0.0, 0.0, 0.5);\n  // Where nothing pulls, strokes fall into a loose diagonal instead of spinning.\n  j += vec3(0.004, 0.004, 0.0035);\n  vec2 twice = normalize(vec2(j.x - j.y, 2.0 * j.z) + 1e-7);\n  return vec2(twice.y < 0.0 ? 1.0 : -1.0, 1.0) * sqrt(max(0.5 + 0.5 * vec2(-twice.x, twice.x), 0.0));\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 px = 1.0 / u_resolution;\n  float stride = u_length / float(STEPS);\n  vec4 field = texture(u_texture, v_uv);\n  vec2 start = along(field.xyz);\n  vec3 paint = src.rgb;\n  float hair = field.w;\n  float total = 1.0;\n  for (int side = 0; side < 2; side++) {\n    vec2 dir = side == 0 ? start : -start;\n    vec2 at = v_uv;\n    for (int i = 1; i <= STEPS; i++) {\n      at += dir * stride * px;\n      float w = 1.0 - float(i) / float(STEPS + 1) * 0.75;\n      paint += texture(u_original, at).rgb * w;\n      vec4 here = texture(u_texture, at);\n      hair += here.w * w;\n      total += w;\n      vec2 next = along(here.xyz);\n      dir = dot(next, dir) < 0.0 ? -next : next;\n    }\n  }\n  paint /= total;\n  hair = clamp((hair / total - 0.5) * 3.2, -1.0, 1.0);\n\n  float body = luma(paint);\n  float turn = (hair * 0.5 + body * 1.4 + u_time * 0.12) * 6.28318;\n  vec3 drift = vec3(cos(turn), cos(turn - 2.094), cos(turn + 2.094));\n  paint = body + (paint - body) * (1.0 + u_vivid * 1.9);\n  paint += drift * u_hue * 0.42 * (0.35 + body);\n  paint = mix(paint, smoothstep(0.0, 1.0, paint), u_vivid);\n  paint *= 1.0 + hair * u_bristle * 0.75;\n  paint += pow(max(hair, 0.0), 3.0) * u_bristle * 0.3 * body;\n  outColor = vec4(mix(src.rgb, clamp(paint, 0.0, 1.0), u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_length",
+					"param": "length"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_bristle",
+					"param": "bristle"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_vivid",
+					"param": "vivid"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_hue",
+					"param": "hue"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "quad-crush",
+			"name": "Quad Crush",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "glitch",
+				"family": "displace",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.5
+				},
+				{
+					"key": "size",
+					"label": "Largest Block",
+					"type": "range",
+					"min": 40,
+					"max": 240,
+					"step": 4,
+					"default": 120
+				},
+				{
+					"key": "corrupt",
+					"label": "Corruption",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.3
+				},
+				{
+					"key": "grid",
+					"label": "Grid",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.35
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 8,
+					"step": 0.1,
+					"default": 2
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 1.50;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 1.50;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nvec3 hueRotate(vec3 c, float angle) {\n  float rad = angle * 3.14159265 / 180.0;\n  float cosA = cos(rad);\n  float sinA = sin(rad);\n  vec3 k = vec3(0.57735026919);\n  return c * cosA + cross(k, c) * sinA + k * dot(k, c) * (1.0 - cosA);\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_size;\nuniform float u_corrupt;\nuniform float u_grid;\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution;\n  float side = u_size;\n  float tolerance = u_amount * 0.62;\n  vec3 mean = src.rgb;\n  vec2 cell = vec2(0.0);\n  float settled = 0.0;\n  for (int level = 0; level < 5; level++) {\n    cell = floor(p / side);\n    vec3 lo = vec3(1.0);\n    vec3 hi = vec3(0.0);\n    mean = vec3(0.0);\n    for (int k = 0; k < 9; k++) {\n      vec2 o = vec2(float(k % 3), float(k / 3)) / 3.0 + 1.0 / 6.0;\n      vec3 c = texture(u_texture, min((cell + o) * side / u_resolution, 1.0)).rgb;\n      lo = min(lo, c);\n      hi = max(hi, c);\n      mean += c / 9.0;\n    }\n    vec3 range = hi - lo;\n    // Small blocks are let off more easily, or everything would split to the bottom.\n    float strict = 0.55 + 0.45 * hash(cell + float(level) * 17.0);\n    if (max(range.r, max(range.g, range.b)) < tolerance * strict) { settled = 1.0; break; }\n    side *= 0.5;\n  }\n  if (settled < 0.5) { outColor = src; return; }\n\n  float tick = floor(u_time);\n  vec2 seed = cell + side * 3.1;\n  vec2 q = fract(p / side);\n  vec3 block = mean;\n  float roll = hash(seed + tick * 0.37);\n  // Mostly the big ones: corrupted crumbs read as confetti.\n  if (roll < u_corrupt * 0.55 * smoothstep(4.0, 34.0, side)) {\n    float kind = hash(seed * 1.7 + tick * 0.91);\n    vec2 slope = vec2(luma(texture(u_texture, (cell + vec2(0.9, 0.5)) * side / u_resolution).rgb)\n                    - luma(texture(u_texture, (cell + vec2(0.1, 0.5)) * side / u_resolution).rgb), 0.0);\n    if (kind < 0.3) block = hueRotate(mean, 90.0 + 180.0 * hash(seed + 4.0)) * 1.15;\n    else if (kind < 0.5) block = 1.0 - mean.gbr;\n    else if (kind < 0.78) {\n      // A leftover transform coefficient: one cosine wave where the detail should be.\n      float n = 1.0 + floor(hash(seed + 9.0) * 7.0);\n      float wave = cos(3.14159265 * n * (hash(seed + 2.0) < 0.5 ? q.x : q.y));\n      block = mean + (wave * 0.32 + slope.x) * vec3(1.0, 0.75, 1.1);\n    } else block = mean.brg * 1.1;\n  }\n  float edge = min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y)) * side;\n  float rule = 1.0 - smoothstep(0.5, 1.3, edge);\n  block = mix(block, block * 0.45 + (luma(mean) < 0.25 ? 0.18 : 0.0), rule * u_grid);\n  outColor = vec4(clamp(block, 0.0, 1.0), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_size",
+					"param": "size"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_corrupt",
+					"param": "corrupt"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_grid",
+					"param": "grid"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "dither",
+			"name": "Dither",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 1,
+					"moshMin": 0.4
+				},
+				{
+					"key": "palette",
+					"label": "Palette",
+					"type": "select",
+					"default": "vapor",
+					"options": [
+						{
+							"label": "Ink",
+							"value": "ink"
+						},
+						{
+							"label": "Handheld",
+							"value": "handheld"
+						},
+						{
+							"label": "Sunset",
+							"value": "sunset"
+						},
+						{
+							"label": "Terminal",
+							"value": "terminal"
+						},
+						{
+							"label": "Vapor",
+							"value": "vapor"
+						},
+						{
+							"label": "Picture",
+							"value": "picture"
+						}
+					]
+				},
+				{
+					"key": "pattern",
+					"label": "Pattern",
+					"type": "select",
+					"default": "bayer",
+					"options": [
+						{
+							"label": "Bayer",
+							"value": "bayer"
+						},
+						{
+							"label": "Grain",
+							"value": "grain"
+						},
+						{
+							"label": "Lines",
+							"value": "lines"
+						},
+						{
+							"label": "Diamond",
+							"value": "diamond"
+						}
+					]
+				},
+				{
+					"key": "size",
+					"label": "Pixel Size",
+					"type": "range",
+					"min": 1,
+					"max": 12,
+					"step": 0.5,
+					"default": 3,
+					"moshMin": 2,
+					"moshMax": 6
+				},
+				{
+					"key": "contrast",
+					"label": "Contrast",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.45
+				},
+				{
+					"key": "corrupt",
+					"label": "Bad Sectors",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.2
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 8,
+					"step": 0.1,
+					"default": 2
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 5.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 5.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_size;\nuniform float u_contrast;\nuniform float u_corrupt;\nuniform int u_palette;\nuniform int u_pattern;\nconst vec3 INKS[20] = vec3[20](\n  vec3(0.07, 0.07, 0.10), vec3(0.07, 0.07, 0.10), vec3(0.94, 0.92, 0.86), vec3(0.94, 0.92, 0.86),\n  vec3(0.06, 0.15, 0.10), vec3(0.19, 0.38, 0.22), vec3(0.54, 0.67, 0.16), vec3(0.80, 0.88, 0.42),\n  vec3(0.13, 0.04, 0.24), vec3(0.72, 0.10, 0.36), vec3(1.00, 0.48, 0.24), vec3(1.00, 0.91, 0.64),\n  vec3(0.01, 0.04, 0.02), vec3(0.02, 0.26, 0.10), vec3(0.12, 0.82, 0.34), vec3(0.84, 1.00, 0.82),\n  vec3(0.08, 0.05, 0.26), vec3(0.46, 0.18, 0.86), vec3(1.00, 0.42, 0.76), vec3(0.62, 1.00, 0.96)\n);\nfloat bayer(ivec2 c) {\n  int x = c.x & 7;\n  int y = c.y & 7;\n  int a = x ^ y;\n  int r = ((a & 1) << 5) | ((y & 1) << 4) | ((a & 2) << 2) | ((y & 2) << 1) | ((a & 4) >> 1) | ((y & 4) >> 2);\n  return (float(r) + 0.5) / 64.0;\n}\nfloat threshold(vec2 c) {\n  if (u_pattern == 1) {\n    // Neighbours taken off a white hash leave something close to blue noise.\n    float n = hash(c) * 4.0 - hash(c + vec2(1.0, 0.0)) - hash(c - vec2(1.0, 0.0)) - hash(c + vec2(0.0, 1.0)) - hash(c - vec2(0.0, 1.0));\n    return clamp(n * 0.21 + 0.5, 0.02, 0.98);\n  }\n  if (u_pattern == 2) return (mod(c.y, 4.0) + 0.5) / 4.0 * 0.86 + 0.07 + (mod(c.x, 2.0) - 0.5) * 0.12;\n  if (u_pattern == 3) {\n    vec2 d = abs(mod(c, 6.0) - 2.5);\n    return clamp((d.x + d.y) / 5.0 * 0.9 + 0.05, 0.0, 1.0);\n  }\n  return bayer(ivec2(c));\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution;\n  float tick = floor(u_time);\n  vec2 sector = floor(p / vec2(96.0, 24.0));\n  // Whole runs of a track go bad together, not single blocks.\n  float bad = step(1.0 - u_corrupt * 0.6, vnoise(vec2(sector.x * 0.45 + tick * 3.7, sector.y * 11.3 + tick)));\n  float kind = hash(vec2(sector.y, tick + 5.0));\n  float size = u_size * (bad > 0.5 && kind < 0.6 ? 3.0 : 1.0);\n  vec2 c = floor(p / size);\n  vec2 at = (c + 0.5) * size / u_resolution;\n  vec3 col = texture(u_original, at).rgb;\n  float form = luma(texture(u_texture, at).rgb);\n  float tone = luma(col);\n  float crisp = tone + (tone - form) * 1.4;\n  crisp = clamp((crisp - 0.5) * (1.0 + u_contrast * 1.4) + 0.5, 0.0, 1.0);\n  float t = threshold(c);\n  vec3 ink;\n  if (u_palette == 5) {\n    vec3 lift = clamp(((col + (crisp - tone)) - 0.5) * (1.0 + u_contrast) + 0.5, 0.0, 1.0);\n    ink = floor(lift * 2.0 + t) / 2.0;\n    if (bad > 0.5 && kind >= 0.6) ink = ink.brg;\n  } else {\n    int i = int(clamp(floor(crisp * 3.0 + t), 0.0, 3.0));\n    if (u_palette == 0) i = crisp > t ? 3 : 0;\n    if (bad > 0.5 && kind >= 0.6) i = 3 - i;\n    ink = INKS[u_palette * 4 + i];\n  }\n  outColor = vec4(mix(src.rgb, ink, u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_palette",
+					"param": "palette",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3,
+						4,
+						5
+					]
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_pattern",
+					"param": "pattern",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_size",
+					"param": "size"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_contrast",
+					"param": "contrast"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_corrupt",
+					"param": "corrupt"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "moire",
+			"name": "Moiré",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 1,
+					"moshMin": 0.4
+				},
+				{
+					"key": "colors",
+					"label": "Colors",
+					"type": "select",
+					"default": "acid",
+					"options": [
+						{
+							"label": "Acid",
+							"value": "acid"
+						},
+						{
+							"label": "Dusk",
+							"value": "dusk"
+						},
+						{
+							"label": "RGB",
+							"value": "split"
+						},
+						{
+							"label": "Mono",
+							"value": "mono"
+						}
+					]
+				},
+				{
+					"key": "spacing",
+					"label": "Line Spacing",
+					"type": "range",
+					"min": 3,
+					"max": 24,
+					"step": 0.5,
+					"default": 8,
+					"moshMin": 5,
+					"moshMax": 14
+				},
+				{
+					"key": "bend",
+					"label": "Bend",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.5,
+					"moshMin": 0.2
+				},
+				{
+					"key": "spread",
+					"label": "Color Spread",
+					"type": "range",
+					"min": 0,
+					"max": 60,
+					"step": 0.5,
+					"default": 9,
+					"moshMax": 30
+				},
+				{
+					"key": "angle",
+					"label": "Angle",
+					"type": "range",
+					"min": 0,
+					"max": 180,
+					"step": 1,
+					"default": 90
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.5
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 4.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 4.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_spacing;\nuniform float u_bend;\nuniform float u_spread;\nuniform float u_angle;\nuniform int u_colors;\nconst vec3 BEAMS[12] = vec3[12](\n  vec3(1.00, 0.04, 0.46), vec3(0.72, 1.00, 0.02), vec3(0.02, 0.30, 0.95),\n  vec3(1.00, 0.36, 0.06), vec3(0.80, 0.04, 0.52), vec3(0.10, 0.28, 0.95),\n  vec3(1.00, 0.10, 0.16), vec3(0.08, 0.95, 0.28), vec3(0.12, 0.22, 1.00),\n  vec3(0.36, 0.36, 0.38), vec3(0.36, 0.36, 0.38), vec3(0.36, 0.36, 0.38)\n);\nfloat sheet(vec2 p, float angle, float push, float lit) {\n  float a = radians(angle);\n  float s = dot(p, vec2(cos(a), sin(a))) / u_spacing + push;\n  float d = abs(fract(s) - 0.5) * 2.0;\n  float aa = clamp(fwidth(s) * 1.5, 0.02, 1.0);\n  float w = mix(0.03, 0.66, lit);\n  return smoothstep(1.0 - w - aa, 1.0 - w + aa, d);\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = (v_uv - 0.5) * u_resolution;\n  vec3 form = texture(u_texture, v_uv).rgb;\n  vec3 crisp = clamp(src.rgb + (src.rgb - form) * 0.8, 0.0, 1.0);\n  vec3 lit = smoothstep(vec3(0.03), vec3(0.97), crisp);\n  // Each sheet bends by its own measure, so the colours part and meet as the tone changes.\n  vec3 push = (form * 0.5 + luma(form) * 0.5) * vec3(0.72, 1.0, 1.3) * u_bend * 90.0 / u_spacing;\n  float t = u_time * 0.4;\n  vec3 light = vec3(\n    sheet(p, u_angle - u_spread, push.r + t, lit.r),\n    sheet(p, u_angle, push.g + 0.333, lit.g),\n    sheet(p, u_angle + u_spread, push.b + 0.667 - t, lit.b));\n  vec3 col = light.r * BEAMS[u_colors * 3] + light.g * BEAMS[u_colors * 3 + 1] + light.b * BEAMS[u_colors * 3 + 2];\n  col = clamp(col * (0.6 + 0.7 * luma(src.rgb)), 0.0, 1.0);\n  outColor = vec4(mix(src.rgb, col, u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_colors",
+					"param": "colors",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_spacing",
+					"param": "spacing"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_bend",
+					"param": "bend"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_spread",
+					"param": "spread"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_angle",
+					"param": "angle"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "patchwork",
+			"name": "Patchwork",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "glitch",
+				"family": "displace",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.65
+				},
+				{
+					"key": "palette",
+					"label": "Palette",
+					"type": "select",
+					"default": "riot",
+					"options": [
+						{
+							"label": "Riot",
+							"value": "riot"
+						},
+						{
+							"label": "Gallery",
+							"value": "gallery"
+						},
+						{
+							"label": "Night",
+							"value": "night"
+						},
+						{
+							"label": "Citrus",
+							"value": "citrus"
+						}
+					]
+				},
+				{
+					"key": "cuts",
+					"label": "Cuts",
+					"type": "range",
+					"min": 1,
+					"max": 7,
+					"step": 1,
+					"default": 5,
+					"moshMin": 3
+				},
+				{
+					"key": "gap",
+					"label": "Gap",
+					"type": "range",
+					"min": 0,
+					"max": 12,
+					"step": 0.5,
+					"default": 0,
+					"moshMax": 5
+				},
+				{
+					"key": "seed",
+					"label": "Layout",
+					"type": "range",
+					"min": 0,
+					"max": 50,
+					"step": 1,
+					"default": 7
+				},
+				{
+					"key": "sync",
+					"label": "Sync",
+					"type": "select",
+					"default": "free",
+					"options": [
+						{
+							"label": "Free",
+							"value": "free"
+						},
+						{
+							"label": "Beat",
+							"value": "beat"
+						}
+					]
+				},
+				{
+					"key": "speed",
+					"label": "Cut Rate",
+					"type": "range",
+					"min": 0,
+					"max": 12,
+					"step": 0.1,
+					"default": 0.5,
+					"moshMax": 3,
+					"conditional": true
+				},
+				{
+					"key": "division",
+					"label": "Division",
+					"type": "select",
+					"default": "1",
+					"options": [
+						{
+							"label": "1 cut / 4 beats",
+							"value": "0.25"
+						},
+						{
+							"label": "1 cut / 2 beats",
+							"value": "0.5"
+						},
+						{
+							"label": "1 cut / beat",
+							"value": "1"
+						},
+						{
+							"label": "2 cuts / beat",
+							"value": "2"
+						},
+						{
+							"label": "3 cuts / beat",
+							"value": "3"
+						},
+						{
+							"label": "4 cuts / beat",
+							"value": "4"
+						},
+						{
+							"label": "8 cuts / beat",
+							"value": "8"
+						}
+					],
+					"conditional": true
+				}
+			],
+			"prePasses": [],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_cuts;\nuniform float u_gap;\nuniform float u_seed;\nuniform int u_palette;\n// Dark, two accents and light, per palette.\nconst vec3 INKS[16] = vec3[16](\n  vec3(0.09, 0.03, 0.20), vec3(1.00, 0.20, 0.36), vec3(0.13, 0.42, 1.00), vec3(1.00, 0.93, 0.80),\n  vec3(0.08, 0.08, 0.09), vec3(0.90, 0.16, 0.12), vec3(0.97, 0.74, 0.12), vec3(0.95, 0.93, 0.88),\n  vec3(0.02, 0.02, 0.09), vec3(0.42, 0.16, 1.00), vec3(0.05, 0.86, 0.78), vec3(0.88, 0.92, 1.00),\n  vec3(0.04, 0.16, 0.13), vec3(1.00, 0.45, 0.08), vec3(0.72, 0.92, 0.10), vec3(1.00, 0.97, 0.84)\n);\nvec3 ink(int i) { return INKS[u_palette * 4 + i]; }\nfloat dots(vec2 p, float size, float tone) {\n  vec2 q = mat2(0.7071, 0.7071, -0.7071, 0.7071) * p / size;\n  float r = length(fract(q) - 0.5);\n  float aa = max(fwidth(q.x), 0.02);\n  float want = sqrt(clamp(1.0 - tone, 0.0, 1.0)) * 0.74;\n  return 1.0 - smoothstep(want - aa, want + aa, r);\n}\nvoid main() {\n  vec4 src = texture(u_texture, v_uv);\n  vec2 p = v_uv * u_resolution;\n  float tick = floor(u_time);\n  vec2 lo = vec2(0.0);\n  vec2 hi = u_resolution;\n  vec2 id = vec2(u_seed + 1.0, 3.0);\n  for (int i = 0; i < 7; i++) {\n    if (float(i) >= u_cuts) break;\n    vec2 span = hi - lo;\n    // One cut in the tree moves per tick, so a few patches reshuffle and the rest hold.\n    float turn = floor((tick + hash(id * 1.3) * 5.0) / 5.0);\n    float roll = hash(id + turn * 0.71);\n    if (i > 2 && roll < 0.16) break;\n    float at = mix(0.28, 0.72, hash(id * 2.1 + turn * 1.7));\n    bool tall = span.y * mix(0.75, 1.3, hash(id * 3.7)) > span.x;\n    float cut = tall ? lo.y + span.y * at : lo.x + span.x * at;\n    bool past = (tall ? p.y : p.x) > cut;\n    if (tall) { if (past) lo.y = cut; else hi.y = cut; }\n    else { if (past) lo.x = cut; else hi.x = cut; }\n    id = vec2(hash(id + (past ? 11.3 : 5.9)) * 91.0, id.y + (past ? 2.0 : 1.0) * float(i + 1));\n  }\n  vec2 inset = min(p - lo, hi - p);\n  float turn = floor((tick + hash(id * 1.9) * 3.0) / 3.0);\n  float pick = hash(id * 4.3 + turn * 2.9);\n  float kind = floor(hash(id * 5.1 + turn * 1.1) * 8.0);\n  float l = luma(src.rgb);\n  float punch = smoothstep(0.08, 0.9, l);\n  int accent = hash(id * 7.7 + turn) < 0.5 ? 1 : 2;\n  vec3 c = src.rgb;\n  if (pick < u_amount) {\n    if (kind < 1.0) c = mix(ink(accent), ink(3), smoothstep(0.32, 0.36, l));\n    else if (kind < 2.0) c = 1.0 - src.rgb;\n    else if (kind < 3.0) c = mix(ink(3), ink(accent), dots(p, 9.0, punch));\n    else if (kind < 4.0) c = mix(ink(0), ink(accent), punch) + ink(3) * smoothstep(0.7, 1.0, punch) * 0.5;\n    else if (kind < 5.0) c = mix(ink(accent), ink(0), dots(p, 5.0, punch));\n    else if (kind < 6.0) {\n      float s = fract(p.y / 6.0);\n      c = mix(ink(0), ink(3), step(abs(s - 0.5) * 2.0, punch));\n    } else if (kind < 7.0) c = mix(ink(1), ink(2), punch) * (0.35 + 0.9 * punch);\n    else c = vec3(punch * punch);\n  }\n  float seam = min(inset.x, inset.y);\n  c = mix(ink(3), c, u_gap <= 0.0 ? 1.0 : smoothstep(u_gap * 0.5 - 0.5, u_gap * 0.5 + 0.5, seam));\n  outColor = vec4(clamp(c, 0.0, 1.0), src.a);\n}"
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_palette",
+					"param": "palette",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_cuts",
+					"param": "cuts"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_gap",
+					"param": "gap"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_seed",
+					"param": "seed"
+				}
+			],
+			"handPort": [
+				"param visibility rules"
+			]
+		},
+		{
+			"id": "prism-flare",
+			"name": "Prism Flare",
+			"animated": false,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"curation": {
+				"stage": "light",
+				"family": "light",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.6
+				},
+				{
+					"key": "length",
+					"label": "Length",
+					"type": "range",
+					"min": 20,
+					"max": 500,
+					"step": 5,
+					"default": 220,
+					"moshMin": 80
+				},
+				{
+					"key": "cutoff",
+					"label": "Cutoff",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.6,
+					"moshMin": 0.45,
+					"moshMax": 0.85
+				},
+				{
+					"key": "angle",
+					"label": "Angle",
+					"type": "range",
+					"min": 0,
+					"max": 180,
+					"step": 1,
+					"default": 24
+				},
+				{
+					"key": "rays",
+					"label": "Cross Rays",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.35
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nuniform vec2 u_resolution;\nuniform float u_cutoff;\nvoid main() {\n  vec2 s = 2.5 / u_resolution;\n  vec3 c = texture(u_texture, v_uv).rgb * 0.36;\n  c += (texture(u_texture, v_uv + s).rgb + texture(u_texture, v_uv - s).rgb\n      + texture(u_texture, v_uv + vec2(s.x, -s.y)).rgb + texture(u_texture, v_uv - vec2(s.x, -s.y)).rgb) * 0.16;\n  float l = max(luma(c), max(c.r, max(c.g, c.b)) * 0.85);\n  // Only what outshines its surroundings, or a bright cheek would fog the whole frame.\n  vec2 w = 20.0 / u_resolution;\n  float around = (luma(texture(u_texture, v_uv + vec2(w.x, 0.0)).rgb) + luma(texture(u_texture, v_uv - vec2(w.x, 0.0)).rgb)\n    + luma(texture(u_texture, v_uv + vec2(0.0, w.y)).rgb) + luma(texture(u_texture, v_uv - vec2(0.0, w.y)).rgb)) * 0.25;\n  float over = smoothstep(u_cutoff * 0.8, u_cutoff * 0.8 + 0.3, l) * smoothstep(0.03, 0.22, l - around);\n  outColor = vec4(c * over, over);\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nuniform vec2 u_resolution;\nuniform float u_length;\nuniform float u_angle;\nuniform float u_rays;\nconst int TAPS = 14;\n// Red leaves the light first and violet last, as a wedge of glass bends them.\nvec3 spectrum(float t) {\n  return clamp(vec3(1.6 - abs(t - 0.12) * 5.0 + smoothstep(0.82, 1.0, t) * 0.7,\n                    1.45 - abs(t - 0.42) * 4.6,\n                    1.55 - abs(t - 0.76) * 4.4), 0.0, 1.0);\n}\nvec3 streak(vec2 dir, float reach, float jitter) {\n  vec3 sum = vec3(0.0);\n  vec2 stride = dir * reach / float(TAPS) / u_resolution;\n  for (int i = 0; i < TAPS; i++) {\n    float t = (float(i) + jitter) / float(TAPS);\n    vec3 tint = spectrum(t) * (1.0 - t) * (1.0 - t * 0.4);\n    vec2 off = stride * (float(i) + jitter);\n    sum += (texture(u_texture, v_uv - off).rgb + texture(u_texture, v_uv + off).rgb) * tint;\n  }\n  return sum / float(TAPS);\n}\nvoid main() {\n  float a = radians(u_angle);\n  vec2 dir = vec2(cos(a), -sin(a));\n  float jitter = hash(floor(v_uv * u_resolution));\n  vec3 flare = streak(dir, u_length, jitter) * 9.0;\n  if (u_rays > 0.0) flare += streak(vec2(-dir.y, dir.x), u_length * 0.6, jitter) * 7.0 * u_rays;\n  outColor = vec4(flare, 1.0);\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nuniform sampler2D u_original;\nuniform float u_amount;\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec3 flare = texture(u_texture, v_uv).rgb;\n  flare = 1.0 - exp(-flare * u_amount * 2.2);\n  outColor = vec4(1.0 - (1.0 - src.rgb) * (1.0 - flare), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_length",
+					"param": "length"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_cutoff",
+					"param": "cutoff"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_angle",
+					"param": "angle"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_rays",
+					"param": "rays"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "kintsugi",
+			"name": "Kintsugi",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 1,
+					"moshMin": 0.4
+				},
+				{
+					"key": "metal",
+					"label": "Seams",
+					"type": "select",
+					"default": "gold",
+					"options": [
+						{
+							"label": "Gold",
+							"value": "gold"
+						},
+						{
+							"label": "Silver",
+							"value": "silver"
+						},
+						{
+							"label": "Lava",
+							"value": "lava"
+						},
+						{
+							"label": "Neon",
+							"value": "neon"
+						}
+					]
+				},
+				{
+					"key": "size",
+					"label": "Shard Size",
+					"type": "range",
+					"min": 60,
+					"max": 500,
+					"step": 5,
+					"default": 210,
+					"moshMin": 120,
+					"moshMax": 340
+				},
+				{
+					"key": "width",
+					"label": "Seam Width",
+					"type": "range",
+					"min": 1,
+					"max": 16,
+					"step": 0.5,
+					"default": 5,
+					"moshMax": 9
+				},
+				{
+					"key": "hairlines",
+					"label": "Hairlines",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.45
+				},
+				{
+					"key": "glaze",
+					"label": "Glaze",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.55
+				},
+				{
+					"key": "seed",
+					"label": "Break",
+					"type": "range",
+					"min": 0,
+					"max": 50,
+					"step": 1,
+					"default": 4
+				},
+				{
+					"key": "speed",
+					"label": "Shimmer",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.6
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform vec2 u_resolution;\nuniform float u_size;\nuniform float u_seed;\nvec2 site(vec2 c) {\n  vec3 h = fract(vec3(c.xyx + u_seed * 7.1) * vec3(0.1031, 0.1030, 0.0973));\n  h += dot(h, h.yzx + 33.33);\n  return c + 0.12 + 0.76 * fract((h.xx + h.yz) * h.zy);\n}\n// Distance to the nearest crack in cells, and which shard this is.\nvec3 shatter(vec2 p) {\n  vec2 c = floor(p);\n  vec2 home = c;\n  vec2 best = vec2(9.0);\n  float d = 99.0;\n  for (int i = 0; i < 9; i++) {\n    vec2 at = c + vec2(float(i % 3), float(i / 3)) - 1.0;\n    vec2 to = site(at) - p;\n    float l = dot(to, to);\n    if (l < d) { d = l; best = to; home = at; }\n  }\n  float edge = 9.0;\n  for (int i = 0; i < 25; i++) {\n    vec2 to = site(home + vec2(float(i % 5), float(i / 5)) - 2.0) - p;\n    vec2 gap = to - best;\n    if (dot(gap, gap) > 1e-4) edge = min(edge, dot(0.5 * (to + best), normalize(gap)));\n  }\n  return vec3(edge, home);\n}\nvoid main() {\n  vec2 p = v_uv * u_resolution;\n  vec2 jag = vec2(fbm(p / 46.0 + u_seed), fbm(p / 46.0 + 57.0 + u_seed)) - 0.5;\n  vec2 q = p / u_size + jag * 0.34 + jag.yx * 0.1;\n  vec3 crack = shatter(q);\n  float web = abs(vnoise(q * 5.5 + 13.0) - vnoise(q * 5.5 + 71.0));\n  float near = smoothstep(0.42, 0.0, crack.x + (vnoise(q * 1.6 + 5.0) - 0.5) * 0.5);\n  outColor = vec4(crack.x, hash(crack.yz + 3.0), web, near);\n}"
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_size;\nuniform float u_width;\nuniform float u_hairlines;\nuniform float u_glaze;\nuniform int u_metal;\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution;\n  vec4 crack = texture(u_texture, v_uv);\n  float d = crack.x * u_size;\n  float reach = u_width * 0.5 * (0.55 + 0.9 * vnoise(p / 34.0 + 9.0));\n\n  // Glaze: chalky whites, cool shadows, each shard fired a little differently.\n  float l = luma(src.rgb);\n  float shard = crack.y - 0.5;\n  vec3 china = mix(vec3(0.10, 0.13, 0.22), vec3(0.98, 0.965, 0.93), smoothstep(0.02, 0.88, l));\n  china = mix(china, src.rgb, 0.38);\n  vec3 col = mix(src.rgb, china, u_glaze) * (1.0 + shard * 0.22);\n  // Broken edges fall away into shadow next to the seam.\n  col *= 1.0 - 0.45 * exp(-max(d - reach, 0.0) / 5.0);\n\n  float hair = (1.0 - smoothstep(0.012, 0.035, crack.z)) * crack.w * u_hairlines;\n\n  float t = clamp(d / max(reach, 0.01), 0.0, 1.0);\n  float seam = 1.0 - smoothstep(reach - 0.6, reach + 0.6, d);\n  float dome = sqrt(max(1.0 - t * t, 0.0));\n  float grit = vnoise(p / 5.0) * 0.5 + vnoise(p / 19.0) * 0.5;\n  float glint = pow(0.5 + 0.5 * sin(p.x * 0.021 + p.y * 0.034 + grit * 5.0 + u_time * 1.6), 5.0);\n  float lit = clamp(dome * 0.62 + grit * 0.38 + glint * 0.55, 0.0, 1.5);\n  vec3 low = vec3(0.34, 0.16, 0.02);\n  vec3 mid = vec3(0.93, 0.62, 0.16);\n  vec3 top = vec3(1.0, 0.95, 0.72);\n  if (u_metal == 1) { low = vec3(0.16, 0.18, 0.23); mid = vec3(0.68, 0.72, 0.79); top = vec3(1.0); }\n  else if (u_metal == 2) { low = vec3(0.45, 0.02, 0.0); mid = vec3(1.0, 0.30, 0.02); top = vec3(1.0, 0.92, 0.45); }\n  else if (u_metal == 3) { low = vec3(0.35, 0.0, 0.55); mid = vec3(1.0, 0.10, 0.70); top = vec3(0.75, 1.0, 1.0); }\n  vec3 metal = mix(low, mid, smoothstep(0.1, 0.65, lit));\n  metal = mix(metal, top, smoothstep(0.65, 1.2, lit));\n  // Hot seams spill light onto the shards.\n  if (u_metal >= 2) col += mid * exp(-max(d - reach, 0.0) / (u_width * 2.2)) * 0.6;\n  col = mix(col, u_metal >= 2 ? mid : mid * 0.72, hair);\n  col = mix(col, metal, seam);\n  outColor = vec4(mix(src.rgb, clamp(col, 0.0, 1.0), u_amount), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_metal",
+					"param": "metal",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_size",
+					"param": "size"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_width",
+					"param": "width"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_hairlines",
+					"param": "hairlines"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_glaze",
+					"param": "glaze"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_seed",
+					"param": "seed"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "wire-mesh",
+			"name": "Wire Mesh",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "stylize",
+				"family": "redraw",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 1,
+					"moshMin": 0.4
+				},
+				{
+					"key": "wire",
+					"label": "Wire",
+					"type": "select",
+					"default": "ice",
+					"options": [
+						{
+							"label": "Ice",
+							"value": "ice"
+						},
+						{
+							"label": "Lime",
+							"value": "lime"
+						},
+						{
+							"label": "Ember",
+							"value": "ember"
+						},
+						{
+							"label": "Picture",
+							"value": "picture"
+						}
+					]
+				},
+				{
+					"key": "size",
+					"label": "Mesh Size",
+					"type": "range",
+					"min": 14,
+					"max": 120,
+					"step": 1,
+					"default": 30,
+					"moshMin": 22,
+					"moshMax": 60
+				},
+				{
+					"key": "facets",
+					"label": "Facets",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.8
+				},
+				{
+					"key": "lines",
+					"label": "Lines",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.45
+				},
+				{
+					"key": "dark",
+					"label": "Darken",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.5
+				},
+				{
+					"key": "speed",
+					"label": "Speed",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.5
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nuniform vec2 u_resolution;\nuniform float u_size;\nvec2 knot(vec2 c) {\n  vec2 h = vec2(hash(c + 1.3), hash(c * 1.9 + 23.0));\n  // Slow breathing, small enough that no triangle ever folds over.\n  vec2 sway = vec2(sin(u_time + h.x * 6.28318), cos(u_time * 0.8 + h.y * 6.28318)) * 0.07;\n  return c + (h - 0.5) * 0.62 + sway;\n}\nfloat turn(vec2 a, vec2 b, vec2 p) { return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x); }\nbool inside(vec2 p, vec2 a, vec2 b, vec2 c) {\n  float x = turn(a, b, p), y = turn(b, c, p), z = turn(c, a, p);\n  return (x >= 0.0 && y >= 0.0 && z >= 0.0) || (x <= 0.0 && y <= 0.0 && z <= 0.0);\n}\nvoid main() {\n  vec2 p = v_uv * u_resolution / u_size;\n  vec2 c = floor(p);\n  vec2 net[16];\n  for (int i = 0; i < 16; i++) net[i] = knot(c + vec2(float(i & 3), float(i >> 2)) - 1.0);\n  int id = 8;\n  for (int i = 0; i < 9; i++) {\n    // The spot's own cell first: most of the time the search ends there.\n    int k = (i + 4) % 9;\n    ivec2 g = ivec2(k % 3, k / 3);\n    int at = g.y * 4 + g.x;\n    vec2 a = net[at], b = net[at + 1], d = net[at + 4], e = net[at + 5];\n    bool leans = hash(c + vec2(g) + 6.7) < 0.5;\n    if (inside(p, a, b, leans ? d : e)) { id = k * 2; break; }\n    if (inside(p, leans ? b : a, e, d)) { id = k * 2 + 1; break; }\n  }\n  outColor = vec4(float(id) / 32.0, 0.0, 0.0, 1.0);\n}"
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_size;\nuniform float u_facets;\nuniform float u_lines;\nuniform float u_dark;\nuniform int u_wire;\nvec2 knot(vec2 c) {\n  vec2 h = vec2(hash(c + 1.3), hash(c * 1.9 + 23.0));\n  // Slow breathing, small enough that no triangle ever folds over.\n  vec2 sway = vec2(sin(u_time + h.x * 6.28318), cos(u_time * 0.8 + h.y * 6.28318)) * 0.07;\n  return c + (h - 0.5) * 0.62 + sway;\n}\nfloat toEdge(vec2 p, vec2 a, vec2 b) {\n  vec2 e = b - a;\n  return length(p - a - e * clamp(dot(p - a, e) / dot(e, e), 0.0, 1.0));\n}\nvec3 shade(vec2 at) { return texture(u_original, clamp(at * u_size / u_resolution, 0.0, 1.0)).rgb; }\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution / u_size;\n  vec2 c = floor(p);\n  int id = int(texelFetch(u_texture, ivec2(v_uv * vec2(textureSize(u_texture, 0))), 0).r * 32.0 + 0.5);\n  ivec2 g = ivec2((id >> 1) % 3, (id >> 1) / 3);\n  vec2 o = c + vec2(g) - 1.0;\n  bool second = (id & 1) == 1;\n  bool leans = hash(o + 7.7) < 0.5;\n  vec2 A = knot(o + (second && leans ? vec2(1.0, 0.0) : vec2(0.0)));\n  vec2 B = knot(o + (second ? vec2(1.0) : vec2(1.0, 0.0)));\n  vec2 C = knot(o + (!second && !leans ? vec2(1.0) : vec2(0.0, 1.0)));\n  vec2 mid = (A + B + C) / 3.0;\n  // Facets give way where their corners disagree, so eyes and mouth stay a picture.\n  vec3 ca = shade(mix(mid, A, 0.6));\n  vec3 cb = shade(mix(mid, B, 0.6));\n  vec3 cc = shade(mix(mid, C, 0.6));\n  vec3 fill = (shade(mid) + ca + cb + cc) * 0.25;\n  float busy = smoothstep(0.1, 0.5, length(ca - cb) + length(cb - cc) + length(cc - ca));\n  // Each facet tilts its own way and catches the light a little differently.\n  fill *= 0.86 + 0.28 * hash(floor(mid * 13.0));\n  vec3 base = mix(src.rgb, fill, u_facets * (1.0 - busy * 0.8)) * (1.0 - u_dark * 0.85);\n\n  float near = min(toEdge(p, A, B), min(toEdge(p, B, C), toEdge(p, C, A))) * u_size;\n  float knots = min(length(p - A), min(length(p - B), length(p - C))) * u_size;\n  float l = luma(fill);\n  float sweep = fract(v_uv.y * 0.9 - u_time * 0.22);\n  float band = pow(smoothstep(0.8, 1.0, sweep), 2.0);\n  vec3 glow = mix(vec3(0.16, 0.50, 1.0), vec3(0.72, 1.0, 1.0), smoothstep(0.1, 0.8, l));\n  if (u_wire == 1) glow = mix(vec3(0.10, 0.62, 0.20), vec3(0.82, 1.0, 0.30), smoothstep(0.1, 0.8, l));\n  else if (u_wire == 2) glow = mix(vec3(0.86, 0.10, 0.16), vec3(1.0, 0.80, 0.36), smoothstep(0.1, 0.8, l));\n  else if (u_wire == 3) glow = clamp(fill / max(max(fill.r, max(fill.g, fill.b)), 0.1) * 1.1, 0.0, 1.0);\n  float line = (1.0 - smoothstep(0.4, 1.3, near)) + exp(-near / 2.6) * (0.16 + 0.5 * band);\n  float bead = 1.0 - smoothstep(1.7, 2.8, knots);\n  float power = u_lines * (1.0 - busy * 0.45) * (0.35 + 0.65 * smoothstep(0.02, 0.6, l) + band * 0.6);\n  vec3 col = base + glow * line * power;\n  col = mix(col, mix(glow, vec3(1.0), 0.6), clamp(bead * power * 1.2, 0.0, 1.0));\n  outColor = vec4(mix(src.rgb, clamp(col, 0.0, 1.0), u_amount), src.a);\n}"
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_wire",
+					"param": "wire",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2,
+						3
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_size",
+					"param": "size"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_facets",
+					"param": "facets"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_lines",
+					"param": "lines"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_dark",
+					"param": "dark"
+				}
+			],
+			"handPort": []
+		},
+		{
+			"id": "holo-foil",
+			"name": "Holo Foil",
+			"animated": true,
+			"moshable": true,
+			"neverRolled": false,
+			"needsAudio": false,
+			"needsPlayback": false,
+			"rate": {
+				"param": "speed",
+				"exponent": 1,
+				"restsAtZero": false
+			},
+			"curation": {
+				"stage": "light",
+				"family": "light",
+				"amount": {
+					"key": "amount"
+				}
+			},
+			"params": [
+				{
+					"key": "amount",
+					"label": "Amount",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.7,
+					"moshMin": 0.4
+				},
+				{
+					"key": "foil",
+					"label": "Foil",
+					"type": "select",
+					"default": "shards",
+					"options": [
+						{
+							"label": "Cracked ice",
+							"value": "shards"
+						},
+						{
+							"label": "Silk",
+							"value": "silk"
+						},
+						{
+							"label": "Dots",
+							"value": "dots"
+						}
+					]
+				},
+				{
+					"key": "size",
+					"label": "Pattern Size",
+					"type": "range",
+					"min": 10,
+					"max": 160,
+					"step": 1,
+					"default": 64,
+					"moshMin": 30
+				},
+				{
+					"key": "sparkle",
+					"label": "Sparkle",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.4
+				},
+				{
+					"key": "pastel",
+					"label": "Pastel",
+					"type": "range",
+					"min": 0,
+					"max": 1,
+					"step": 0.01,
+					"default": 0.35
+				},
+				{
+					"key": "speed",
+					"label": "Tilt Speed",
+					"type": "range",
+					"min": 0,
+					"max": 3,
+					"step": 0.05,
+					"default": 0.6
+				}
+			],
+			"prePasses": [
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 5.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  // Pixel size from the effect frame, so blur width ignores pre-pass downsampling.\n  float spreadX = (u_radius * 3.0) / u_resolution.x;\n  vec4 sum = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(G_OFF[i] * spreadX, 0.0);\n    sum += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = sum;\n}",
+					"linearFilter": true
+				},
+				{
+					"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nconst float u_radius = 5.00;\nuniform vec2 u_resolution;\nconst float G_W0 = 0.0881774;\nconst float G_OFF[8] = float[8](\n  0.0926061, 0.2160862, 0.3395789, 0.4630911,\n  0.5866293, 0.7101997, 0.8338077, 0.9574584\n);\nconst float G_W[8] = float[8](\n  0.1660242, 0.1304472, 0.0845090, 0.0451403,\n  0.0198794, 0.0072177, 0.0021604, 0.0005331\n);\nvoid main() {\n  if (u_radius <= 0.001) { outColor = texture(u_texture, v_uv); return; }\n  float spreadY = (u_radius * 3.0) / u_resolution.y;\n  vec4 bloom = texture(u_texture, v_uv) * G_W0;\n  for (int i = 0; i < 8; i++) {\n    vec2 off = vec2(0.0, G_OFF[i] * spreadY);\n    bloom += (texture(u_texture, v_uv + off) + texture(u_texture, v_uv - off)) * G_W[i];\n  }\n  outColor = bloom;\n}",
+					"linearFilter": true
+				}
+			],
+			"main": {
+				"fragment": "#version 300 es\nprecision highp float;\nuniform sampler2D u_texture;\nuniform float u_time;\nin vec2 v_uv;\nout vec4 outColor;\nfloat luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }\nfloat hash(vec2 p) {\n  vec3 p3 = fract(vec3(p.xyx) * 0.1031);\n  p3 += dot(p3, p3.yzx + 33.33);\n  return fract((p3.x + p3.y) * p3.z);\n}\nfloat vnoise(vec2 p) {\n  vec2 i = floor(p);\n  vec2 f = fract(p);\n  vec2 u = f * f * (3.0 - 2.0 * f);\n  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),\n             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n}\nfloat fbm(vec2 p) {\n  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 5.0) * 0.3\n       + vnoise(p * 4.41 + 9.0) * 0.15;\n}\nuniform sampler2D u_original;\nuniform vec2 u_resolution;\nuniform float u_amount;\nuniform float u_size;\nuniform float u_sparkle;\nuniform float u_pastel;\nuniform int u_foil;\n// Which shard of cracked ice a point is in, and how close it is to the crack.\nvec3 ice(vec2 p) {\n  vec2 c = floor(p);\n  vec2 id = c;\n  float first = 9.0;\n  float second = 9.0;\n  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {\n    vec2 n = c + vec2(float(x), float(y));\n    vec2 d = n + vec2(hash(n), hash(n * 1.7 + 31.0)) - p;\n    // A squarish distance gives long straight facets rather than round cells.\n    float l = abs(d.x + d.y * 0.4) + abs(d.y - d.x * 0.4);\n    if (l < first) { second = first; first = l; id = n; }\n    else second = min(second, l);\n  }\n  return vec3(id, second - first);\n}\nvoid main() {\n  vec4 src = texture(u_original, v_uv);\n  vec2 p = v_uv * u_resolution;\n  float form = luma(texture(u_texture, v_uv).rgb);\n  vec2 tilt = vec2(sin(u_time * 0.7), cos(u_time * 0.53)) * 0.6;\n  float phase = dot(p, vec2(0.0021, 0.0034)) + form * 1.1 + tilt.x + u_time * 0.05;\n  float gleam = 1.0;\n  if (u_foil == 0) {\n    vec3 s = ice(p / u_size);\n    vec2 face = vec2(hash(s.xy + 5.0), hash(s.xy * 2.3 + 17.0)) - 0.5;\n    phase += face.x * 0.75 + dot(fract(p / u_size) - 0.5, face) * 0.7;\n    gleam = 0.35 + 0.95 * pow(0.5 + 0.5 * cos(6.28318 * (dot(face, tilt) * 1.6 + face.y * 2.0 + p.y * 0.0016)), 2.0);\n    gleam += (1.0 - smoothstep(0.0, 0.05, s.z)) * 0.45;\n  } else if (u_foil == 1) {\n    float weave = fbm(vec2(p.x + p.y * 0.35, (p.y - p.x * 0.35) * 0.16) / u_size * 2.6);\n    phase += weave * 1.3;\n    gleam = 0.3 + 1.2 * smoothstep(0.25, 0.75, weave);\n  } else {\n    vec2 q = p / (u_size * 0.36);\n    q.x += mod(floor(q.y), 2.0) * 0.5;\n    vec2 cell = floor(q);\n    float r = length(fract(q) - 0.5);\n    phase += hash(cell) * 0.35;\n    gleam = 0.35 + 1.1 * (1.0 - smoothstep(0.30, 0.38, r)) * (0.45 + 0.55 * cos(6.28318 * (hash(cell + 9.0) + tilt.y)));\n  }\n  vec3 rainbow = 0.5 + 0.5 * cos(6.28318 * (phase + vec3(0.0, 0.33, 0.67)));\n  rainbow = mix(rainbow, vec3(1.0), u_pastel * 0.55);\n  float l = luma(src.rgb);\n  // Foil shows where there is light to throw back, so the darks keep the drawing.\n  float take = mix(0.22, 1.0, smoothstep(0.05, 0.75, l)) * gleam * u_amount;\n  vec3 tinted = mix(src.rgb, rainbow * (0.25 + 0.95 * l), 0.72);\n  vec3 col = mix(src.rgb, tinted, clamp(take, 0.0, 1.0));\n  vec3 add = rainbow * max(gleam - 0.6, 0.0) * 0.42 * u_amount * (0.3 + 0.7 * l);\n  col = 1.0 - (1.0 - clamp(col, 0.0, 1.0)) * (1.0 - clamp(add, 0.0, 1.0));\n\n  vec2 speck = floor(p / 3.0);\n  float glint = hash(speck + 0.5);\n  float blink = pow(0.5 + 0.5 * sin(u_time * 2.6 + glint * 900.0), 6.0);\n  col += (rainbow * 0.5 + 0.5) * step(1.0 - 0.05 * u_sparkle, glint) * blink * u_amount * (0.35 + l);\n  outColor = vec4(clamp(col, 0.0, 1.0), src.a);\n}",
+				"linearFilter": true
+			},
+			"uniforms": [
+				{
+					"kind": "float",
+					"uniform": "u_amount",
+					"param": "amount"
+				},
+				{
+					"kind": "choice",
+					"uniform": "u_foil",
+					"param": "foil",
+					"glsl": "int",
+					"table": [
+						0,
+						1,
+						2
+					]
+				},
+				{
+					"kind": "float",
+					"uniform": "u_size",
+					"param": "size"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_sparkle",
+					"param": "sparkle"
+				},
+				{
+					"kind": "float",
+					"uniform": "u_pastel",
+					"param": "pastel"
+				}
+			],
+			"handPort": []
 		},
 		{
 			"id": "motion-mask",
