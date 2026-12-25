@@ -14,7 +14,8 @@ export const STAGES = [
 export type Stage = (typeof STAGES)[number];
 
 /** Effects that fight each other: two palette remaps turn to mud, two edge
- * detectors to white, stacked symmetries to noise. */
+ * detectors to white, stacked symmetries to noise. "redraw" is the ones that draw the
+ * whole picture again in lines, paint or metal without moving it. */
 export type Family =
 	| "symmetry"
 	| "warp"
@@ -25,6 +26,7 @@ export type Family =
 	| "palette"
 	| "grade"
 	| "edges"
+	| "redraw"
 	| "light"
 	| "focus"
 	| "texture"
@@ -51,6 +53,7 @@ export const FAMILIES: Record<Family, FamilyRule> = {
 	palette: { weight: 1.0, cap: 1, hero: true },
 	grade: { weight: 0.6, cap: 1, hero: false },
 	edges: { weight: 0.8, cap: 1, hero: true },
+	redraw: { weight: 2.0, cap: 1, hero: true },
 	light: { weight: 0.8, cap: 1, hero: false },
 	focus: { weight: 0.4, cap: 1, hero: false },
 	texture: { weight: 0.7, cap: 1, hero: false },
@@ -133,6 +136,7 @@ export const CURATION: Record<string, Curation> = {
 	emboss: c("stylize", "edges", "mix"),
 	relief: c("stylize", "edges", "amount"),
 	"flow-contours": c("stylize", "edges"),
+	chrome: c("stylize", "redraw", "amount"),
 
 	glow: c("light", "light", "amount"),
 	"liquid-light": c("light", "light"),
