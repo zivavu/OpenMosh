@@ -241,3 +241,16 @@ ${GAUSS17_GLSL}void main() {
   }
   outColor = bloom;
 }`;
+
+/** The picture boiled down to its big shapes, for effects that draw along a face's form
+ * instead of its pixels: the main pass reads it as u_texture, the picture as u_original. */
+export function formPasses(radius: number): PrePassDef[] {
+	const fixed = `const float u_radius = ${radius.toFixed(2)};`;
+	return [BLUR_H_FRAG, GLOW_VBLUR_FRAG].map((frag) => ({
+		fragment: H + frag.replace("uniform float u_radius;", fixed),
+		linearFilter: true,
+	}));
+}
+
+export const LUMA_GLSL = `float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+`;
