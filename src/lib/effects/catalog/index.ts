@@ -77,6 +77,7 @@ import * as dither from "./dither";
 import * as moire from "./moire";
 import * as patchwork from "./patchwork";
 import * as prismFlare from "./prism-flare";
+import * as kintsugi from "./kintsugi";
 import * as motionMask from "./motion-mask";
 import * as tracking from "./tracking";
 import * as caption from "./caption";
@@ -169,6 +170,7 @@ export const CATALOG: CatalogEffect[] = [
 	moire,
 	patchwork,
 	prismFlare,
+	kintsugi,
 	motionMask,
 	tracking,
 	caption,
