@@ -14,9 +14,14 @@ import { bindEffect, type Binding } from "../index-fx/bindings";
 /** Bumped when the pack's shape changes in a way the Android reader must follow. */
 export const ANDROID_FX_FORMAT = 1;
 
-/** Effects that only make sense inside the web editor. */
+const NOT_WANTED = "Kept off the phone on purpose.";
+
+/** Effects the Android app goes without, and why. */
 export const ANDROID_FX_LEFT_OUT: Record<string, string> = {
 	mask: "Paints over a layer's box in the editor.",
+	wobble: NOT_WANTED,
+	mirror: NOT_WANTED,
+	bulge: NOT_WANTED,
 };
 
 const PARAM_TYPES = new Set(["range", "select", "checkbox", "color"]);
