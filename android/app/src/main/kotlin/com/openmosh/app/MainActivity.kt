@@ -288,6 +288,30 @@ class MainActivity : ComponentActivity() {
 			val presetChains by remember(pack) {
 				derivedStateOf { (savedPresets + StarterPresets.ALL).associateWith { it.toChain(pack) } }
 			}
+			val sharedPresets = remember {
+				SharedPresets(
+					cloud = presetCloud,
+					pack = pack,
+					hidden = hiddenPresets,
+					myUid = { accountClient.uid },
+					hasSaved = { id -> savedPresets.any { it.id == id } },
+				)
+			}
+			val sharedChains = remember { HashMap<String, List<ChainLink>>() }
+			val sharedItems by remember(pack) {
+				derivedStateOf {
+					sharedPresets.shown.map { shared ->
+						FeedItem(
+							id = shared.id,
+							links = tweakedPresetChains[shared.id] ?: sharedChains.getOrPut(shared.id) { shared.preset.toChain(pack) },
+							title = shared.preset.name,
+							author = shared.nickname,
+							presetId = shared.id,
+							shared = shared,
+						)
+					}
+				}
+			}
 			val presetItems by remember(pack) {
 				derivedStateOf {
 					presetChains.mapNotNull { (preset, stored) ->
@@ -301,7 +325,7 @@ class MainActivity : ComponentActivity() {
 							author = preset.author ?: "You",
 							presetId = preset.id,
 						)
-					}
+					} + sharedItems
 				}
 			}
 			val presetsPager = rememberPagerState(pageCount = { presetItems.size.coerceAtLeast(1) })
@@ -311,7 +335,11 @@ class MainActivity : ComponentActivity() {
 					override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
 						val pulledPast = available.y < 0f && !presetsPager.canScrollForward
 						if (pulledPast && source == NestedScrollSource.UserInput && toastMessage == null) {
-							toastMessage = "That's the last preset"
+							toastMessage = when {
+								sharedPresets.ended -> "That's the last preset"
+								sharedPresets.loading -> "Loading more presets…"
+								else -> "Could not load more presets. Check your connection"
+							}
 						}
 						return Offset.Zero
 					}
@@ -344,6 +372,7 @@ class MainActivity : ComponentActivity() {
 				)
 			}
 			var accountErrand by remember { mutableStateOf<AccountErrand?>(null) }
+			var aboutShared by remember { mutableStateOf<SharedPreset?>(null) }
 
 			LaunchedEffect(Unit) { accounts.refresh() }
 
@@ -357,7 +386,8 @@ class MainActivity : ComponentActivity() {
 				if (accounts.account?.nickname == null) openAccount(AccountErrand.Publish(preset, public)) else accounts.setPublic(preset, public)
 			}
 
-			LaunchedEffect(accounts.account?.nickname, accountErrand) {
+			LaunchedEffect(accounts.account, accountErrand) {
+				if (accountErrand == AccountErrand.Report && accounts.account != null) accountErrand = null
 				val waiting = accountErrand as? AccountErrand.Publish ?: return@LaunchedEffect
 				if (accounts.account?.nickname == null) return@LaunchedEffect
 				accountErrand = null
@@ -413,6 +443,12 @@ class MainActivity : ComponentActivity() {
 					val links = rollAlive(pack, random, view, count)
 					randomItems += FeedItem(id = "roll-${rollSeq++}", links = links)
 				}
+			}
+
+			LaunchedEffect(activeTab, presetsPager.currentPage, hasInput) {
+				val nearTheEnd = presetsPager.currentPage >= presetItems.size - LOAD_SHARED_BEFORE_END
+				// Not in here: the next swipe would cancel it.
+				if (hasInput && activeTab == FeedTab.PRESETS && nearTheEnd) scope.launch { sharedPresets.loadMore() }
 			}
 
 			LaunchedEffect(view, activeTab, atHome) {
@@ -600,7 +636,7 @@ class MainActivity : ComponentActivity() {
 			}
 
 			fun savedCopyOf(item: FeedItem): Preset? =
-				savedCopyIds[item.id]?.let { id -> savedPresets.find { it.id == id } }
+				(item.shared?.copyId ?: savedCopyIds[item.id])?.let { id -> savedPresets.find { it.id == id } }
 
 			fun isUntouchedStarter(item: FeedItem): Boolean =
 				presetChains.any { (preset, stored) -> preset.id == item.presetId && stored == item.links }
@@ -638,6 +674,12 @@ class MainActivity : ComponentActivity() {
 					toastMessage = if (liked) "Removed from saved presets" else "Preset saved"
 					return
 				}
+				if (item.shared != null) {
+					val copy = Preset.fromChain(item.shared.copyId, item.shared.preset.name, item.links, item.shared.nickname)
+					changeSaved { add(0, copy) }
+					toastMessage = "Preset saved"
+					return
+				}
 				saveCustomPreset(defaultNameFor(item), item.links, sourceItemId = item.id)
 			}
 
@@ -667,7 +709,7 @@ class MainActivity : ComponentActivity() {
 							tweakedPresetChains.remove(pid)
 						} else {
 							tweakedPresetChains[pid] = updated
-							store(savedCopyIds[pid])
+							store(savedCopyOf(current)?.id)
 						}
 					}
 				}
@@ -932,7 +974,7 @@ class MainActivity : ComponentActivity() {
 			}
 
 			BackHandler(
-				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && accountErrand == null && !isRecording,
+				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && accountErrand == null && aboutShared == null && !isRecording,
 			) {
 				if (hasPhoto) confirmingHome = true else goHome()
 			}
@@ -1035,7 +1077,7 @@ class MainActivity : ComponentActivity() {
 							FeedOverlay(
 								tab = activeTab,
 								item = activeItem,
-								last = activeTab == FeedTab.PRESETS && activePageIndex == presetItems.lastIndex,
+								last = activeTab == FeedTab.PRESETS && activePageIndex == presetItems.lastIndex && sharedPresets.ended,
 								saved = activeSaved,
 								visible = chromeVisible && !showingTweak && !previewOpen,
 								peeking = peekingOriginal,
@@ -1079,6 +1121,12 @@ class MainActivity : ComponentActivity() {
 								onSource = { showingSources = true },
 								onSave = { toggleSave(activeItem) },
 								onTweak = ::startTweaking,
+								onAuthor = activeItem?.shared?.let { shared ->
+									{
+										accounts.clearTrouble()
+										aboutShared = shared
+									}
+								},
 							)
 						}
 
@@ -1331,6 +1379,32 @@ class MainActivity : ComponentActivity() {
 						}
 					}
 
+					val about = aboutShared
+					if (about != null) {
+						SharedPresetSheet(
+							shared = about,
+							busy = accounts.busy,
+							trouble = accounts.trouble,
+							onReport = { reason ->
+								if (accounts.account == null) {
+									openAccount(AccountErrand.Report)
+								} else {
+									accounts.report(about, reason) {
+										hiddenPresets.markReported(about)
+										aboutShared = null
+										toastMessage = "Reported. You won't see it again"
+									}
+								}
+							},
+							onBlock = {
+								hiddenPresets.block(about.owner, about.nickname)
+								aboutShared = null
+								toastMessage = "Blocked ${about.nickname}"
+							},
+							onDismiss = { aboutShared = null },
+						)
+					}
+
 					val errand = accountErrand
 					if (errand != null) {
 						AccountSheet(
@@ -1544,6 +1618,7 @@ private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, 
 	return links
 }
 
+private const val LOAD_SHARED_BEFORE_END = 5
 private const val ROLLED_AHEAD = 8
 private const val DEAD_ROLL_RETRIES = 4
 
