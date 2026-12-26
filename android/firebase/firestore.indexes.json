@@ -1,0 +1,13 @@
+{
+	"indexes": [
+		{
+			"collectionGroup": "presets",
+			"queryScope": "COLLECTION_GROUP",
+			"fields": [
+				{ "fieldPath": "public", "order": "ASCENDING" },
+				{ "fieldPath": "publishedAt", "order": "DESCENDING" }
+			]
+		}
+	],
+	"fieldOverrides": []
+}
