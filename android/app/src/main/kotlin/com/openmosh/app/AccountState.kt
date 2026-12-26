@@ -84,9 +84,10 @@ class AccountState(
 		scope.launch { quietly { sync(pull = true) } }
 	}
 
-	fun signOut() = act {
+	fun signOut(onDone: () -> Unit) = act {
 		client.signOut()
 		forget()
+		onDone()
 	}
 
 	fun claimNickname(nickname: String, onDone: () -> Unit) = act {

@@ -948,6 +948,11 @@ class MainActivity : ComponentActivity() {
 				view.clearSource()
 			}
 
+			/** Home, asking first where that would lose a photo. */
+			fun leaveForHome() {
+				if (hasPhoto) confirmingHome = true else goHome()
+			}
+
 			BackHandler(enabled = takingPhoto) {
 				cancelTakingPhoto()
 			}
@@ -959,7 +964,7 @@ class MainActivity : ComponentActivity() {
 			BackHandler(
 				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && accountErrand == null && aboutShared == null && !isRecording,
 			) {
-				if (hasPhoto) confirmingHome = true else goHome()
+				leaveForHome()
 			}
 
 			OpenMoshTheme {
@@ -1400,7 +1405,14 @@ class MainActivity : ComponentActivity() {
 							actions = AccountActions(
 								onSignIn = { accounts.signIn(this@MainActivity) },
 								onNickname = accounts::claimNickname,
-								onSignOut = accounts::signOut,
+								onSignOut = {
+									accounts.signOut {
+										accountErrand = null
+										showingLibrary = false
+										if (hasInput) leaveForHome()
+										toastMessage = "Signed out"
+									}
+								},
 								onUnblock = hiddenPresets::unblock,
 								onDelete = {
 									accounts.deleteAccount(this@MainActivity) {
