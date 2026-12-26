@@ -4,6 +4,7 @@ import com.openmosh.engine.gl.ChainLink
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -95,5 +96,23 @@ class PresetTest {
 		assertEquals("Night bus", preset.renamed("  Night bus ").name)
 		assertEquals(preset, preset.renamed("   "))
 		assertEquals(Preset.NAME_LENGTH, preset.renamed("x".repeat(90)).name.length)
+	}
+
+	@Test
+	fun aNumberThatIsNotOneFallsBackToTheDefault() {
+		for (bad in listOf("NaN", "Infinity", "-Infinity")) {
+			val preset = Preset("nan", "NaN", effects = listOf(PresetEffect("scanlines", mapOf("count" to JsonPrimitive(bad)))))
+			val count = pack.effect("scanlines")!!.params.first { it.key == "count" }.defaultValue
+			assertEquals(count, preset.toChain(pack).single().values["count"])
+		}
+	}
+
+	@Test
+	fun runsWholeOnlyWithEveryEffectAndNotTooMany() {
+		fun of(vararg ids: String) = Preset("p", "P", effects = ids.map { PresetEffect(it) })
+		assertTrue(of("scanlines", "bleach").runsWhole(pack))
+		assertFalse(of("scanlines", "from-a-newer-app").runsWhole(pack))
+		assertFalse(of().runsWhole(pack))
+		assertFalse(of(*Array(Preset.MAX_SHARED_EFFECTS + 1) { "bleach" }).runsWhole(pack))
 	}
 }
