@@ -1,6 +1,7 @@
 plugins {
 	alias(libs.plugins.android.application)
 	alias(libs.plugins.kotlin.compose)
+	alias(libs.plugins.google.services)
 }
 
 /** release-please bumps version.txt; the code Play wants is derived from it. */
@@ -54,5 +55,12 @@ dependencies {
 	implementation(libs.mlkit.segmentation.selfie)
 	implementation(libs.mlkit.segmentation.subject)
 	implementation(libs.litert)
+	implementation(platform(libs.firebase.bom))
+	implementation(libs.firebase.auth)
+	implementation(libs.firebase.firestore)
+	implementation(libs.credentials)
+	implementation(libs.credentials.play.services)
+	implementation(libs.googleid)
+	implementation(libs.coroutines.play.services)
 	testImplementation(libs.junit)
 }

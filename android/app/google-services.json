@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "197072396213",
+    "project_id": "openomosh",
+    "storage_bucket": "openomosh.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:197072396213:android:aaa37a0ba616bdd7fbc3fc",
+        "android_client_info": {
+          "package_name": "com.openmosh.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "197072396213-5j4eih7jij6hn566a7hdbskih7gpa8rn.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.openmosh.app",
+            "certificate_hash": "4a9abd21d5a7d24593f730a7b46fc5a505779751"
+          }
+        },
+        {
+          "client_id": "197072396213-l4qt4sco9mfrt67urt4qf80f6j8qo0dv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBEuHe-buHYz4xVZORgYxM4nr9h7IxeJDY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "197072396213-l4qt4sco9mfrt67urt4qf80f6j8qo0dv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
