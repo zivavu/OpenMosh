@@ -5,3 +5,7 @@
 -keepclassmembers,includedescriptorclasses class com.google.android.gms.internal.mlkit_vision_mediapipe.** {
 	native <methods>;
 }
+
+# Credential Manager finds its Google Play services side by name.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

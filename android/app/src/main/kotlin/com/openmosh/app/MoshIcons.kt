@@ -413,6 +413,49 @@ object MoshIcons {
 		}
 	}
 
+	val Person: ImageVector by lazy {
+		icon("Person") {
+			stroke {
+				circle(12f, 8.2f, 3.7f)
+				moveTo(4.8f, 20f)
+				curveTo(5.4f, 16.2f, 8.3f, 14.4f, 12f, 14.4f)
+				curveTo(15.7f, 14.4f, 18.6f, 16.2f, 19.2f, 20f)
+			}
+		}
+	}
+
+	val Globe: ImageVector by lazy {
+		icon("Globe") {
+			stroke {
+				circle(12f, 12f, 8.5f)
+				moveTo(3.5f, 12f); lineTo(20.5f, 12f)
+				moveTo(12f, 3.5f)
+				curveTo(7.6f, 8.6f, 7.6f, 15.4f, 12f, 20.5f)
+				curveTo(16.4f, 15.4f, 16.4f, 8.6f, 12f, 3.5f)
+			}
+		}
+	}
+
+	val Lock: ImageVector by lazy {
+		icon("Lock") {
+			stroke {
+				moveTo(5.5f, 11f); lineTo(18.5f, 11f); lineTo(18.5f, 20f); lineTo(5.5f, 20f); close()
+				moveTo(8.2f, 11f); lineTo(8.2f, 7.8f)
+				curveTo(8.2f, 2.9f, 15.8f, 2.9f, 15.8f, 7.8f)
+				lineTo(15.8f, 11f)
+			}
+		}
+	}
+
+	val Flag: ImageVector by lazy {
+		icon("Flag") {
+			stroke {
+				moveTo(6f, 20.5f); lineTo(6f, 4.5f); lineTo(18.5f, 4.5f); lineTo(15.5f, 9f)
+				lineTo(18.5f, 13.5f); lineTo(6f, 13.5f)
+			}
+		}
+	}
+
 	val Shutter: ImageVector by lazy {
 		icon("Shutter") {
 			stroke { circle(12f, 12f, 8.5f) }

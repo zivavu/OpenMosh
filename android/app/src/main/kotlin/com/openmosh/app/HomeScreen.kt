@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
@@ -38,7 +39,7 @@ class PictureSources(
 
 /** The way in. [homePicture] plays behind it, and a tap on it rolls the next look. */
 @Composable
-fun HomeScreen(sources: PictureSources, toast: String?, onRoll: () -> Unit) {
+fun HomeScreen(sources: PictureSources, toast: String?, onAccount: () -> Unit, onRoll: () -> Unit) {
 	val haptics = LocalHapticFeedback.current
 	val latestRoll by rememberUpdatedState(onRoll)
 	Box(Modifier.fillMaxSize()) {
@@ -66,6 +67,15 @@ fun HomeScreen(sources: PictureSources, toast: String?, onRoll: () -> Unit) {
 				.padding(12.dp),
 		) {
 			SourceRows(sources)
+		}
+		Box(
+			Modifier
+				.align(Alignment.TopEnd)
+				.safeDrawingPadding()
+				.padding(8.dp)
+				.background(OpenMoshColors.Surface.copy(alpha = 0.82f), CircleShape),
+		) {
+			BareIconButton(MoshIcons.Person, "Account", onAccount)
 		}
 		Toast(
 			toast,
