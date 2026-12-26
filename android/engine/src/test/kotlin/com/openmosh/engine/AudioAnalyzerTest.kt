@@ -116,17 +116,17 @@ class AudioAnalyzerTest {
 	@Test
 	fun audioReactivityModulatesCuratedAmountWithinParamBounds() {
 		val pack = EffectPack.parse(java.io.File("src/main/assets/effects.json").readText())
-		val bulge = pack.effect("bulge")!!
-		val base = bulge.defaults()
-		val silent = AudioReactivity.modulateValues(bulge, base, AudioLevels.SILENT, AudioReactiveMode.AUTO, 0.8f)
+		val zoom = pack.effect("zoom")!!
+		val base = zoom.defaults()
+		val silent = AudioReactivity.modulateValues(zoom, base, AudioLevels.SILENT, AudioReactiveMode.AUTO, 0.8f)
 		val loud = AudioReactivity.modulateValues(
-			bulge,
+			zoom,
 			base,
 			AudioLevels(bass = 1f, mid = 0.5f, high = 0.2f, all = 0.8f),
 			AudioReactiveMode.AUTO,
 			0.8f,
 		)
-		val p = bulge.params.first { it.key == bulge.curation!!.amount!!.key } as Param.Range
+		val p = zoom.params.first { it.key == zoom.curation!!.amount!!.key } as Param.Range
 		val vSilent = silent[p.key] as Double
 		val vLoud = loud[p.key] as Double
 		assertTrue("loud ($vLoud) should exceed silent ($vSilent)", vLoud > vSilent)
@@ -134,7 +134,7 @@ class AudioAnalyzerTest {
 		assertTrue(vLoud in p.min..p.max)
 
 		// Off mode returns untouched values.
-		val off = AudioReactivity.modulateValues(bulge, base, AudioLevels(bass = 1f), AudioReactiveMode.OFF, 1f)
+		val off = AudioReactivity.modulateValues(zoom, base, AudioLevels(bass = 1f), AudioReactiveMode.OFF, 1f)
 		assertEquals(base, off)
 	}
 
@@ -159,23 +159,23 @@ class AudioAnalyzerTest {
 		assertTrue("posterize levels should drop on hits ($pHigh < $pLow)", pHigh < pLow - 5.0)
 
 		// Animated effects surge their rate param on hits when not beat-synced.
-		val wobble = pack.effect("wobble")!!
-		val wBase = wobble.defaults()
-		val wSilent = AudioReactivity.modulateValues(wobble, wBase, AudioLevels.SILENT, AudioReactiveMode.AUTO, 0.8f)
-		val wHit = AudioReactivity.modulateValues(wobble, wBase, AudioLevels(bass = 1f), AudioReactiveMode.AUTO, 0.8f)
-		val sSilent = wSilent["speed"] as Double
-		val sHit = wHit["speed"] as Double
-		assertTrue("wobble speed should surge on bass ($sHit > $sSilent)", sHit > sSilent * 2.0)
+		val ripple = pack.effect("ripple")!!
+		val rBase = ripple.defaults()
+		val rSilent = AudioReactivity.modulateValues(ripple, rBase, AudioLevels.SILENT, AudioReactiveMode.AUTO, 0.8f)
+		val rHit = AudioReactivity.modulateValues(ripple, rBase, AudioLevels(bass = 1f), AudioReactiveMode.AUTO, 0.8f)
+		val sSilent = rSilent["speed"] as Double
+		val sHit = rHit["speed"] as Double
+		assertTrue("ripple speed should surge on bass ($sHit > $sSilent)", sHit > sSilent * 2.0)
 
 		// Beat mode peaks right on the downbeat and relaxes between beats.
 		val onBeat = AudioReactivity.bandFor(
-			wobble,
+			ripple,
 			AudioLevels(bass = 0.2f, all = 0.6f),
 			AudioReactiveMode.BEAT,
 			beat = BeatState(beatPhase = 4.01, beatsPerSecond = 2.0),
 		)
 		val offBeat = AudioReactivity.bandFor(
-			wobble,
+			ripple,
 			AudioLevels(bass = 0.2f, all = 0.6f),
 			AudioReactiveMode.BEAT,
 			beat = BeatState(beatPhase = 4.75, beatsPerSecond = 2.0),
@@ -184,7 +184,7 @@ class AudioAnalyzerTest {
 
 		// Beat mode falls back to bass when no BPM is active.
 		val fallback = AudioReactivity.bandFor(
-			wobble,
+			ripple,
 			AudioLevels(bass = 0.72f, all = 0.3f),
 			AudioReactiveMode.BEAT,
 			beat = null,

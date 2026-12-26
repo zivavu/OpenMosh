@@ -16,7 +16,7 @@ class RunningChainTest {
 
 	@Test
 	fun leavesHiddenLinksOut() {
-		val page = listOf(link("wobble", hidden = true), link("bleach"))
+		val page = listOf(link("ripple", hidden = true), link("bleach"))
 		val chain = RunningChain(page)
 		assertSame(page, chain.page)
 		assertEquals(listOf("bleach"), chain.links.map { it.effect.id })
@@ -26,8 +26,8 @@ class RunningChainTest {
 
 	@Test
 	fun anEditKeepsTheClocksRunning() {
-		val before = RunningChain(listOf(link("wobble"), link("vhs"), link("wobble")))
-		val after = RunningChain(listOf(link("vhs"), link("wobble"), link("grain"), link("wobble")), before)
+		val before = RunningChain(listOf(link("ripple"), link("vhs"), link("ripple")))
+		val after = RunningChain(listOf(link("vhs"), link("ripple"), link("grain"), link("ripple")), before)
 		assertSame(before.clocks[1], after.clocks[0])
 		assertSame(before.clocks[0], after.clocks[1])
 		assertSame(before.clocks[2], after.clocks[3])
