@@ -22,7 +22,7 @@ class TweakStateTest {
 
 	@Test
 	fun aGestureIsOneStepBack() {
-		val state = state("wobble", "vhs")
+		val state = state("ripple", "vhs")
 		val id = state.entries[0].id
 		val before = state.links
 		assertTrue(state.beginGesture())
@@ -40,7 +40,7 @@ class TweakStateTest {
 
 	@Test
 	fun entriesWaitForTheFingerToLift() {
-		val state = state("wobble", "vhs")
+		val state = state("ripple", "vhs")
 		val before = state.entries
 		state.beginGesture()
 		state.setValue(before[0].id, "amount", 7.0)
@@ -53,7 +53,7 @@ class TweakStateTest {
 
 	@Test
 	fun aGestureThatChangesNothingLeavesNoStep() {
-		val state = state("wobble")
+		val state = state("ripple")
 		state.beginGesture()
 		state.endGesture()
 		assertFalse(state.history.canUndo)
@@ -62,55 +62,55 @@ class TweakStateTest {
 
 	@Test
 	fun aHeldGestureKeepsOthersOut() {
-		val state = state("wobble", "vhs")
+		val state = state("ripple", "vhs")
 		assertTrue(state.beginGesture())
 		assertFalse(state.beginGesture())
 		state.remove(state.entries[1].id)
 		state.undo()
-		assertEquals(listOf("wobble", "vhs"), state.names())
+		assertEquals(listOf("ripple", "vhs"), state.names())
 	}
 
 	@Test
 	fun movesKeepTheirEffects() {
-		val state = state("wobble", "vhs", "bleach")
+		val state = state("ripple", "vhs", "bleach")
 		val id = state.entries[0].id
 		state.beginGesture()
 		state.move(id, 1)
 		state.move(id, 1)
 		state.move(id, 1)
 		state.endGesture()
-		assertEquals(listOf("vhs", "bleach", "wobble"), state.names())
+		assertEquals(listOf("vhs", "bleach", "ripple"), state.names())
 		assertEquals(id, state.entries[2].id)
 		state.undo()
-		assertEquals(listOf("wobble", "vhs", "bleach"), state.names())
+		assertEquals(listOf("ripple", "vhs", "bleach"), state.names())
 	}
 
 	@Test
 	fun tryingAnEffectIsNoEditUntilItIsAdded() {
-		val state = state("wobble")
+		val state = state("ripple")
 		state.screen = TweakScreen.Add
 		state.attempt(link("vhs"))
 		state.attempt(link("bleach"))
-		assertEquals(listOf("wobble", "bleach"), state.names())
+		assertEquals(listOf("ripple", "bleach"), state.names())
 		assertFalse(state.history.canUndo)
 
 		state.cancelAdding()
-		assertEquals(listOf("wobble"), state.names())
+		assertEquals(listOf("ripple"), state.names())
 		assertEquals(TweakScreen.Chain, state.screen)
 
 		state.attempt(link("vhs"))
 		state.addAttempt()
 		assertNull(state.trying)
-		assertEquals(listOf("wobble", "vhs"), state.names())
+		assertEquals(listOf("ripple", "vhs"), state.names())
 		assertEquals(TweakScreen.Settings(state.entries[1].id), state.screen)
 		state.undo()
-		assertEquals(listOf("wobble"), state.names())
+		assertEquals(listOf("ripple"), state.names())
 		assertEquals(TweakScreen.Chain, state.screen)
 	}
 
 	@Test
 	fun hidingKeepsTheEffectInPlace() {
-		val state = state("wobble", "vhs")
+		val state = state("ripple", "vhs")
 		state.toggleHidden(state.entries[0].id)
 		assertEquals(listOf(true, false), state.links.map { it.hidden })
 		state.undo()
@@ -119,11 +119,11 @@ class TweakStateTest {
 
 	@Test
 	fun opensOnTheTappedEffectAndLeavesItWhenRemoved() {
-		val state = state("wobble", "vhs", openAt = 1)
+		val state = state("ripple", "vhs", openAt = 1)
 		val id = state.entries[1].id
 		assertEquals(TweakScreen.Settings(id), state.screen)
 		state.remove(id)
 		assertEquals(TweakScreen.Chain, state.screen)
-		assertEquals(listOf("wobble"), state.names())
+		assertEquals(listOf("ripple"), state.names())
 	}
 }

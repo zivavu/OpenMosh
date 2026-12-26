@@ -139,7 +139,6 @@ object StarterPresets {
 			name = "Stereo Drift",
 			author = "@anaglyph",
 			fx("stereoscopic", "depth" to 18.0, "angle" to 12.0, "mode" to "anaglyph", "depthSource" to "edges", "focus" to 0.45),
-			fx("wobble", "amount" to 14.0, "frequency" to 2.6, "speed" to 0.8),
 			fx("insta-color", "filter" to "cyberpunk", "amount" to 0.45),
 		),
 		preset(
