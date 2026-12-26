@@ -15,6 +15,9 @@ platform 37.2:
 ./gradlew lintDebug
 ```
 
+The database rules have their own suite, run from `android/firebase` against a local emulator:
+`bun install` once, then `bun run test`, and `bun run deploy` puts the rules live.
+
 When finishing Android work, install the debug build onto the connected phone with
 `./gradlew :app:installDebug` (or `:app:assembleDebug` if no device is attached).
 
@@ -113,6 +116,26 @@ may run an older catalog than the web.
 - The mask's Soft edge (`SoftEdge`) runs from -100 to 100 and fades one way at a time, by distance
   from the subject's edge: above zero outwards, below zero inwards. Don't blur the mask instead: that
   goes both ways at once.
+
+## Accounts and shared presets
+
+- Firebase project `openomosh` (the typo is permanent), on the free Spark plan with no card, so no
+  Cloud Functions or Storage. What a server would check is in `firebase/firestore.rules`, and a
+  rules change needs its test. `google-services.json` holds no secrets and is committed.
+- An account is optional: only backup, going public and reporting ask for one. Google sign-in only.
+- Presets are private until switched. The switch is a write of its own that has to reach the server;
+  a sync never changes who sees a preset, it only learns it from the account (`PresetSync`).
+- Writes go through transactions, which fail offline. A plain Firestore write would wait and go
+  through later, after the user was told it hadn't.
+- A copy of someone else's preset keeps their nickname as `author` and can't be made public.
+- Shared presets are untrusted: `Preset.runsWhole` skips ones too long or made for a newer app.
+- Blocks and reported presets are kept on the phone, so they work without an account.
+- Reports land in the `reports` collection, read in the Firebase console. To take a preset down, set
+  its `takenDown` to true and `public` to false; to close an account, disable it in Authentication.
+- `firebase-tools` stays on 15 while the build uses JDK 21: 16 needs 25.
+- Before the first release: App Check with Play Integrity, the release key's fingerprints in
+  Firebase, a privacy policy, terms, an account deletion page on the site, and the README's and
+  About page's "no account" lines.
 
 ## Conventions
 
