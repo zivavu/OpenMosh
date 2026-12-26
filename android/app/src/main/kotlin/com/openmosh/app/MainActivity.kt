@@ -352,6 +352,18 @@ class MainActivity : ComponentActivity() {
 				accountErrand = errand
 			}
 
+			/** Shows or hides [preset] from everyone, asking first for whatever the account still lacks. */
+			fun setPublic(preset: Preset, public: Boolean) {
+				if (accounts.account?.nickname == null) openAccount(AccountErrand.Publish(preset, public)) else accounts.setPublic(preset, public)
+			}
+
+			LaunchedEffect(accounts.account?.nickname, accountErrand) {
+				val waiting = accountErrand as? AccountErrand.Publish ?: return@LaunchedEffect
+				if (accounts.account?.nickname == null) return@LaunchedEffect
+				accountErrand = null
+				accounts.setPublic(waiting.preset, waiting.public)
+			}
+
 			/** The user's own change to the saved presets: stored here, and in the account where there is one. */
 			fun changeSaved(change: MutableList<Preset>.() -> Unit) {
 				holdingThePage(change)
@@ -1185,6 +1197,8 @@ class MainActivity : ComponentActivity() {
 									store.saveLikedIds(likedStarterIds)
 									toastMessage = "Removed from saved presets"
 								},
+								changingVisibility = accounts.changingVisibility,
+								onPublic = ::setPublic,
 								onAccount = { openAccount(AccountErrand.Visit) },
 								onDismiss = { showingLibrary = false },
 							)

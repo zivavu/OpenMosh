@@ -39,8 +39,8 @@ import com.openmosh.engine.Preset
 sealed interface AccountErrand {
 	data object Visit : AccountErrand
 
-	/** Making a preset public takes a sign-in and a nickname. */
-	data class Publish(val preset: Preset) : AccountErrand
+	/** Changing who sees a preset takes a sign-in and a nickname. */
+	data class Publish(val preset: Preset, val public: Boolean) : AccountErrand
 
 	/** A report takes a sign-in. */
 	data object Report : AccountErrand
@@ -83,7 +83,12 @@ private fun ColumnScope.SignIn(errand: AccountErrand, busy: Boolean, trouble: St
 	Note(
 		when (errand) {
 			AccountErrand.Visit -> "Sign in to back up your presets and share them. Everything else works without an account."
-			is AccountErrand.Publish -> "Sign in to make \"${errand.preset.name}\" public. Your other presets get backed up, and only you can see those."
+			is AccountErrand.Publish ->
+				if (errand.public) {
+					"Sign in to make \"${errand.preset.name}\" public. Your other presets get backed up, and only you can see those."
+				} else {
+					"Sign in to make \"${errand.preset.name}\" private."
+				}
 			AccountErrand.Report -> "Sign in to send the report."
 		},
 	)

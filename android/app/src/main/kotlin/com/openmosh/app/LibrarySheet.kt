@@ -3,12 +3,14 @@ package com.openmosh.app
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -56,6 +58,9 @@ fun LibrarySheet(
 	onRename: (Preset, String) -> Unit,
 	onDeleteSaved: (Preset) -> Unit,
 	onUnlikeStarter: (Preset) -> Unit,
+	/** The preset whose visibility is being changed. */
+	changingVisibility: String?,
+	onPublic: (Preset, Boolean) -> Unit,
 	onAccount: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
@@ -94,6 +99,12 @@ fun LibrarySheet(
 							onOpen = { onOpenPreset(preset) },
 							onRename = { renaming = preset.id },
 							onRemove = { onDeleteSaved(preset) },
+							visibility = {
+								// Someone else's look stays theirs to share.
+								if (preset.author == null) {
+									VisibilityButton(preset, preset.id == changingVisibility) { onPublic(preset, !preset.isPublic) }
+								}
+							},
 						)
 					}
 				}
@@ -133,6 +144,7 @@ private fun PresetRow(
 	onOpen: () -> Unit,
 	onRename: (() -> Unit)?,
 	onRemove: () -> Unit,
+	visibility: @Composable () -> Unit = {},
 ) {
 	Row(
 		verticalAlignment = Alignment.CenterVertically,
@@ -155,10 +167,22 @@ private fun PresetRow(
 			}
 			EffectNames(pack, preset)
 		}
+		visibility()
 		if (onRename != null) {
 			BareIconButton(MoshIcons.Pencil, "Rename ${preset.name}", onRename, tint = OpenMoshColors.TextSecondary)
 		}
 		BareIconButton(MoshIcons.Trash, "Remove ${preset.name}", onRemove, tint = OpenMoshColors.TextSecondary)
+	}
+}
+
+@Composable
+private fun VisibilityButton(preset: Preset, busy: Boolean, onToggle: () -> Unit) {
+	if (busy) {
+		Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp)) { Spinner(20) }
+	} else if (preset.isPublic) {
+		BareIconButton(MoshIcons.Globe, "Make ${preset.name} private", onToggle, tint = OpenMoshColors.Live)
+	} else {
+		BareIconButton(MoshIcons.Lock, "Make ${preset.name} public", onToggle, tint = OpenMoshColors.TextSecondary)
 	}
 }
 
