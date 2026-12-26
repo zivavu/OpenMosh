@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.net.Uri
+import android.opengl.GLSurfaceView
 import android.os.Build
 import android.os.Bundle
 import android.view.Surface
@@ -402,26 +403,13 @@ class MainActivity : ComponentActivity() {
 
 			val hasInput = cameraEnabled || hasPhoto
 			val atHome = !hasInput && !takingPhoto
-			var homeLook by remember { mutableStateOf(emptyList<ChainLink>()) }
-			var homeRolls by remember { mutableIntStateOf(0) }
 
 			LaunchedEffect(atHome) {
+				// Home covers the picture, so there is nothing to draw.
+				view.renderMode = if (atHome) GLSurfaceView.RENDERMODE_WHEN_DIRTY else GLSurfaceView.RENDERMODE_CONTINUOUSLY
 				if (!atHome) return@LaunchedEffect
 				audioLoad?.cancel()
 				audioController.stop()
-				homeLook = emptyList()
-				homeRolls = 0
-				while (view.width == 0) delay(16)
-				view.setSource(homePicture(this@MainActivity, view.width, view.height))
-			}
-
-			LaunchedEffect(atHome, homeRolls) {
-				if (!atHome) return@LaunchedEffect
-				if (homeRolls == 0) delay(HOME_CLEAN_MILLIS)
-				while (true) {
-					homeLook = rollAlive(pack, random, view, HOME_EFFECTS)
-					delay(HOME_LOOK_MILLIS)
-				}
 			}
 
 			LaunchedEffect(hasInput) {
@@ -451,20 +439,15 @@ class MainActivity : ComponentActivity() {
 				if (hasInput && activeTab == FeedTab.PRESETS && nearTheEnd) scope.launch { sharedPresets.loadMore() }
 			}
 
-			LaunchedEffect(view, activeTab, atHome) {
+			LaunchedEffect(view, activeTab) {
 				snapshotFlow {
-					if (atHome) return@snapshotFlow listOf(homeLook)
 					val live = liveChain.value
 					val items = if (activeTab == FeedTab.RANDOM) randomItems else presetItems
 					items.map { if (it.id == live?.first) live.second else it.links }
 				}.collect { view.pages = it }
 			}
 
-			LaunchedEffect(view, activeTab, atHome) {
-				if (atHome) {
-					view.position = 0f
-					return@LaunchedEffect
-				}
+			LaunchedEffect(view, activeTab) {
 				val pager = if (activeTab == FeedTab.RANDOM) randomPager else presetsPager
 				snapshotFlow { pager.currentPage + pager.currentPageOffsetFraction }
 					.collect { view.position = it }
@@ -1015,8 +998,8 @@ class MainActivity : ComponentActivity() {
 								onGallery = ::pickPhoto,
 							),
 							toast = toastMessage,
+							account = accounts.account,
 							onAccount = { openAccount(AccountErrand.Visit) },
-							onRoll = { homeRolls++ },
 						)
 					} else {
 						key(activeTab) {
@@ -1621,10 +1604,6 @@ private suspend fun rollAlive(pack: EffectPack, random: Random, view: MoshView, 
 private const val LOAD_SHARED_BEFORE_END = 5
 private const val ROLLED_AHEAD = 8
 private const val DEAD_ROLL_RETRIES = 4
-
-private val HOME_EFFECTS = 2..3
-private const val HOME_CLEAN_MILLIS = 900L
-private const val HOME_LOOK_MILLIS = 2600L
 
 private const val MAX_STACK = 10
 

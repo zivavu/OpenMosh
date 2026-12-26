@@ -71,8 +71,8 @@ may run an older catalog than the web.
   moving under the finger. Don't use it on things at rest.
 - In the feed the look's own actions (Save, Tweak) sit by the shutter, the picture's tools (Flip,
   Mask, Audio, the roll's count) on the rail, and places to go at the top.
-- The home screen's poster (`homePicture`) is a real source run through rolled chains, so home
-  is the engine at work. Its choices (`SourceRows`) are the feed's source sheet too.
+- The home screen is still on purpose: the name, the choices (`SourceRows`, also the feed's source
+  sheet) and the account. It once played moshes behind them; the renderer rests there now.
 
 ## Tweak view
 
