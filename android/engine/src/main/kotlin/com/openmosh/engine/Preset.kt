@@ -20,8 +20,11 @@ data class PresetEffect(
 data class Preset(
 	val id: String,
 	val name: String,
+	/** Whose preset this is a copy of; null on the user's own. */
 	val author: String? = null,
 	val effects: List<PresetEffect>,
+	/** On the user's own preset: everyone can see it. */
+	val isPublic: Boolean = false,
 ) {
 	/** Resolves every effect in [pack] this app can run, disabled ones hidden, clamping values and filling defaults. */
 	fun toChain(pack: EffectPack): List<ChainLink> = effects.mapNotNull { entry ->
@@ -34,11 +37,16 @@ data class Preset(
 		ChainLink(effect, resolved, hidden = !entry.enabled)
 	}
 
+	/** Whether this phone can show the preset as its author made it, without choking on it. */
+	fun runsWhole(pack: EffectPack): Boolean =
+		effects.size in 1..MAX_SHARED_EFFECTS && effects.all { pack.effect(it.defId)?.isSupported == true }
+
 	/** This preset called [to], or unchanged where that says nothing. */
 	fun renamed(to: String): Preset = to.trim().take(NAME_LENGTH).let { if (it.isEmpty()) this else copy(name = it) }
 
 	companion object {
 		const val NAME_LENGTH = 40
+		const val MAX_SHARED_EFFECTS = 24
 
 		fun fromChain(
 			id: String,
@@ -65,7 +73,7 @@ data class Preset(
 			if (raw == null) return param.defaultValue
 			return when (param) {
 				is Param.Range -> {
-					val n = raw.doubleOrNull ?: return param.default
+					val n = raw.doubleOrNull?.takeIf { it.isFinite() } ?: return param.default
 					n.coerceIn(param.min, param.max)
 				}
 				is Param.Select -> {
@@ -109,4 +117,8 @@ object PresetJson {
 	fun encodeList(presets: List<Preset>): String = json.encodeToString(presets)
 
 	fun decodeList(text: String): List<Preset> = json.decodeFromString(text)
+
+	fun encodeEffects(effects: List<PresetEffect>): String = json.encodeToString(effects)
+
+	fun decodeEffects(text: String): List<PresetEffect> = json.decodeFromString(text)
 }
