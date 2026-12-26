@@ -13,4 +13,6 @@ data class FeedItem(
 	val title: String? = null,
 	val author: String? = null,
 	val presetId: String? = null,
+	/** Set on a preset someone else made public. */
+	val shared: SharedPreset? = null,
 )

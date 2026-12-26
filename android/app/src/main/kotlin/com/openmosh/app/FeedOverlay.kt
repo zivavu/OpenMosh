@@ -87,6 +87,8 @@ fun FeedOverlay(
 	onSource: () -> Unit,
 	onSave: () -> Unit,
 	onTweak: (effect: Int?) -> Unit,
+	/** Opens what can be done about [item]; null where it isn't someone else's. */
+	onAuthor: (() -> Unit)?,
 ) {
 	Box(Modifier.fillMaxSize()) {
 		Fading(visible && !peeking && !capture.recording, Modifier.fillMaxSize()) {
@@ -117,7 +119,7 @@ fun FeedOverlay(
 						.padding(start = 16.dp, end = 10.dp, bottom = 136.dp),
 				) {
 					Box(Modifier.weight(1f)) {
-						if (item != null) LookWords(item, last, split, onTweak)
+						if (item != null) LookWords(item, last, split, onTweak, onAuthor)
 					}
 					Spacer(Modifier.width(12.dp))
 					Rail(rail)
@@ -169,12 +171,27 @@ fun FeedOverlay(
 
 /** What the look is made of. A word opens its effect. */
 @Composable
-private fun LookWords(item: FeedItem, last: Boolean, split: () -> Float, onTweak: (Int) -> Unit) {
+private fun LookWords(item: FeedItem, last: Boolean, split: () -> Float, onTweak: (Int) -> Unit, onAuthor: (() -> Unit)?) {
 	Column {
 		if (item.title != null) {
 			val above = listOfNotNull(item.author, "Last preset".takeIf { last }).joinToString(" · ")
 			if (above.isNotEmpty()) {
-				Text(above, style = OpenMoshType.Tab.overPicture(), color = OpenMoshColors.TextPrimary.copy(alpha = 0.85f), maxLines = 1)
+				Row(
+					verticalAlignment = Alignment.CenterVertically,
+					horizontalArrangement = Arrangement.spacedBy(4.dp),
+					modifier = if (onAuthor == null) {
+						Modifier
+					} else {
+						Modifier
+							.clip(RowShape)
+							.clickable(onClickLabel = "Report or block", role = Role.Button, onClick = onAuthor)
+							.heightIn(min = 40.dp)
+					},
+				) {
+					val color = OpenMoshColors.TextPrimary.copy(alpha = 0.85f)
+					Text(above, style = OpenMoshType.Tab.overPicture(), color = color, maxLines = 1)
+					if (onAuthor != null) Icon(MoshIcons.ChevronRight, contentDescription = null, tint = color, modifier = Modifier.size(16.dp))
+				}
 			}
 			SplitText(item.title, OpenMoshType.Title.overPicture(), split)
 		}
