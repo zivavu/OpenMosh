@@ -56,10 +56,15 @@ fun LibrarySheet(
 	onRename: (Preset, String) -> Unit,
 	onDeleteSaved: (Preset) -> Unit,
 	onUnlikeStarter: (Preset) -> Unit,
+	onAccount: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
 	var renaming by remember { mutableStateOf<String?>(null) }
-	MoshSheet("Saved presets", onDismiss) {
+	MoshSheet(
+		"Saved presets",
+		onDismiss,
+		action = { BareIconButton(MoshIcons.Person, "Account", onAccount) },
+	) {
 		if (savedPresets.isEmpty() && likedStarters.isEmpty()) {
 			Text(
 				text = "Nothing here yet. Save a preset, or double-tap the picture, to keep its effects.",
@@ -85,7 +90,7 @@ fun LibrarySheet(
 						PresetRow(
 							pack = pack,
 							preset = preset,
-							author = null,
+							author = preset.author,
 							onOpen = { onOpenPreset(preset) },
 							onRename = { renaming = preset.id },
 							onRemove = { onDeleteSaved(preset) },

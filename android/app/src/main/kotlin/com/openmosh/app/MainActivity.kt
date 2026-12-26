@@ -136,6 +136,9 @@ class MainActivity : ComponentActivity() {
 		maskSoftEdge = settings.maskSoftEdge
 		view.subjectMaskMode = subjectMaskMode
 		val store = PresetStore(this)
+		val accountClient = AccountClient(this, PresetDatabase)
+		val presetCloud = PresetCloud(PresetDatabase)
+		val hiddenPresets = HiddenPresets(this)
 		val hasBackCamera = cameraFeed.hasCamera(frontFacing = false)
 		val hasFrontCamera = cameraFeed.hasCamera(frontFacing = true)
 		val hasAnyCamera = hasBackCamera || hasFrontCamera
@@ -315,13 +318,44 @@ class MainActivity : ComponentActivity() {
 				}
 			}
 
-			/** Changes and stores the saved presets, with the Presets feed staying on its item as others shift. */
-			fun changeSaved(change: MutableList<Preset>.() -> Unit) {
+			/** Changes the saved presets, with the Presets feed staying on its item as others shift. */
+			fun holdingThePage(change: MutableList<Preset>.() -> Unit) {
 				val shown = presetItems.getOrNull(presetsPager.currentPage)?.id
 				savedPresets.change()
 				store.saveAll(savedPresets.toList())
 				val at = presetItems.indexOfFirst { it.id == shown }
 				if (at >= 0 && at != presetsPager.currentPage) presetsPager.requestScrollToPage(at)
+			}
+
+			val accounts = remember {
+				AccountState(
+					scope = scope,
+					client = accountClient,
+					cloud = presetCloud,
+					store = store,
+					saved = object : SavedPresets {
+						override fun all() = savedPresets.toList()
+						override fun replace(presets: List<Preset>) = holdingThePage {
+							clear()
+							addAll(presets)
+						}
+					},
+					say = { toastMessage = it },
+				)
+			}
+			var accountErrand by remember { mutableStateOf<AccountErrand?>(null) }
+
+			LaunchedEffect(Unit) { accounts.refresh() }
+
+			fun openAccount(errand: AccountErrand) {
+				accounts.clearTrouble()
+				accountErrand = errand
+			}
+
+			/** The user's own change to the saved presets: stored here, and in the account where there is one. */
+			fun changeSaved(change: MutableList<Preset>.() -> Unit) {
+				holdingThePage(change)
+				accounts.presetsChanged()
 			}
 
 			val hasInput = cameraEnabled || hasPhoto
@@ -602,8 +636,9 @@ class MainActivity : ComponentActivity() {
 					val index = savedPresets.indexOfFirst { it.id == presetId }
 					if (index < 0) return false
 					val old = savedPresets[index]
-					savedPresets[index] = Preset.fromChain(old.id, old.name, updated, old.author)
+					savedPresets[index] = Preset.fromChain(old.id, old.name, updated, old.author).copy(isPublic = old.isPublic)
 					store.saveAll(savedPresets.toList())
+					accounts.presetsChanged()
 					return true
 				}
 				when (activeTab) {
@@ -885,7 +920,7 @@ class MainActivity : ComponentActivity() {
 			}
 
 			BackHandler(
-				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && !isRecording,
+				enabled = hasInput && !takingPhoto && !masking && !showingTweak && !previewOpen && !showingLibrary && !showingAudio && !showingSources && !choosingCount && accountErrand == null && !isRecording,
 			) {
 				if (hasPhoto) confirmingHome = true else goHome()
 			}
@@ -926,6 +961,7 @@ class MainActivity : ComponentActivity() {
 								onGallery = ::pickPhoto,
 							),
 							toast = toastMessage,
+							onAccount = { openAccount(AccountErrand.Visit) },
 							onRoll = { homeRolls++ },
 						)
 					} else {
@@ -1149,6 +1185,7 @@ class MainActivity : ComponentActivity() {
 									store.saveLikedIds(likedStarterIds)
 									toastMessage = "Removed from saved presets"
 								},
+								onAccount = { openAccount(AccountErrand.Visit) },
 								onDismiss = { showingLibrary = false },
 							)
 						}
@@ -1278,6 +1315,31 @@ class MainActivity : ComponentActivity() {
 								onClose = ::dismissPreview,
 							)
 						}
+					}
+
+					val errand = accountErrand
+					if (errand != null) {
+						AccountSheet(
+							errand = errand,
+							account = accounts.account,
+							busy = accounts.busy,
+							trouble = accounts.trouble,
+							backedUp = accounts.backedUp,
+							blocked = hiddenPresets.blocked,
+							actions = AccountActions(
+								onSignIn = { accounts.signIn(this@MainActivity) },
+								onNickname = accounts::claimNickname,
+								onSignOut = accounts::signOut,
+								onUnblock = hiddenPresets::unblock,
+								onDelete = {
+									accounts.deleteAccount(this@MainActivity) {
+										accountErrand = null
+										toastMessage = "Account deleted"
+									}
+								},
+							),
+							onDismiss = { accountErrand = null },
+						)
 					}
 				}
 			}
