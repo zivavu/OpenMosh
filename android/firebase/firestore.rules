@@ -1,0 +1,120 @@
+rules_version = '2';
+
+// users/{uid}               nickname and when the rules were agreed to; only its owner reads it
+// users/{uid}/presets/{id}  a backed-up preset; anyone reads it while it's public
+// nicknames/{lowercase}     who holds a nickname, so no two people share one
+// reports/{id}              a report, for the maintainer to read in the console
+//
+// To take a preset down, set its `takenDown` to true and `public` to false in the console.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isMe(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function nicknamePath(key) {
+      return /databases/$(database)/documents/nicknames/$(key);
+    }
+
+    match /users/{uid} {
+      function holdsNickname(nickname) {
+        return nickname is string
+          && nickname.matches('^[A-Za-z0-9_]{3,20}$')
+          && getAfter(nicknamePath(nickname.lower())).data.uid == uid;
+      }
+
+      allow get: if isMe(uid);
+      allow create, update: if isMe(uid)
+        && request.resource.data.keys().hasOnly(['nickname', 'agreedAt'])
+        && request.resource.data.keys().hasAll(['nickname', 'agreedAt'])
+        && holdsNickname(request.resource.data.nickname)
+        && (request.resource.data.agreedAt == request.time
+          || resource != null && request.resource.data.agreedAt == resource.data.agreedAt)
+        && (resource == null
+          || resource.data.nickname.lower() == request.resource.data.nickname.lower()
+          || !existsAfter(nicknamePath(resource.data.nickname.lower())));
+      allow delete: if isMe(uid)
+        && !existsAfter(nicknamePath(resource.data.nickname.lower()));
+
+      match /presets/{presetId} {
+        function isPublic(data) {
+          return data.get('public', false);
+        }
+
+        function takenDown(data) {
+          return data.get('takenDown', false);
+        }
+
+        function wellFormed(data) {
+          return data.keys().hasAll(['name', 'effects', 'author', 'public', 'publishedAt', 'updatedAt'])
+            && data.keys().hasOnly(['name', 'effects', 'author', 'public', 'publishedAt', 'updatedAt', 'takenDown'])
+            && data.name is string && data.name.size() >= 1 && data.name.size() <= 40
+            && data.effects is string && data.effects.size() >= 2 && data.effects.size() <= 60000
+            && (data.author == null || data.author is string && data.author.size() <= 40)
+            && data.public is bool
+            && data.updatedAt == request.time;
+        }
+
+        // The nickname is read as it will be after the write, so a rename can carry its presets along.
+        function publishable(data, before) {
+          return !takenDown(data)
+            && data.author == getAfter(userPath(uid)).data.nickname
+            && (before != null && isPublic(before)
+              ? data.publishedAt == before.publishedAt
+              : data.publishedAt == request.time);
+        }
+
+        function visibilityHolds(data, before) {
+          return data.public ? publishable(data, before) : data.publishedAt == null;
+        }
+
+        allow read, delete: if isMe(uid);
+        allow create: if isMe(uid)
+          && wellFormed(request.resource.data)
+          && !('takenDown' in request.resource.data)
+          && visibilityHolds(request.resource.data, null);
+        allow update: if isMe(uid)
+          && wellFormed(request.resource.data)
+          && takenDown(request.resource.data) == takenDown(resource.data)
+          && visibilityHolds(request.resource.data, resource.data);
+      }
+    }
+
+    match /{path=**}/presets/{presetId} {
+      allow get: if resource.data.public == true;
+      allow list: if resource.data.public == true && request.query.limit <= 30;
+    }
+
+    match /nicknames/{key} {
+      allow get: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == request.auth.uid
+        && !(key in ['openmosh', 'admin', 'administrator', 'moderator', 'support', 'official', 'you'])
+        && getAfter(userPath(request.auth.uid)).data.nickname.lower() == key;
+      allow delete: if isMe(resource.data.uid)
+        && (!existsAfter(userPath(request.auth.uid))
+          || getAfter(userPath(request.auth.uid)).data.nickname.lower() != key);
+    }
+
+    match /reports/{reportId} {
+      // Also answers for a report that isn't there yet, so the app can tell.
+      allow get: if request.auth != null && reportId.split('_')[0] == request.auth.uid;
+      allow list, delete: if isMe(resource.data.reporter);
+      allow create: if isMe(request.resource.data.reporter)
+        && request.resource.data.keys().hasOnly(['reporter', 'owner', 'presetId', 'nickname', 'name', 'reason', 'createdAt'])
+        && request.resource.data.keys().hasAll(['reporter', 'owner', 'presetId', 'nickname', 'name', 'reason', 'createdAt'])
+        && request.resource.data.owner is string && request.resource.data.owner.size() <= 128
+        && request.resource.data.presetId is string && request.resource.data.presetId.size() <= 128
+        && reportId == request.auth.uid + '_' + request.resource.data.owner + '_' + request.resource.data.presetId
+        && request.resource.data.nickname is string && request.resource.data.nickname.size() <= 40
+        && request.resource.data.name is string && request.resource.data.name.size() <= 40
+        && request.resource.data.reason in ['presetName', 'nickname', 'flashing', 'spam', 'other']
+        && request.resource.data.createdAt == request.time;
+    }
+  }
+}
